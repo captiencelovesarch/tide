@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import locale
+import os
 import sys
 
 # mpv requires LC_NUMERIC=C; set it before anything else can touch locale.
@@ -408,8 +409,12 @@ def run(argv: list[str] | None = None) -> int:
     app.setApplicationName("tide")
     app.setOrganizationName("tide")
     # Wayland matches a window to its icon by this name, and the flatpak
-    # installs the desktop file under the app id.
-    app.setDesktopFileName(config.FLATPAK_ID or "tide")
+    # installs the desktop file under the app id. TIDE_DESKTOP_ID lets a
+    # dev launcher use its own name: Plasma matches StartupWMClass before
+    # the file name, so two .desktop files claiming "tide" split the
+    # running window away from the pinned launcher.
+    app.setDesktopFileName(
+        config.FLATPAK_ID or os.environ.get("TIDE_DESKTOP_ID") or "tide")
 
     # One tide per config dir — a second launch pokes the live instance
     # and bows out (else two mpris services, two trays, two captures).
