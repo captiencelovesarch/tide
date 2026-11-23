@@ -58,7 +58,7 @@ class FakeBeats(QObject):
         super().__init__(parent)
         self.requests = []
 
-    def request(self, key, payload=None, headers=None, *, urgent=False):
+    def request(self, key, payload=None, headers=None, *, urgent=False, private=False):
         self.requests.append((key, payload, headers, urgent))
 
     def close(self):

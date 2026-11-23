@@ -3226,12 +3226,13 @@ class MainWindow(QMainWindow):
         crossfade something to fade from. Only when the new track has no
         thumbnail at all do we wipe to the empty state.
         """
-        from .art_cache import _is_fetchable_art_url, cache as art_cache
+        from .art_cache import is_loadable, cache as art_cache
 
         # Same guard as the shared art cache: a remote-supplied thumbnail
-        # URL is untrusted, so reject non-http(s) (file:// / data:) before it
-        # reaches QNAM, and treat a bad URL as "no art".
-        if not track.thumbnail or not _is_fetchable_art_url(track.thumbnail):
+        # URL is untrusted, so reject anything but http(s) and tide's own
+        # cover names (file:// / data:) before it reaches QNAM, and treat a
+        # bad URL as "no art".
+        if not track.thumbnail or not is_loadable(track.thumbnail):
             self.art.setImage(None)
             self._art_for_video_id = None
             return

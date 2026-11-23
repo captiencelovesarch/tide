@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
+import tempfile
 from typing import Callable
 
 from PySide6.QtCore import QObject
@@ -24,25 +26,91 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 def _server_name() -> str:
     """Reads ``tide.config.CONFIG_DIR`` through the module attribute
     *now* so a redirected config (tests) changes the name. Hashed, not
-    embedded — socket names become filenames in a shared temp dir."""
+    embedded: the name becomes a filename, and nobody listing that
+    directory needs to learn where the config lives."""
     from tide import config
 
     digest = hashlib.sha256(str(config.CONFIG_DIR).encode("utf-8")).hexdigest()
     return f"tide-{digest[:16]}"
 
 
+# a unix socket's path has to fit in sockaddr_un (108 bytes on linux)
+_SOCKET_PATH_MAX = 100
+
+
 def _socket_name() -> str:
-    """What the server listens on. Outside a sandbox the flat token, which
-    Qt files under the temp dir. Inside a flatpak the app's runtime dir
-    ($XDG_RUNTIME_DIR/app/<id>) is the place set aside for sockets shared
-    between instances of one app, so the guard lives there."""
+    """What the server listens on: a full path inside a directory only
+    this user can get into.
+
+    A bare name would have Qt file the socket under the shared temp dir.
+    The name is easy to work out (a hash of the config path), so anyone
+    else on the machine could put their own socket there first. tide would
+    take it for a running instance, send it the command meant for its own,
+    and quit.
+
+    Inside a flatpak the app's runtime dir ($XDG_RUNTIME_DIR/app/<id>) is
+    the place set aside for sockets shared between instances of one app,
+    so the guard lives there. On windows the name is a named pipe and no
+    shared directory is involved."""
     from tide import config
 
     name = _server_name()
+    if os.name != "posix":
+        return name
     run_dir = os.environ.get("XDG_RUNTIME_DIR")
     if config.in_flatpak() and run_dir:
         return os.path.join(run_dir, "app", config.FLATPAK_ID, name)
-    return name
+    return os.path.join(_socket_dir(name), name)
+
+
+def _socket_dir(name: str) -> str:
+    """The first of these that passes ``_is_private_dir``:
+    $XDG_RUNTIME_DIR (the login session's own per-user dir), then a
+    ``tide-<uid>`` dir under the temp dir, then one in tide's cache. The
+    last two are made here, 0700, if they don't exist yet; one that already
+    exists is only used if it checks out, since in a shared temp dir
+    somebody else may have made it."""
+    from tide import config
+
+    candidates: list[tuple[str, bool]] = []     # path, ours to create
+    run_dir = os.environ.get("XDG_RUNTIME_DIR") or ""
+    if os.path.isabs(run_dir):
+        candidates.append((run_dir, False))
+    candidates.append((os.path.join(tempfile.gettempdir(), f"tide-{os.getuid()}"), True))
+    candidates.append((str(config.CACHE_DIR / "run"), True))
+    for path, ours in candidates:
+        if len(os.fsencode(path)) + 1 + len(name) > _SOCKET_PATH_MAX:
+            continue
+        if ours:
+            try:
+                os.makedirs(path, mode=0o700, exist_ok=True)
+            except OSError:
+                continue
+        if _is_private_dir(path):
+            return path
+    # nothing checked out (an odd filesystem, say). the cache dir is at
+    # least under the user's home, which beats refusing to start.
+    return candidates[-1][0]
+
+
+def _is_private_dir(path: str) -> bool:
+    """True when ``path`` is a directory that only this user can put
+    files in, so a socket found inside it can only be tide's own.
+
+    lstat, not stat: a symlink is refused even when it points at a good
+    directory, because whoever made the link can point it somewhere else
+    between this check and the listen. Ownership alone isn't enough
+    either; a directory of ours that group or other can write to lets
+    them plant the socket just the same. So: a real directory, ours, and
+    nothing at all for group or other, which is what the XDG spec asks of
+    the runtime dir."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return (stat.S_ISDIR(st.st_mode)
+            and st.st_uid == os.getuid()
+            and stat.S_IMODE(st.st_mode) & 0o077 == 0)
 
 
 class InstanceGuard(QObject):
@@ -156,7 +224,7 @@ def acquire(on_message: Callable[[str], None]) -> InstanceGuard | None:
             return None
         QLocalServer.removeServer(name)
         if not server.listen(name):
-            # lost a takeover race, or the temp dir is hostile — yield
+            # lost a takeover race, or the path can't hold a socket: yield
             return None
     return InstanceGuard(server, on_message)
 

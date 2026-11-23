@@ -22,6 +22,7 @@ from pathlib import Path
 
 from . import config
 from .api import Track
+from .sources.subsonic import scrub_art_url
 
 
 SAVE_THROTTLE_SECONDS = 2.0
@@ -63,7 +64,9 @@ def _track_from_dict(d: dict) -> Track:
         album=d.get("album", ""),
         duration=d.get("duration", ""),
         duration_seconds=int(d.get("duration_seconds") or 0),
-        thumbnail=d.get("thumbnail", ""),
+        # a file from an older tide can hold a subsonic cover url with the
+        # sign-in in its query; it comes back as a plain name
+        thumbnail=scrub_art_url(d.get("thumbnail", "")),
         # v1.1 sessions lack `source`; default to ytmusic so they still play.
         source=d.get("source") or "ytmusic",
     )
@@ -73,8 +76,8 @@ def save(snapshot: Snapshot) -> None:
     """Write atomically. Failures swallowed — losing session is not fatal.
 
     Unique temp file + fsync + rename so a crash mid-save can't truncate
-    the previous snapshot, and 0o600 throughout — subsonic thumbnail URLs
-    in the snapshot can embed credentials.
+    the previous snapshot, and 0o600 throughout: what you were listening
+    to is nobody else's business.
     """
     path = config.SESSION_FILE
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -24,6 +24,7 @@ from PySide6.QtCore import (
     QMetaType,
     QObject,
     QTimer,
+    QUrl,
     Property,
     Signal,
     Slot,
@@ -44,7 +45,7 @@ if TYPE_CHECKING:
 
 # The rate window we advertise over D-Bus mirrors what the in-app speed UI
 # allows, so external clients can't push tide outside its own range.
-from . import config
+from . import art_refs, config
 from .speed_law import SPEED_MAX, SPEED_MIN
 
 
@@ -288,6 +289,14 @@ class MprisService(QObject):
         self._queue.rowsRemoved.connect(self._on_queue_changed)
         self._queue.modelReset.connect(self._on_queue_changed)
         self._queue.modes_changed.connect(self._on_modes_changed)
+        from .ui import art_cache
+        art_cache.cache().image_loaded.connect(self._on_art_loaded)
+
+    def _on_art_loaded(self, url: str, _image) -> None:
+        # a named cover has no address to announce until it's on disk
+        tr = self._current_track
+        if tr is not None and url == tr.thumbnail and art_refs.is_ref(url):
+            self._emit_props_changed({"Metadata": self.metadata})
 
     def _refresh_all(self) -> None:
         self._on_current_changed(self._queue.current)
@@ -392,17 +401,41 @@ class MprisService(QObject):
             "xesam:title": tr.title or "",
             "xesam:artist": [a.strip() for a in (tr.artists or "").split(",") if a.strip()] or [""],
             "xesam:album": tr.album or "",
-            "xesam:url": f"https://music.youtube.com/watch?v={tr.video_id}",
         }
+        # The track's own page on the source it came from. Self-hosted
+        # servers and local files have no page anyone else could open, so
+        # the key is left out instead of pointing at YouTube.
+        from .plugin_api import track_link
+        link = track_link(tr.video_id, getattr(tr, "source", "") or "ytmusic")
+        if link:
+            meta["xesam:url"] = link
         if self._duration_us > 0:
             # Spec type is ``x`` (int64) but PySide6 infers int width, so
             # tracks under ~36 min marshal as int32. Qt clients convert;
             # strict GLib readers may miss the length. Not forcible without
             # QVariant, which PySide6 doesn't expose.
             meta["mpris:length"] = self._duration_us
-        if tr.thumbnail:
-            meta["mpris:artUrl"] = tr.thumbnail
+        art = self._art_url(tr.thumbnail)
+        if art:
+            meta["mpris:artUrl"] = art
         return meta
+
+    @staticmethod
+    def _art_url(thumbnail: str) -> str:
+        """What goes on the bus as the cover. A plain http(s) thumbnail goes
+        as it is. One of tide's cover names (a local file's art, a subsonic
+        cover that sits behind a sign-in) means nothing to another program,
+        so it goes as the file in the art cache once that exists; until
+        then there's no cover, and ``_on_art_loaded`` sends it when it lands."""
+        if not thumbnail:
+            return ""
+        if art_refs.is_ref(thumbnail):
+            from .ui import art_cache
+            path = art_cache.disk_file(thumbnail)
+            return QUrl.fromLocalFile(str(path)).toString() if path is not None else ""
+        if thumbnail.lower().startswith(("http://", "https://")):
+            return thumbnail
+        return ""
 
     # ---------- signal handlers ----------
 

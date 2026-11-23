@@ -21,6 +21,9 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
+import threading
+import urllib.request
 
 import numpy as np
 
@@ -33,6 +36,10 @@ HOP = 256                    # 11.6 ms frames
 FRAME_S = HOP / SR
 MAX_SECONDS = 20 * 60.0      # long mixes are analyzed this far and no further
 DECODE_BLOCK_S = 2.0
+# a stream whose url carries a sign-in is fetched here and fed to ffmpeg
+FETCH_TIMEOUT_S = 15.0
+FEED_CHUNK = 64 * 1024
+MAX_SPOOL_BYTES = 512 * 1024 * 1024
 PARTIAL_FIRST_S = 10.0       # first partial map after this much audio
 
 LOW_HZ = (35.0, 160.0)       # the tracker's low band: it pulls the grid toward kicks
@@ -377,23 +384,121 @@ def is_analyzable(target: str | None) -> bool:
     return False
 
 
+def _open_stream(url: str, headers: dict | None):
+    request = urllib.request.Request(url, headers={"User-Agent": "tide", **(headers or {})})
+    return urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_S)
+
+
+def _feed(response, head: bytes, sink) -> None:
+    """copy the download into ffmpeg's stdin, on its own thread. ends when
+    the body does, when ffmpeg has had enough and closes the pipe, or when
+    the server stalls past the timeout."""
+    try:
+        sink.write(head)
+        while True:
+            chunk = response.read(FEED_CHUNK)
+            if not chunk:
+                break
+            sink.write(chunk)
+    except (OSError, ValueError):
+        pass
+    finally:
+        for end in (sink, response):
+            try:
+                end.close()
+            except Exception:
+                pass
+
+
+def _spool(response, head: bytes, should_stop: Callable[[], bool] | None) -> str | None:
+    """save the download to a temp file only this user can read, and return
+    its path (the caller deletes it). None if it stopped, failed or is
+    absurdly large."""
+    fd, path = tempfile.mkstemp(prefix="tide-beat-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(head)
+            size = len(head)
+            while True:
+                if should_stop is not None and should_stop():
+                    raise InterruptedError
+                chunk = response.read(FEED_CHUNK)
+                if not chunk:
+                    return path
+                size += len(chunk)
+                if size > MAX_SPOOL_BYTES:
+                    raise OverflowError
+                out.write(chunk)
+    except Exception:
+        _unlink(path)
+        return None
+    finally:
+        response.close()
+
+
+def _unlink(path: str | None) -> None:
+    if path:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
 def decode_pcm(target: str, headers: dict | None = None, *,
+               private: bool = False,
+               should_stop: Callable[[], bool] | None = None,
                max_seconds: float = MAX_SECONDS,
                block_seconds: float = DECODE_BLOCK_S) -> Iterator[np.ndarray]:
-    """mono float32 at SR, in blocks, straight off ffmpeg's stdout."""
+    """mono float32 at SR, in blocks, straight off ffmpeg's stdout.
+
+    ``private`` says the url (or the headers) carry a sign-in. Any user on
+    the machine can read another process's command line (ps, /proc), so
+    such a url never goes on ffmpeg's: tide downloads the stream itself and
+    pipes it into ffmpeg's stdin. The one thing a pipe can't do is seek,
+    and an mp4 often keeps its index at the end of the file, so an mp4 is
+    saved to a temp file first and decoded from that."""
     if not is_analyzable(target):
         return
+    remote = target.lower().startswith(("http://", "https://"))
     argv = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error"]
-    if target.lower().startswith(("http://", "https://")):
-        argv += ["-reconnect", "1", "-reconnect_streamed", "1",
-                 "-reconnect_delay_max", "4"]
-        if headers:
-            argv += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in headers.items())]
-    argv += ["-i", target, "-vn", "-sn", "-dn", "-map", "0:a:0",
+    stdin = subprocess.DEVNULL
+    response = spooled = None
+    head = b""
+    if remote and private:
+        try:
+            response = _open_stream(target, headers)
+            head = response.read(12)
+        except Exception:
+            return
+        if head[4:8] == b"ftyp":
+            spooled = _spool(response, head, should_stop)
+            if spooled is None:
+                return
+            source = spooled
+        else:
+            source, stdin = "pipe:0", subprocess.PIPE
+    else:
+        if remote:
+            argv += ["-reconnect", "1", "-reconnect_streamed", "1",
+                     "-reconnect_delay_max", "4"]
+            if headers:
+                argv += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in headers.items())]
+        source = target
+    argv += ["-i", source, "-vn", "-sn", "-dn", "-map", "0:a:0",
              "-ac", "1", "-ar", str(SR), "-f", "f32le",
              "-t", f"{max_seconds:.3f}", "pipe:1"]
-    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        proc = subprocess.Popen(argv, stdin=stdin,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        if response is not None:
+            response.close()
+        _unlink(spooled)
+        return
+    if stdin is subprocess.PIPE:
+        # the feeder owns the response and ffmpeg's stdin from here on
+        threading.Thread(target=_feed, args=(response, head, proc.stdin),
+                         name="tide-beat-feed", daemon=True).start()
     block = int(SR * block_seconds) * 4
     try:
         assert proc.stdout is not None
@@ -413,6 +518,7 @@ def decode_pcm(target: str, headers: dict | None = None, *,
             proc.wait(timeout=2.0)
         except Exception:
             pass
+        _unlink(spooled)
 
 
 # ---------- analysis ----------
@@ -927,6 +1033,7 @@ def analyze(pcm: np.ndarray) -> BeatMap | None:
 
 
 def analyze_target(target: str, headers: dict | None = None, *,
+                   private: bool = False,
                    on_partial: Callable[[BeatMap], None] | None = None,
                    should_stop: Callable[[], bool] | None = None,
                    max_seconds: float = MAX_SECONDS) -> BeatMap | None:
@@ -935,7 +1042,8 @@ def analyze_target(target: str, headers: dict | None = None, *,
     stays ahead of the playhead without re-scoring the track every block."""
     analysis = Analysis()
     next_at = PARTIAL_FIRST_S
-    for block in decode_pcm(target, headers, max_seconds=max_seconds):
+    for block in decode_pcm(target, headers, private=private, should_stop=should_stop,
+                            max_seconds=max_seconds):
         if should_stop is not None and should_stop():
             return None
         analysis.push(block)

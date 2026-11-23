@@ -31,7 +31,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Iterable
 
-from .. import cache
+from .. import art_refs, cache
 from .base import (
     AlbumDetail,
     AlbumEntry,
@@ -99,6 +99,44 @@ def _normalize_url(raw: str) -> str:
     return raw
 
 
+def _server_tag(url: str, user: str) -> str:
+    """which server and account a cover belongs to, as a short hash. it
+    goes into the cover's name so one server's art never shows up under
+    another's ids, and so the name says nothing about either."""
+    return hashlib.sha1(f"{url}\n{user}".encode("utf-8")).hexdigest()[:12]
+
+
+def _art_ref(url: str, user: str, art_id: str, size: int) -> str:
+    return art_refs.make(
+        SOURCE_SLUG,
+        f"{_server_tag(url, user)}/{int(size)}/{urllib.parse.quote(str(art_id), safe='')}",
+    )
+
+
+def scrub_art_url(url: str) -> str:
+    """Older tide versions kept a cover as its getCoverArt url, sign-in
+    and all, and wrote that to the session and history files. Turn one of
+    those into the name a cover has now; anything else comes back as is."""
+    if not isinstance(url, str) or not url.lower().startswith(("http://", "https://")):
+        return url
+    try:
+        parts = urllib.parse.urlsplit(url)
+        query = urllib.parse.parse_qs(parts.query)
+    except ValueError:
+        return ""
+    for tail in ("/rest/getCoverArt.view", "/rest/getCoverArt"):
+        if parts.path.endswith(tail):
+            break
+    else:
+        return url
+    art_id = (query.get("id") or [""])[0]
+    if not art_id:
+        return ""
+    base = f"{parts.scheme}://{parts.netloc}{parts.path[:-len(tail)]}"
+    return _art_ref(base, (query.get("u") or [""])[0], art_id,
+                    safe_int((query.get("size") or ["320"])[0]) or 320)
+
+
 class SubsonicSource(MusicSource):
     slug = SOURCE_SLUG
     name = "subsonic"
@@ -127,6 +165,9 @@ class SubsonicSource(MusicSource):
         # panel without doing extra network round-trips per repaint.
         self._reachable: bool | None = None
         self._reachable_error: str = ""
+        # Covers go by name (see _art_ref); the art cache asks here for the
+        # signed url when it has to download one.
+        art_refs.register(SOURCE_SLUG, self._resolve_art)
 
     def set_config(self, config: SubsonicConfig) -> None:
         """Swap in new credentials at runtime — used by the source-panel
@@ -273,10 +314,30 @@ class SubsonicSource(MusicSource):
         return f"{self._url}/rest/stream.view?" + urllib.parse.urlencode(params)
 
     def _cover_url(self, art_id: str, size: int = 320) -> str:
+        """The signed getCoverArt url. It carries the sign-in, so it goes to
+        the art cache's downloader and nowhere else; everything that leaves
+        this module gets ``_cover_ref``."""
         if not art_id:
             return ""
         params = {**self._auth_params(), "id": art_id, "size": size}
         return f"{self._url}/rest/getCoverArt.view?" + urllib.parse.urlencode(params)
+
+    def _cover_ref(self, art_id: str, size: int = 320) -> str:
+        """What a Track or entry carries as its thumbnail: a name with no
+        sign-in in it, the same every time for the same cover, so it is safe
+        to hand to plugins and MPRIS and works as a cache key."""
+        if not art_id:
+            return ""
+        return _art_ref(self._url, self._cfg.user, art_id, size)
+
+    def _resolve_art(self, rest: str) -> str:
+        tag, _, tail = rest.partition("/")
+        size, _, art_id = tail.partition("/")
+        if (not art_id or not self._cfg.is_complete()
+                or tag != _server_tag(self._url, self._cfg.user)):
+            return ""
+        px = max(16, min(2048, safe_int(size) or 320))
+        return self._cover_url(urllib.parse.unquote(art_id), px)
 
     # ---------- conversion helpers ----------
 
@@ -300,7 +361,7 @@ class SubsonicSource(MusicSource):
             album=item.get("album", "") or "",
             duration=_seconds_to_hms(secs),
             duration_seconds=secs,
-            thumbnail=self._cover_url(item.get("coverArt", "")),
+            thumbnail=self._cover_ref(item.get("coverArt", "")),
             source=SOURCE_SLUG,
             extras={"raw": item},
         )
@@ -317,7 +378,7 @@ class SubsonicSource(MusicSource):
             title=item.get("name") or item.get("title", "") or "",
             artists=item.get("artist", "") or "",
             year=year,
-            thumbnail=self._cover_url(item.get("coverArt") or aid),
+            thumbnail=self._cover_ref(item.get("coverArt") or aid),
             playlist_id="",
         )
 
@@ -330,7 +391,7 @@ class SubsonicSource(MusicSource):
         return ArtistEntry(
             channel_id=cid,
             name=item.get("name", "") or "",
-            thumbnail=self._cover_url(item.get("coverArt") or cid),
+            thumbnail=self._cover_ref(item.get("coverArt") or cid),
             subscribers=str(item.get("albumCount") or "") + " albums" if item.get("albumCount") else "",
         )
 
@@ -357,7 +418,8 @@ class SubsonicSource(MusicSource):
         # token — in "plain" mode the actual password. Persisting it to the
         # shared stream cache wrote credentials to disk where they survived
         # sign-out. Nothing is gained by caching a zero-cost computation.
-        return StreamRef(backend="mpv", payload=self._stream_url(track.video_id))
+        return StreamRef(backend="mpv", payload=self._stream_url(track.video_id),
+                         private=True)
 
     # ---------- search filters ----------
 
@@ -401,7 +463,7 @@ class SubsonicSource(MusicSource):
                 playlist_id=pid,
                 title=item.get("name", "") or "",
                 description=(item.get("comment") or "").strip(),
-                thumbnail=self._cover_url(item.get("coverArt", "")),
+                thumbnail=self._cover_ref(item.get("coverArt", "")),
             ))
         return out
 
@@ -418,7 +480,7 @@ class SubsonicSource(MusicSource):
             title=pl.get("name", "") or "",
             description=(pl.get("comment") or "").strip(),
             track_count=int(pl.get("songCount") or len(tracks)),
-            thumbnail=self._cover_url(pl.get("coverArt", "")),
+            thumbnail=self._cover_ref(pl.get("coverArt", "")),
             tracks=tracks,
         )
 
@@ -432,7 +494,7 @@ class SubsonicSource(MusicSource):
         except Exception:
             return None
         album = res.get("album") or {}
-        cover = self._cover_url(album.get("coverArt") or browse_id)
+        cover = self._cover_ref(album.get("coverArt") or browse_id)
         tracks: list[Track] = []
         for item in album.get("song", []) or []:
             tr = self._to_track(item)
@@ -503,7 +565,7 @@ class SubsonicSource(MusicSource):
             description="",
             subscribers=f"{artist.get('albumCount') or 0} albums",
             monthly_listeners="",
-            thumbnail=self._cover_url(artist.get("coverArt") or channel_id),
+            thumbnail=self._cover_ref(artist.get("coverArt") or channel_id),
             top_songs=top_songs,
             albums=albums,
             singles=singles,

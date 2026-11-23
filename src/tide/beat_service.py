@@ -26,6 +26,7 @@ class _Job:
     payload: str | None
     headers: dict | None
     urgent: bool
+    private: bool = False   # the url carries a sign-in: see beat_map.decode_pcm
 
 
 class BeatMapService(QObject):
@@ -48,9 +49,11 @@ class BeatMapService(QObject):
         self._urgent: str | None = None
 
     def request(self, key: str | None, payload: str | None = None,
-                headers: dict | None = None, *, urgent: bool = False) -> None:
+                headers: dict | None = None, *, urgent: bool = False,
+                private: bool = False) -> None:
         """ask for ``key``'s map. ``payload`` is what to decode if the cache
-        has nothing: an http(s) url or a local path. None means cache only."""
+        has nothing: an http(s) url or a local path. None means cache only.
+        ``private`` marks a url with a sign-in in it (StreamRef.private)."""
         if self._closed or not key:
             return
         with self._lock:
@@ -62,6 +65,7 @@ class BeatMapService(QObject):
                 if job.key == key:
                     if job.payload is None and payload is not None:
                         job.payload, job.headers = payload, headers
+                        job.private = private
                     if urgent and not job.urgent:
                         job.urgent = True
                         self._jobs.remove(job)
@@ -70,7 +74,7 @@ class BeatMapService(QObject):
             else:
                 if self._current == key and not urgent:
                     return
-                job = _Job(key, payload, headers, urgent)
+                job = _Job(key, payload, headers, urgent, private)
                 if urgent:
                     self._jobs.appendleft(job)
                 elif len(self._jobs) < MAX_QUEUED:
@@ -154,7 +158,7 @@ class BeatMapService(QObject):
         if self._should_stop(job) and not job.urgent:
             return
         final = beat_map.analyze_target(
-            job.payload, job.headers,
+            job.payload, job.headers, private=job.private,
             on_partial=lambda partial: self._emit(job.key, partial),
             should_stop=lambda: self._should_stop(job))
         if final is None or self._closed:
