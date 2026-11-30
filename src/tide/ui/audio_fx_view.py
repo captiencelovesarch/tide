@@ -977,6 +977,7 @@ class AudioFxView(QWidget):
 
     def showEvent(self, ev) -> None:  # noqa: N802 (Qt override)
         super().showEvent(ev)
+        self._apply_sheet()
         self._ensure_face()
 
     def _fx_controls(self) -> tuple:
@@ -1008,12 +1009,24 @@ class AudioFxView(QWidget):
         line = _tok("border_dim", "#333333").name()
         accent = _tok("accent", "#d4b95e").name()
         bold = "font-weight: 600;" if modern else ""
-        self.setStyleSheet(
+        sheet = (
             f"#fxTile {{ background: {surface}; border: 1px solid {line};"
             f" border-radius: {radius}px; }}"
             f"#fxTile[on=\"true\"] {{ border: 1px solid {accent}; }}"
             f"#fxTileName {{ {bold} }}"
         )
+        # A sheet on this page re-polishes all ~150 widgets under it, and
+        # the accent in it moves with every cover. While the page is off
+        # screen that was 18 ms of every track change for nothing: wait
+        # for showEvent.
+        self._sheet_due = sheet
+        if self.isVisible() or not self.styleSheet():
+            self._apply_sheet()
+
+    def _apply_sheet(self) -> None:
+        sheet = getattr(self, "_sheet_due", None)
+        if sheet is not None and sheet != self.styleSheet():
+            self.setStyleSheet(sheet)
 
     # ---------- handlers ----------
 

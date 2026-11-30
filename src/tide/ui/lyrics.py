@@ -198,7 +198,7 @@ def wants_roman(texts) -> bool:
 def prefetch(api_obj, track) -> None:
     """Fetch ``track``'s lyrics into the shared answer ahead of time, so
     the lyrics are there the moment the song starts. The main window calls
-    this alongside the stream prefetch, as a song nears its end."""
+    this alongside the next song's stream prefetch."""
     if api_obj is None or track is None or not getattr(track, "video_id", None):
         return
     source = lyrics_picks.source(lyric_timing.track_key(track))

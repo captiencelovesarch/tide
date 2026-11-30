@@ -36,7 +36,7 @@ _TRIM_INTERVAL_MS = 90_000
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox, QStyleFactory
 
-from . import audio_fx, auth, auth_spotify, cache, config, qthreads, session as session_module, settings as settings_module, theming, ui_sounds as ui_sounds_module
+from . import audio_fx, auth, auth_spotify, cache, config, perf, qthreads, session as session_module, settings as settings_module, theming, ui_sounds as ui_sounds_module
 from .api import Api
 from .mpris import MprisService
 from .playback import MpvBackend, PlaybackRouter
@@ -49,6 +49,8 @@ from .sources.subsonic import SubsonicConfig, SubsonicSource
 from .sources.ytmusic import YTMusicSource
 from .ui.window import MainWindow
 from .ui.wizard import SignInDialog
+
+perf.launch("imports done")
 
 
 DEFAULT_THEME = "brutalist-mono"
@@ -390,6 +392,7 @@ def run(argv: list[str] | None = None) -> int:
         return 0
 
     app = QApplication.instance() or QApplication(sys.argv)
+    perf.launch("qt application up")
     if _LIBC is not None:
         trim = QTimer(app)
         trim.setInterval(_TRIM_INTERVAL_MS)
@@ -475,6 +478,7 @@ def run(argv: list[str] | None = None) -> int:
     # v2.0: theme+layout+motion+corners travel as a preset — applied
     # early so the wizard renders themed with the right variants
     _bootstrap_preset(user_settings, cli_theme=args.theme)
+    perf.launch("settings and theme applied")
 
     # First-launch wizard. Runs once; subsequent launches skip past.
     if not run_onboarding_if_needed(user_settings):
@@ -504,6 +508,7 @@ def run(argv: list[str] | None = None) -> int:
             except Exception:
                 pass
 
+    perf.launch("youtube sign-in checked")
     # ---------- source registry (v1.2 multi-source) ----------
     reg = source_registry()
     # Registered even when signed out (yt is None), the same way Subsonic
@@ -591,7 +596,9 @@ def run(argv: list[str] | None = None) -> int:
     player = router
     # Saved glyph overrides go live before any transport label is built.
     _boot_glyph_overrides(user_settings)
+    perf.launch("sources and player ready")
     window = MainWindow(api_obj, player)
+    perf.launch("window built")
     # Route second-launch "raise" pokes at the real window from here on,
     # and keep the instance guard alive (and findable) for the app's life.
     raise_target[0] = window
@@ -623,6 +630,7 @@ def run(argv: list[str] | None = None) -> int:
     # (set_mini_mode consults all three).
     if not user_settings.mini_mode_default:
         window.show()
+    perf.launch("window shown")
 
     # System integration: MPRIS2 (media keys + KDE/GNOME panel controls).
     mpris = MprisService(player, window.queue, window)
@@ -885,6 +893,8 @@ def run(argv: list[str] | None = None) -> int:
     if not args.no_plugins:
         plugins.start_enabled()
     window.attach_store(plugins)
+    perf.launch("plugins started")
+    QTimer.singleShot(0, lambda: perf.launch("first idle"))
 
     rc = app.exec()
     # release the single-instance name first — a relaunch racing this

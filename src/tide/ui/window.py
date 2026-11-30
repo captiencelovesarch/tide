@@ -614,9 +614,14 @@ class MainWindow(QMainWindow):
         # current track's tail crosses this, we request prefetch for the
         # next queued track. Tuned to comfortably exceed a slow yt-dlp call.
         self._prefetch_lead_secs = 15.0
-        # Track-scoped guard: a single video_id we've already requested for
-        # the current playback. Reset when the playing track changes.
-        self._prefetch_armed_for: str | None = None
+        # Seconds a song plays before its successor is resolved. Skips
+        # rarely come sooner, and tapping through a run of songs shouldn't
+        # fetch lyrics for the neighbour of each one passed over.
+        self._prefetch_settle_secs = 3.0
+        # Track-scoped guard: the (video_id, pass) we've already requested
+        # for the current playback. Reset when the playing track changes.
+        self._prefetch_armed_for: tuple[str, str] | None = None
+        self._prefetch_checked_sec = -1
 
         # Sleep timer state
         self._sleep_mode = None              # SleepMode or None
@@ -3367,22 +3372,50 @@ class MainWindow(QMainWindow):
         self._report_pending_for = None
         self._spawn_play_started_worker(cur, report=True, insights=False)
 
+    def _next_prefetch_pass(self, position_secs: float, duration: float) -> str:
+        """Which pass at warming the next song the current one is in, given
+        how far into it we are (seconds, duration > 0): "" before any,
+        "early" once it has played a few seconds, "tail" in its last
+        stretch. Each pass asks once per next song.
+
+        The warm-up on a queue change (_arm_neighborhood_prefetch) only
+        sees the queue as it stood when this song started. A radio's songs
+        land a moment later, and so does anything added, moved or shuffled
+        since, so a skip a few seconds in waited 4-8 s on a cold resolve.
+        The early pass covers those. The tail pass is the second try, for
+        an early resolve that failed or went stale over a long pause."""
+        if duration - position_secs <= self._prefetch_lead_secs:
+            return "tail"
+        if position_secs >= self._prefetch_settle_secs:
+            return "early"
+        return ""
+
     def _maybe_arm_prefetch(self, position_secs: float) -> None:
         duration = float(self.player.duration or 0.0)
         if duration <= 0.0:
             return
-        if duration - position_secs > self._prefetch_lead_secs:
+        phase = self._next_prefetch_pass(position_secs, duration)
+        if not phase:
             return
+        # Positions arrive at mpv's ~60 Hz and what's next can change at
+        # any point in the song; asking the queue once a second is plenty
+        # (under shuffle the answer scans every row).
+        sec = int(position_secs)
+        if sec == self._prefetch_checked_sec:
+            return
+        self._prefetch_checked_sec = sec
         nxt = self.queue.peek_next()
         if nxt is None or not nxt.video_id:
             return
-        if self._prefetch_armed_for == nxt.video_id:
+        armed = self._prefetch_armed_for
+        if armed == (nxt.video_id, phase):
             return
-        self._prefetch_armed_for = nxt.video_id
+        self._prefetch_armed_for = (nxt.video_id, phase)
         self._prefetch.request(nxt)
-        # and its lyrics, so they're up the moment it starts
-        from . import lyrics as lyrics_ui
-        lyrics_ui.prefetch(self.api, nxt)
+        if armed is None or armed[0] != nxt.video_id:
+            # and its lyrics, so they're up the moment it starts
+            from . import lyrics as lyrics_ui
+            lyrics_ui.prefetch(self.api, nxt)
 
     def _on_duration(self, secs: float) -> None:
         self.progress.setDuration(secs)

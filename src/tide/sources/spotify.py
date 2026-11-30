@@ -19,12 +19,24 @@ from __future__ import annotations
 import time
 from typing import Callable
 
+import importlib.util
+
+# spotipy is found here but imported on first use (_spotipy): importing it
+# costs ~80 ms of every launch, most of it a redis client its cache
+# handlers pull in, and most launches never touch spotify.
 try:
-    import spotipy
-    HAVE_SPOTIPY = True
-except ImportError:
-    spotipy = None
+    HAVE_SPOTIPY = importlib.util.find_spec("spotipy") is not None
+except (ImportError, ValueError):
     HAVE_SPOTIPY = False
+spotipy = None
+
+
+def _spotipy():
+    global spotipy
+    if spotipy is None:
+        import spotipy as module
+        spotipy = module
+    return spotipy
 
 from .. import cache
 from ..auth_spotify import SpotifyTokens
@@ -234,7 +246,7 @@ class SpotifySource(MusicSource):
                     self._on_refresh(tokens)
                 except Exception:
                     pass
-        return spotipy.Spotify(auth=tokens.access_token, requests_timeout=15)
+        return _spotipy().Spotify(auth=tokens.access_token, requests_timeout=15)
 
     def access_token(self) -> str:
         return self._token_provider().access_token
