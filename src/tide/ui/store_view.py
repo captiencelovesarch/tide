@@ -11,6 +11,12 @@ Installed means on, so there's no switch: install starts it, uninstall
 stops it and moves its folder aside for the length of an undo toast.
 Plugins you dropped in ``~/.config/tide/plugins/`` show here too, marked
 "not from the store", with a turn on / turn off button instead.
+
+Themes are the store's other kind of entry: the "themes" chip. A theme
+is colours and styling and never code (store.py has the checks), so it
+has no page of its own: a card with a swatch, install, "use it" and
+remove. The controller keeps its state apart from the plugins' (a theme
+and a plugin may share a slug).
 """
 from __future__ import annotations
 
@@ -35,7 +41,7 @@ DAILY_S = 24 * 3600           # and tide checks once a day while it runs
 UNDO_MS = 10_000              # how long an uninstall can be undone
 
 CHIPS = (("all", "all"), ("installed", "installed"), ("updates", "updates")) + tuple(
-    (c, c) for c in store.CATEGORIES)
+    (c, c) for c in store.CATEGORIES) + (("themes", "themes"),)
 
 # what a plugin.toml / index `uses` word means, said plainly
 CAN = {
@@ -153,10 +159,13 @@ class StoreController(QObject):
     progress = Signal(str, int, int)   # slug, bytes done, bytes total
     asset_ready = Signal(str)          # a banner / icon / preview landed (its sha256)
     updates_changed = Signal(int)
+    theme_state_changed = Signal(str)  # one theme's button, or "" for all of them
+    theme_progress = Signal(str, int, int)
 
     def __init__(self, host, *, root: Path | None = None, cache_dir: Path | None = None,
                  settings_dir: Path | None = None, data_dir: Path | None = None,
                  pending_file: Path | None = None, toast: Callable | None = None,
+                 themes_dir: Path | None = None, use_theme: Callable | None = None,
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.host = host
@@ -166,6 +175,11 @@ class StoreController(QObject):
         self.data_dir = data_dir or getattr(host, "data_dir", config.PLUGIN_DATA_DIR)
         self.trash_dir = self.cache_dir / "trash"
         self.pending_file = pending_file or config.PLUGIN_PENDING_FILE
+        self.themes_dir = themes_dir or config.USER_THEMES_DIR
+        self._use_theme_hook = use_theme       # tests; the app uses the window's settings
+        self._theme_busy: dict[str, str] = {}
+        self._theme_progress: dict[str, tuple[int, int]] = {}
+        self._theme_errors: dict[str, str] = {}
         self._pending_toasts: dict[str, str] = {}
         self._toast = toast
         self.index: store.Index | None = store.cached_index(self.cache_dir)
@@ -318,14 +332,178 @@ class StoreController(QObject):
         return self._progress.get(slug, (0, 0))
 
     def update_count(self) -> int:
-        return sum(1 for r in self.host.records()
-                   if r.manifest.origin == "store" and self.state(r.manifest.slug)[0] == "update")
+        plugins = sum(1 for r in self.host.records()
+                      if r.manifest.origin == "store" and self.state(r.manifest.slug)[0] == "update")
+        return plugins + sum(1 for t in self.theme_entries()
+                             if self.theme_state(t.slug)[0] == "update")
 
     def _count_updates(self) -> None:
         n = self.update_count()
         if n != self._updates:
             self._updates = n
             self.updates_changed.emit(n)
+
+    # ---- themes ----
+
+    def theme_entries(self) -> list[store.ThemeEntry]:
+        if self.index is None:
+            return []
+        return sorted(self.index.themes.values(), key=lambda t: t.name.lower())
+
+    def theme_entry(self, slug: str) -> store.ThemeEntry | None:
+        return self.index.theme(slug) if self.index is not None else None
+
+    def theme_state(self, slug: str) -> tuple[str, str]:
+        """(kind, label) for a theme's button. kind: busy / install / cant /
+        installed / update. the label is the button's text, or for cant the
+        reason."""
+        busy = self._theme_busy.get(slug)
+        if busy:
+            return "busy", busy
+        entry = self.theme_entry(slug)
+        have = store.installed_theme_version(slug, self.themes_dir)
+        if have is not None:
+            if (entry is not None and store.newer(entry.version, have)
+                    and not store.cant_install_theme(entry, self.themes_dir)):
+                return "update", "update"
+            return "installed", "remove"
+        if entry is None:
+            return "cant", "not in the store"
+        why = store.cant_install_theme(entry, self.themes_dir)
+        return ("cant", why) if why else ("install", "install")
+
+    def theme_error(self, slug: str) -> str:
+        return self._theme_errors.get(slug, "")
+
+    def theme_progress_of(self, slug: str) -> tuple[int, int]:
+        return self._theme_progress.get(slug, (0, 0))
+
+    def theme_in_use(self, slug: str) -> bool:
+        settings = self._live_settings()
+        if settings is not None:
+            return settings.theme == slug
+        current = theming.manager().current()
+        return current is not None and current.slug == slug
+
+    def _live_settings(self):
+        return getattr(getattr(self.host, "window", None), "_settings", None)
+
+    def swatch(self, slug: str) -> tuple[str, ...]:
+        """the card's colours: an installed theme's own, else the index's."""
+        if store.installed_theme_version(slug, self.themes_dir) is not None:
+            for t in theming.manager().list_themes():
+                if t.slug == slug:
+                    return store.swatch_of(t.tokens)
+        entry = self.theme_entry(slug)
+        return entry.colors if entry is not None else store.swatch_of({})
+
+    def press_theme(self, slug: str) -> None:
+        """the theme's main button: install or update."""
+        if self.theme_state(slug)[0] in ("install", "update"):
+            self.install_theme(slug)
+
+    def install_theme(self, slug: str) -> None:
+        entry = self.theme_entry(slug)
+        if entry is None or slug in self._theme_busy:
+            return
+        updating = store.installed_theme_version(slug, self.themes_dir) is not None
+        self._theme_busy[slug] = "updating" if updating else "installing"
+        self._theme_errors.pop(slug, None)
+        self._theme_progress[slug] = (0, entry.size)
+        self.theme_state_changed.emit(slug)
+        root, cache = self.themes_dir, self.cache_dir
+
+        def work(progress):
+            def get(e: store.ThemeEntry) -> None:
+                store.install_theme(e, root, downloads_dir=cache / "downloads",
+                                    on_progress=progress)
+            try:
+                get(entry)
+                return None
+            except store.StoreError as exc:
+                if str(exc) != store.DAMAGED:
+                    raise
+                # a stale index, as for plugins: read it again, try once more
+                fresh = store.fetch_index(cache)
+                again = fresh.theme(slug)
+                if again is None or (again.sha256, again.url) == (entry.sha256, entry.url):
+                    raise
+                get(again)
+                return fresh
+
+        def landed(fresh) -> None:
+            self._theme_installed(slug, fresh)
+
+        def failed(text: str) -> None:
+            self._theme_busy.pop(slug, None)
+            self._theme_progress.pop(slug, None)
+            self._theme_errors[slug] = text
+            self.theme_state_changed.emit(slug)
+
+        def progressed(done: int, total: int) -> None:
+            self._theme_progress[slug] = (done, total)
+            self.theme_progress.emit(slug, done, total)
+
+        _run(self, work, landed, failed, progressed)
+
+    def _theme_installed(self, slug: str, fresh: store.Index | None = None) -> None:
+        if fresh is not None:
+            self.index = fresh
+            self.offline = ""
+            self.index_changed.emit()
+        self._theme_busy.pop(slug, None)
+        self._theme_progress.pop(slug, None)
+        # the manager keeps its own list of themes: read the folder again
+        theming.manager().refresh()
+        if self.theme_in_use(slug):
+            theming.manager().apply(slug)        # an update of the theme you wear
+        self.theme_state_changed.emit(slug)
+        self._count_updates()
+
+    def use_theme(self, slug: str) -> bool:
+        """put the theme on, the way picking it in settings does: its look
+        too, and the personality flips if the theme belongs to the other."""
+        if self._use_theme_hook is not None:
+            ok = bool(self._use_theme_hook(slug))
+        else:
+            settings = self._live_settings()
+            if settings is None:
+                self._theme_errors[slug] = "can't change the theme from here"
+                ok = False
+            else:
+                from .. import presets
+                ok = presets.use_theme(settings, slug, getattr(self.host, "window", None))
+        if ok:
+            self._theme_errors.pop(slug, None)
+        else:
+            self._theme_errors.setdefault(slug, "couldn't find that theme")
+        self.theme_state_changed.emit("")
+        return ok
+
+    def remove_theme(self, slug: str) -> bool:
+        """take a store theme out. in use: tide moves to its bundled theme
+        first (the other personality's pick too, if it was that)."""
+        if slug in self._theme_busy:
+            return False
+        entry = self.theme_entry(slug)
+        name = entry.name if entry is not None else slug
+        try:
+            store.uninstall_theme(slug, self.themes_dir)
+        except (store.StoreError, OSError) as exc:
+            self._theme_errors[slug] = str(exc)
+            self.theme_state_changed.emit(slug)
+            return False
+        self._theme_errors.pop(slug, None)
+        theming.manager().refresh()
+        fallback = ""
+        settings = self._live_settings()
+        if settings is not None:
+            from .. import presets
+            fallback = presets.drop_theme(settings, slug)
+        self.toast(f"removed {name}" + (f". using {fallback} again" if fallback else ""))
+        self.theme_state_changed.emit("")
+        self._count_updates()
+        return True
 
     # ---- actions ----
 
@@ -871,6 +1049,181 @@ class StoreCard(QFrame):
         super().mouseReleaseEvent(ev)
 
 
+class Swatch(QWidget):
+    """a theme drawn from its own colours (bg, panel, text, accent, then
+    any extras): a small pretend window, the same 16:9 as a banner."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._colors = store.swatch_of({})
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def set_colors(self, colors) -> None:
+        self._colors = tuple(colors) or store.swatch_of({})
+        self.update()
+
+    def colors(self) -> tuple[str, ...]:
+        return self._colors
+
+    def set_width(self, w: int) -> None:
+        self.setFixedSize(w, int(round(w * 9 / 16)))
+
+    def paintEvent(self, _ev) -> None:  # noqa: N802
+        c = [QColor(x) for x in self._colors]
+        c += [c[-1]] * (4 - len(c))
+        bg, panel, fg, accent = c[:4]
+        w, h = float(self.width()), float(self.height())
+        modern = getattr(theming.manager().current_effective(), "aesthetic", "") == "modern"
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        clip = QPainterPath()
+        radius = 10.0 if modern else 0.0
+        clip.addRoundedRect(QRectF(self.rect()), radius, radius)
+        p.setClipPath(clip)
+        p.fillRect(self.rect(), bg)
+        hair = QColor(fg)
+        hair.setAlpha(60)
+        # the panel gets a hairline, so a theme whose panel is its
+        # background still shows where the panel is
+        inner = 6.0 if modern else 0.0
+        box = QRectF(w * 0.08, h * 0.14, w * 0.52, h * 0.72)
+        p.setPen(hair)
+        p.setBrush(panel)
+        p.drawRoundedRect(box, inner, inner)
+        p.setPen(Qt.NoPen)
+        line = QColor(fg)
+        for i, (x, width, alpha) in enumerate(((0.12, 0.30, 255), (0.12, 0.42, 150),
+                                               (0.12, 0.36, 150), (0.12, 0.24, 150))):
+            line.setAlpha(alpha)
+            p.setBrush(line)
+            p.drawRoundedRect(QRectF(w * x, h * (0.22 + 0.13 * i), w * width, h * 0.06),
+                              h * 0.03 if modern else 0.0, h * 0.03 if modern else 0.0)
+        p.setBrush(accent)
+        pill = QRectF(w * 0.66, h * 0.14, w * 0.26, h * 0.22)
+        p.drawRoundedRect(pill, h * 0.11 if modern else 0.0, h * 0.11 if modern else 0.0)
+        # colours past the four the card draws as dots
+        for i, extra in enumerate(c[4:] if len(self._colors) > 4 else ()):
+            p.setBrush(extra)
+            p.drawEllipse(QRectF(w * (0.66 + 0.10 * i), h * 0.62, h * 0.12, h * 0.12))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(hair)
+        p.drawRect(QRectF(self.rect()).adjusted(0, 0, -1, -1))
+        p.end()
+
+
+class ThemeButton(QWidget):
+    """a theme's buttons: install, or (once it's here) use it and remove,
+    with update beside them when the store has a newer one. A bar while
+    it downloads, and a dim line for why not, or what went wrong."""
+
+    def __init__(self, ctl: StoreController, slug: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._ctl, self.slug = ctl, slug
+        self.main = BracketButton("install")
+        self.main.clicked.connect(lambda _c=False: ctl.press_theme(slug))
+        self.use = BracketButton("use it")
+        self.use.clicked.connect(lambda _c=False: ctl.use_theme(slug))
+        self.remove = BracketButton("remove")
+        self.remove.clicked.connect(lambda _c=False: ctl.remove_theme(slug))
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(6)
+        self.note = _dim()
+        flow = FlowLayout(h_gap=8, v_gap=4)
+        for w in (self.main, self.use, self.remove):
+            flow.addWidget(w)
+        self._row = QWidget()
+        self._row.setLayout(flow)
+        col = QVBoxLayout(self)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(4)
+        col.addWidget(self._row)
+        col.addWidget(self.bar)
+        col.addWidget(self.note)
+        ctl.theme_state_changed.connect(self._on_state)
+        ctl.theme_progress.connect(self._on_progress)
+        self.refresh()
+
+    def _on_state(self, slug: str) -> None:
+        if slug in (self.slug, ""):
+            self.refresh()
+
+    def _on_progress(self, slug: str, done: int, total: int) -> None:
+        if slug == self.slug and total > 0:
+            self.bar.setRange(0, 1000)
+            self.bar.setValue(int(1000 * min(done, total) / total))
+
+    def refresh(self) -> None:
+        kind, label = self._ctl.theme_state(self.slug)
+        busy = kind == "busy"
+        here = kind in ("installed", "update")
+        wearing = here and self._ctl.theme_in_use(self.slug)
+        self.bar.setVisible(busy)
+        if busy:
+            done, total = self._ctl.theme_progress_of(self.slug)
+            self.bar.setRange(0, 1000 if total else 0)
+            if total:
+                self.bar.setValue(int(1000 * min(done, total) / total))
+        self.main.setLabel(label if kind in ("install", "update") else "install")
+        self.main.setVisible(kind in ("install", "update"))
+        self.use.setVisible(here and not wearing)
+        self.remove.setVisible(here)
+        error = self._ctl.theme_error(self.slug)
+        if error:
+            line = error
+        elif kind == "cant":
+            line = label
+        elif wearing:
+            line = "in use"
+        else:
+            line = ""
+        self.note.setText(line)
+        self.note.setVisible(bool(line))
+        self._row.setVisible(not busy and (kind != "cant"))
+
+    def kind(self) -> str:
+        return self._ctl.theme_state(self.slug)[0]
+
+
+class ThemeCard(QFrame):
+    """swatch, name, author, one line, the buttons."""
+
+    def __init__(self, ctl: StoreController, slug: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        entry = ctl.theme_entry(slug)
+        self.setObjectName("storeCard")
+        self.slug = slug
+        self.swatch = Swatch()
+        self.swatch.set_colors(ctl.swatch(slug))
+        self.name = QLabel(theming.styled_case(entry.name if entry else slug))
+        self.name.setTextFormat(Qt.PlainText)
+        self.author = AuthorLine()
+        self.author.set_author((entry.author if entry else "") or "someone",
+                               bool(entry and entry.official))
+        self.blurb = _dim(entry.blurb if entry else "")
+        self.blurb.setFixedHeight(self.blurb.fontMetrics().lineSpacing() * 3 + 2)
+        self.blurb.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.button = ThemeButton(ctl, slug)
+        col = QVBoxLayout(self)
+        col.setContentsMargins(0, 0, 0, 6)
+        col.setSpacing(4)
+        col.addWidget(self.swatch)
+        col.addWidget(self.name)
+        col.addWidget(self.author)
+        col.addWidget(self.blurb)
+        col.addWidget(self.button)
+
+    # ResponsiveGrid's tile protocol
+    def set_tile_width(self, w: int) -> None:
+        self.setFixedWidth(w)
+        self.swatch.set_width(w)
+
+    def tile_height(self, w: int) -> int:
+        self.set_tile_width(w)
+        lay = self.layout()
+        return lay.totalHeightForWidth(w) if lay.hasHeightForWidth() else lay.totalSizeHint().height()
+
+
 class FeaturedTile(QFrame):
     """the plugin of the week, or the newest one labelled new."""
 
@@ -957,6 +1310,11 @@ class FeaturedTile(QFrame):
 class _GridPage(QWidget):
     opened = Signal(str)
 
+    PLUGIN_TRUST = ("plugins are python that runs inside tide with your permissions. "
+                    "every one in the store has its code a click away on its page.")
+    THEME_TRUST = ("a theme is colours and styling. tide refuses anything else in one, "
+                   "so a theme can't run code.")
+
     def __init__(self, ctl: StoreController, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._ctl = ctl
@@ -991,8 +1349,7 @@ class _GridPage(QWidget):
         self.broken_head = Heading("couldn't read", 34)
         self.broken = _dim()
         self.broken.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.trust = _dim("plugins are python that runs inside tide with your permissions. "
-                          "every one in the store has its code a click away on its page.")
+        self.trust = _dim(self.PLUGIN_TRUST)
 
         body = QWidget()
         col = QVBoxLayout(body)
@@ -1017,6 +1374,7 @@ class _GridPage(QWidget):
         outer.addWidget(scroll)
         ctl.index_changed.connect(self.rebuild)
         ctl.state_changed.connect(self._on_state)
+        ctl.theme_state_changed.connect(self._on_state)
         # pictures or icons follow the theme's show_thumbnails
         theming.manager().theme_changed.connect(self._on_theme)
         self._sync_chips()
@@ -1055,24 +1413,42 @@ class _GridPage(QWidget):
     def cards(self) -> list[StoreCard]:
         return [t for t in self.grid.tiles() if isinstance(t, StoreCard)]
 
+    def theme_cards(self) -> list[ThemeCard]:
+        return [t for t in self.grid.tiles() if isinstance(t, ThemeCard)]
+
+    def _theme_matches(self, t: store.ThemeEntry) -> bool:
+        q = self.search.text().strip().lower()
+        if q and q not in f"{t.name} {t.blurb} {t.author} {t.slug}".lower():
+            return False
+        kind = self._ctl.theme_state(t.slug)[0]
+        if self.filter == "installed":
+            return kind in ("installed", "update", "busy")
+        if self.filter == "updates":
+            return kind == "update"
+        return self.filter == "themes"
+
     def rebuild(self) -> None:
         ctl = self._ctl
         self.grid.clear()
         if ctl.index is None and not ctl.offline:
             self.line.setText("looking for the store..." if ctl.fetching() else "")
         elif ctl.offline:
-            self.line.setText(f"{ctl.offline}. your plugins still work.")
+            mine = "the themes you have" if self.filter == "themes" else "your plugins"
+            self.line.setText(f"{ctl.offline}. {mine} still work.")
         else:
             self.line.setText("")
         if getattr(ctl.host, "paused_run", False):
             self.line.setText("plugins are off for this run (tide --no-plugins). "
                               "what you install starts next launch.")
         self.line.setVisible(bool(self.line.text()))
+        themes_only = self.filter == "themes"
+        self.search.setPlaceholderText("search themes" if themes_only else "search plugins")
+        self.trust.setText(self.THEME_TRUST if themes_only else self.PLUGIN_TRUST)
         pick = ctl.featured()
         show_pick = pick is not None and self.filter == "all" and not self.search.text().strip()
         self.featured.show_pick(pick if show_pick else None)
         shown = 0
-        for e in ctl.entries():
+        for e in ([] if themes_only else ctl.entries()):
             if not self._matches(e.slug, e.name, e.blurb, e.category, e.author):
                 continue
             card = StoreCard(ctl, e.slug, e.name, e.author, e.official, e.blurb,
@@ -1080,7 +1456,7 @@ class _GridPage(QWidget):
             card.opened.connect(self.opened)
             self.grid.add(card)
             shown += 1
-        for rec in ctl.local_records():
+        for rec in ([] if themes_only else ctl.local_records()):
             m = rec.manifest
             if not self._matches(m.slug, m.name, m.description, "", ""):
                 continue
@@ -1093,6 +1469,11 @@ class _GridPage(QWidget):
             card.opened.connect(self.opened)
             self.grid.add(card)
             shown += 1
+        if self.filter in ("themes", "installed", "updates"):
+            for t in ctl.theme_entries():
+                if self._theme_matches(t):
+                    self.grid.add(ThemeCard(ctl, t.slug))
+                    shown += 1
         if shown:
             self.empty.setText("")
         elif self.search.text().strip():
@@ -1101,13 +1482,15 @@ class _GridPage(QWidget):
             self.empty.setText("everything's up to date.")
         elif self.filter == "installed":
             self.empty.setText("nothing installed yet.")
+        elif themes_only and ctl.index is not None:
+            self.empty.setText("no themes in the store yet.")
         elif ctl.index is None:
             self.empty.setText("")
         else:
             self.empty.setText("nothing here yet.")
         self.empty.setVisible(bool(self.empty.text()))
         # plugin folders whose plugin.toml didn't parse, so a typo isn't silent
-        broken = getattr(ctl.host, "broken", []) or []
+        broken = [] if themes_only else (getattr(ctl.host, "broken", []) or [])
         self.broken.setText("\n".join(f"{path}: {why}" for path, why in broken))
         self.broken_head.setVisible(bool(broken))
         self.broken.setVisible(bool(broken))

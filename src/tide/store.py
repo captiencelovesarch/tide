@@ -1,5 +1,7 @@
 """The plugin store: the signed index, downloads, install and uninstall.
-design/plugin-store.md is the why.
+design/plugin-store.md is the why. It lists two kinds of entry: plugins
+(code, installed under <data>/plugins/installed) and themes (a zip with
+one theme folder, installed into the user themes dir, never any code).
 
 The index is one json file plus ``index.json.sig``, an ed25519 signature
 of its exact bytes. tide has the public key built in and refuses an index
@@ -20,10 +22,12 @@ import shutil
 import stat
 import tempfile
 import time
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path, PurePosixPath
@@ -53,8 +57,32 @@ UNPACKED_MAX_FILES = 20_000
 TIMEOUT_S = 20
 UA = "tide-plugin-store"
 
+# a theme is small: a toml, a stylesheet, a few pictures. these caps are
+# what stops "a theme" from being a way to fill the disk
+THEME_ZIP_MAX_BYTES = 16 * 1024 * 1024       # the download, as the index declares it
+THEME_UNPACKED_MAX_BYTES = 24 * 1024 * 1024
+THEME_TOML_MAX_BYTES = 128 * 1024
+THEME_QSS_MAX_BYTES = 512 * 1024
+THEME_IMAGE_MAX_BYTES = 8 * 1024 * 1024
+THEME_MAX_FILES = 64
+THEME_MAX_DEPTH = 3                          # folders below the theme's own, plus the file
+THEME_IMAGE_TYPES = {                        # extension -> what its first bytes must be
+    ".png": (b"\x89PNG\r\n\x1a\n",),
+    ".jpg": (b"\xff\xd8\xff",),
+    ".jpeg": (b"\xff\xd8\xff",),
+    ".gif": (b"GIF87a", b"GIF89a"),
+    ".webp": (b"RIFF",),
+}
+# written next to a theme tide installed, so tide knows which folders in
+# the themes dir are its own to update and remove. never part of a zip
+THEME_MARKER = ".tide-store.json"
+THEME_STAGING = ".store-staging"
+
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+# a version ends up in a file name, so it can't carry a path
+_THEME_VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,31}$")
 
 
 class StoreError(Exception):
@@ -67,6 +95,12 @@ NOT_SET_UP = "the store isn't set up in this build"
 DAMAGED = "the download was damaged, try again"
 ESCAPES = "that plugin's zip tries to write outside its folder. not installed"
 MISMATCH = "that plugin doesn't match the store's list. not installed"
+THEME_ESCAPES = "that theme's zip tries to write outside its folder. not installed"
+THEME_FILES = "that theme has files a theme can't have. not installed"
+THEME_TOO_BIG = "that theme is too big. not installed"
+THEME_STYLE = "that theme's styling reaches outside the theme. not installed"
+THEME_UNREADABLE = "that theme's files can't be read. not installed"
+THEME_MISMATCH = "that theme doesn't match the store's list. not installed"
 
 
 # ---------------------------------------------------------------------------
@@ -129,15 +163,40 @@ class Featured:
     until: date | None
 
 
+@dataclass(frozen=True)
+class ThemeEntry:
+    """A theme in the index. Its swatch colours are in the signed index so
+    the card can be drawn before anything is downloaded."""
+    slug: str
+    name: str
+    blurb: str
+    version: str
+    url: str
+    sha256: str
+    size: int
+    repo: str
+    colors: tuple[str, ...]             # "#rrggbb", background first
+    author: str = ""
+    official: bool = False
+    about: str = ""
+    min_tide: str = ""
+    aesthetic: str = ""                 # brutalist / modern, or "" when it doesn't say
+    added: str = ""
+
+
 @dataclass
 class Index:
     generated: str
     entries: dict[str, Entry] = field(default_factory=dict)
+    themes: dict[str, ThemeEntry] = field(default_factory=dict)
     featured: Featured | None = None
     skipped: list[str] = field(default_factory=list)   # entries that didn't parse
 
     def entry(self, slug: str) -> Entry | None:
         return self.entries.get(slug)
+
+    def theme(self, slug: str) -> ThemeEntry | None:
+        return self.themes.get(slug)
 
 
 def index_url() -> str:
@@ -241,6 +300,42 @@ def _entry(raw) -> Entry:
     )
 
 
+def _theme_entry(raw) -> ThemeEntry:
+    if not isinstance(raw, dict):
+        raise ValueError("not a table")
+    slug = _str(raw, "slug")
+    if not _SLUG_RE.match(slug):
+        raise ValueError(f"bad slug {slug!r}")
+    size = raw.get("size")
+    if not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= THEME_ZIP_MAX_BYTES:
+        raise ValueError("needs size")
+    sha = _str(raw, "sha256").lower()
+    if not _SHA_RE.match(sha):
+        raise ValueError("bad sha256")
+    url, repo = _str(raw, "url"), _str(raw, "repo")
+    if not _url_ok(url):
+        raise ValueError("bad url")
+    if urllib.parse.urlsplit(repo).scheme != "https":
+        raise ValueError("bad repo")
+    colors = raw.get("colors")
+    if (not isinstance(colors, list) or not 3 <= len(colors) <= 6
+            or not all(isinstance(c, str) and _HEX_RE.match(c) for c in colors)):
+        raise ValueError("needs 3 to 6 colors like #1a1a1a")
+    aesthetic = str(raw.get("aesthetic", "")).strip().lower()
+    version = _str(raw, "version")
+    if not _THEME_VERSION_RE.match(version):
+        raise ValueError("bad version")
+    return ThemeEntry(
+        slug=slug, name=_str(raw, "name"), blurb=_str(raw, "blurb"),
+        version=version, url=url, sha256=sha, size=size, repo=repo,
+        colors=tuple(c.lower() for c in colors),
+        author=_str(raw, "author", required=False), official=bool(raw.get("official", False)),
+        about=_str(raw, "about", required=False), min_tide=_str(raw, "min_tide", required=False),
+        aesthetic=aesthetic if aesthetic in ("brutalist", "modern") else "",
+        added=_str(raw, "added", required=False),
+    )
+
+
 def parse_index(data: bytes, sig: bytes, key_hex: str | None = None) -> Index:
     """check the signature, then read the index. one bad entry is
     skipped, not the whole store."""
@@ -260,6 +355,16 @@ def parse_index(data: bytes, sig: bytes, key_hex: str | None = None) -> Index:
             out.skipped.append(f"{slug}: {exc}")
             continue
         out.entries[e.slug] = e
+    # themes are their own list, so a tide from before them reads the same
+    # index and just sees no themes
+    for item in raw.get("themes", []) or []:
+        try:
+            t = _theme_entry(item)
+        except ValueError as exc:
+            slug = item.get("slug", "?") if isinstance(item, dict) else "?"
+            out.skipped.append(f"theme {slug}: {exc}")
+            continue
+        out.themes[t.slug] = t
     feat = raw.get("featured")
     if isinstance(feat, dict) and isinstance(feat.get("slug"), str):
         until = None
@@ -398,11 +503,13 @@ def _download(url: str, sha256: str, dest: Path, limit: int,
     return dest
 
 
-def download(entry: Entry, downloads_dir: Path | None = None,
+def download(entry: Entry | ThemeEntry, downloads_dir: Path | None = None,
              on_progress: Callable[[int, int], None] | None = None) -> Path:
-    """the plugin's zip, checked against the signed index."""
+    """the plugin's (or theme's) zip, checked against the signed index."""
     folder = downloads_dir or (config.PLUGIN_CACHE_DIR / "downloads")
-    dest = folder / f"{entry.slug}-{entry.version}.zip"
+    # a plugin and a theme can share a slug and a version
+    kind = "theme-" if isinstance(entry, ThemeEntry) else ""
+    dest = folder / f"{kind}{entry.slug}-{entry.version}.zip"
     path = _download(entry.url, entry.sha256, dest, entry.size, on_progress, entry.size)
     if path.stat().st_size != entry.size:
         path.unlink(missing_ok=True)
@@ -432,28 +539,31 @@ def fetch_asset(asset: Asset, cache_dir: Path | None = None) -> Path:
 # unpacking, installing, uninstalling
 # ---------------------------------------------------------------------------
 
-def _safe_names(zf: zipfile.ZipFile) -> list[tuple[zipfile.ZipInfo, PurePosixPath]]:
+def _safe_names(zf: zipfile.ZipFile, *, escapes: str = ESCAPES, too_big: str = DAMAGED,
+                too_many: str = ESCAPES,
+                max_files: int = UNPACKED_MAX_FILES, max_bytes: int = UNPACKED_MAX_BYTES,
+                ) -> list[tuple[zipfile.ZipInfo, PurePosixPath]]:
     """every member with its path, or StoreError if any of them could land
     outside the plugin's folder (``..``, absolute, a symlink, a device)."""
     out = []
     total = 0
     infos = zf.infolist()
-    if len(infos) > UNPACKED_MAX_FILES:
-        raise StoreError(ESCAPES)
+    if len(infos) > max_files:
+        raise StoreError(too_many)
     for info in infos:
         name = info.filename
         if "\\" in name or name.startswith("/") or re.match(r"^[A-Za-z]:", name):
-            raise StoreError(ESCAPES)
+            raise StoreError(escapes)
         path = PurePosixPath(name)
         if path.is_absolute() or ".." in path.parts or not path.parts:
-            raise StoreError(ESCAPES)
+            raise StoreError(escapes)
         mode = info.external_attr >> 16
         kind = stat.S_IFMT(mode)
         if kind and kind not in (stat.S_IFREG, stat.S_IFDIR):
-            raise StoreError(ESCAPES)          # symlinks, devices, fifos
+            raise StoreError(escapes)          # symlinks, devices, fifos
         total += info.file_size
-        if total > UNPACKED_MAX_BYTES:
-            raise StoreError(DAMAGED)
+        if total > max_bytes:
+            raise StoreError(too_big)
         out.append((info, path))
     return out
 
@@ -602,6 +712,362 @@ def empty_trash(trash_dir: Path | None = None, keep: Path | None = None) -> None
         if keep is not None and child == keep:
             continue
         shutil.rmtree(child, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# themes
+#
+# A theme is someone else's file, and tide reads its stylesheet and puts
+# its settings on, so a theme zip is held to a much smaller shape than a
+# plugin's: one folder, a theme.toml, maybe a theme.qss, maybe pictures.
+# Nothing in it is ever run. The checks, in the order they happen:
+#   1. the download matches the signed index (size and sha256, as always)
+#   2. read_theme_zip: names, kinds and sizes, before a byte is written
+#   3. check_theme: the toml parses and is the theme the index says, and
+#      neither it nor the stylesheet can point outside the theme
+#   4. only then are the files written, into a staging folder, and the
+#      folder is moved into the themes dir in one step
+# ---------------------------------------------------------------------------
+
+# names Windows won't let a file have, whatever its extension
+_WIN_RESERVED = frozenset({"con", "prn", "aux", "nul", "clock$",
+                           *(f"com{i}" for i in range(1, 10)),
+                           *(f"lpt{i}" for i in range(1, 10))})
+# one path part of a file in a theme zip: plain characters only, so there
+# is no ':' (drive letters, streams), no '*' or '?' (windows), no spaces
+# that a path gets trimmed at, and no leading '.' (our own marker file)
+_THEME_PART_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+# a '..' that is a path step
+_DOTDOT_RE = re.compile(r"(^|[\\/])\.\.($|[\\/])")
+_URL_START_RE = re.compile(r"url\s*\(", re.IGNORECASE)
+_URL_FULL_RE = re.compile(
+    r"""url\s*\(\s*(?:"([^"\\]*)"|'([^'\\]*)'|([^)"'\s\\]*))\s*\)""", re.IGNORECASE)
+
+
+def _theme_part_ok(part: str) -> bool:
+    if not _THEME_PART_RE.match(part) or part.endswith("."):
+        return False
+    return part.split(".")[0].lower() not in _WIN_RESERVED
+
+
+def _read_member(zf: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int) -> bytes:
+    """a member's bytes, at most ``cap``. the size in a zip's header is
+    only a claim, so the limit is on what actually comes out."""
+    try:
+        with zf.open(info) as src:
+            data = src.read(cap + 1)
+    except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, EOFError, zlib.error):
+        raise StoreError(DAMAGED) from None
+    if len(data) > cap:
+        raise StoreError(THEME_TOO_BIG)
+    return data
+
+
+def _is_image(ext: str, data: bytes) -> bool:
+    """is it the picture its extension says (not a script renamed)?"""
+    heads = THEME_IMAGE_TYPES.get(ext)
+    if heads is None or not any(data.startswith(h) for h in heads):
+        return False
+    return ext != ".webp" or data[8:12] == b"WEBP"
+
+
+def read_theme_zip(zip_path: Path) -> dict[str, bytes]:
+    """a theme zip's files as {path inside the theme: bytes}, or StoreError.
+
+    The zip must hold exactly one top-level folder, and in it only
+    ``theme.toml``, ``theme.qss`` and pictures (png, jpeg, gif, webp, whose
+    first bytes must say so). Everything else is refused: scripts, fonts,
+    svg (it can pull in other files), archives, a second folder, a file
+    loose at the top. Nothing is written here."""
+    try:
+        zf = zipfile.ZipFile(zip_path)
+    except (zipfile.BadZipFile, OSError):
+        raise StoreError(DAMAGED) from None
+    with zf:
+        # '..', absolute paths, backslashes, drive letters, symlinks and
+        # devices, and the file count and declared size
+        members = _safe_names(zf, escapes=THEME_ESCAPES, too_big=THEME_TOO_BIG,
+                              too_many=THEME_TOO_BIG, max_files=THEME_MAX_FILES,
+                              max_bytes=THEME_UNPACKED_MAX_BYTES)
+        tops: set[str] = set()
+        seen: set[str] = set()
+        files: dict[str, bytes] = {}
+        total = 0
+        for info, path in members:
+            parts = path.parts
+            tops.add(parts[0])
+            # plain names only, and not deep: a hostile name can't be
+            # one that only means something on one filesystem
+            if len(parts) > THEME_MAX_DEPTH + 1 or not all(_theme_part_ok(x) for x in parts):
+                raise StoreError(THEME_FILES)
+            if info.is_dir():
+                continue
+            if len(parts) < 2:
+                raise StoreError(THEME_FILES)          # a file loose at the top
+            key = "/".join(parts[1:])
+            # 'Theme.TOML' and 'theme.toml' are one file on windows and
+            # macos: two of them is a way to swap a file after the checks
+            if key.lower() in seen:
+                raise StoreError(THEME_FILES)
+            seen.add(key.lower())
+            ext = PurePosixPath(key).suffix.lower()
+            if key == "theme.toml":
+                cap = THEME_TOML_MAX_BYTES
+            elif key == "theme.qss":
+                cap = THEME_QSS_MAX_BYTES
+            elif ext in THEME_IMAGE_TYPES:
+                cap = THEME_IMAGE_MAX_BYTES
+            else:
+                raise StoreError(THEME_FILES)
+            data = _read_member(zf, info, cap)
+            if ext in THEME_IMAGE_TYPES and key not in ("theme.toml", "theme.qss") \
+                    and not _is_image(ext, data):
+                raise StoreError(THEME_FILES)
+            total += len(data)
+            if total > THEME_UNPACKED_MAX_BYTES:
+                raise StoreError(THEME_TOO_BIG)
+            files[key] = data
+    if len(tops) != 1 or "theme.toml" not in files:
+        raise StoreError(THEME_FILES)
+    return files
+
+
+def _style_text_ok(text: str) -> bool:
+    """can this string from theme.toml be spliced into a stylesheet
+    without closing a rule, opening one, or fetching something? tokens
+    are pasted into the qss as they are."""
+    if any(c in text for c in "{};\\"):
+        return False
+    low = text.lower()
+    if "://" in text or "@import" in low or "qproperty" in low or _URL_START_RE.search(text):
+        return False
+    return not _DOTDOT_RE.search(text)
+
+
+def _strings_ok(value) -> bool:
+    if isinstance(value, str):
+        return _style_text_ok(value)
+    if isinstance(value, dict):
+        return all(isinstance(k, str) and _style_text_ok(k) and _strings_ok(v)
+                   for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return all(_strings_ok(v) for v in value)
+    return True
+
+
+def qss_stays_inside(text: str, images: set[str]) -> bool:
+    """does this stylesheet only touch the theme's own pictures? ``images``
+    are the picture paths in the theme's folder. Refused, outright:
+    - ``url(...)`` to anything but one of those (so no absolute path, no
+      ``..``, no drive letter, no ``:/resource``, no ``file:`` or network
+      address: each of them fails 'is one of the theme's own pictures')
+    - a ``url`` that isn't plainly ``url(path)`` or ``url("path")``
+    - ``://`` anywhere, ``@import``, and ``qproperty-`` (which sets
+      properties on widgets, some of which load things)
+    - a backslash, which css can use to spell any of the above
+    Comments count too: whatever tide's parser takes for code is checked,
+    not what this check thinks a comment is."""
+    low = text.lower()
+    if "\\" in text or "://" in text or "@import" in low or "qproperty" in low:
+        return False
+    for m in _URL_START_RE.finditer(text):
+        full = _URL_FULL_RE.match(text, m.start())
+        if full is None:
+            return False
+        target = next((g for g in full.groups() if g is not None), "")
+        if target.startswith("./"):
+            target = target[2:]
+        if target not in images:
+            return False
+    return True
+
+
+def check_theme(files: dict[str, bytes], slug: str) -> None:
+    """step 3: the theme.toml and theme.qss in ``files`` are readable, say
+    they are ``slug`` (if they say anything), and reach nowhere else."""
+    try:
+        data = tomllib.loads(files["theme.toml"].decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        raise StoreError(THEME_UNREADABLE) from None
+    meta = data.get("meta", {})
+    if not isinstance(meta, dict):
+        raise StoreError(THEME_UNREADABLE)
+    if meta.get("slug") is not None and meta.get("slug") != slug:
+        raise StoreError(THEME_MISMATCH)
+    # [meta] is only ever shown. every other table can end up in the qss
+    # (tokens) or in a font name, so none of it may carry qss of its own
+    if not all(_strings_ok(v) for k, v in data.items() if k != "meta"):
+        raise StoreError(THEME_STYLE)
+    qss = files.get("theme.qss")
+    if qss is not None:
+        try:
+            text = qss.decode("utf-8")
+        except UnicodeDecodeError:
+            raise StoreError(THEME_UNREADABLE) from None
+        images = {k for k in files if PurePosixPath(k).suffix.lower() in THEME_IMAGE_TYPES}
+        if not qss_stays_inside(text, images):
+            raise StoreError(THEME_STYLE)
+
+
+def _theme_slugs(base: Path) -> dict[Path, str]:
+    """{folder: the slug its theme.toml gives it} for the themes in ``base``."""
+    out: dict[Path, str] = {}
+    try:
+        children = sorted(base.iterdir())
+    except OSError:
+        return out
+    for child in children:
+        if child.name.startswith(".") or not (child / "theme.toml").is_file():
+            continue
+        try:
+            with open(child / "theme.toml", "rb") as f:
+                meta = tomllib.load(f).get("meta", {})
+            slug = meta.get("slug") if isinstance(meta, dict) else None
+        except (OSError, tomllib.TOMLDecodeError):
+            slug = None
+        out[child] = str(slug or child.name)
+    return out
+
+
+def _tide_theme_slugs() -> set[str]:
+    """the themes that come with tide, which a store theme must not shadow."""
+    here = Path(__file__).parent / "themes"
+    slugs: set[str] = set()
+    for base in (here, Path("/usr/share/tide/themes")):
+        slugs.update(_theme_slugs(base).values())
+    return slugs
+
+
+def theme_marker(slug: str, root: Path | None = None) -> dict | None:
+    """what tide wrote when it installed ``slug``, or None: the theme isn't
+    in the themes dir, or it is yours (tide never touches those)."""
+    root = root or config.USER_THEMES_DIR
+    folder = root / slug
+    if not _SLUG_RE.match(slug) or folder.is_symlink():
+        return None
+    try:
+        data = json.loads((folder / THEME_MARKER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and data.get("slug") == slug else None
+
+
+def installed_theme_version(slug: str, root: Path | None = None) -> str | None:
+    marker = theme_marker(slug, root)
+    return str(marker.get("version", "")) if marker is not None else None
+
+
+def cant_install_theme(entry: ThemeEntry, root: Path | None = None,
+                       tide_version: str | None = None) -> str:
+    """why ``entry`` can't be installed here, or ""."""
+    root = root or config.USER_THEMES_DIR
+    if tide_version is None:
+        from . import __version__ as tide_version
+    if entry.min_tide and newer(entry.min_tide, tide_version):
+        return f"needs tide {entry.min_tide}"
+    if entry.slug in _tide_theme_slugs():
+        return "tide has a theme with that name already"
+    folder = root / entry.slug
+    if folder.exists() or folder.is_symlink():
+        if theme_marker(entry.slug, root) is None:
+            return "you have your own theme with that name"
+    for other, slug in _theme_slugs(root).items():
+        if slug == entry.slug and other.name != entry.slug:
+            return "you have your own theme with that name"
+    return ""
+
+
+def _write_theme(files: dict[str, bytes], dest: Path) -> None:
+    root = dest.resolve()
+    for key, data in files.items():
+        target = (root / Path(*key.split("/"))).resolve()
+        # the names were checked already; this is the last look, at the
+        # place each file is really going
+        if root not in target.parents:
+            raise StoreError(THEME_ESCAPES)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+
+def install_theme(entry: ThemeEntry, root: Path | None = None, *,
+                  downloads_dir: Path | None = None, tide_version: str | None = None,
+                  on_progress: Callable[[int, int], None] | None = None) -> Path:
+    """download a theme, check it, and put it in ``<root>/<slug>/`` (root:
+    the user themes dir). an update swaps the folder only once the new one
+    is whole; on any failure the old theme is as it was and nothing of the
+    new one is left behind."""
+    root = root or config.USER_THEMES_DIR
+    why = cant_install_theme(entry, root, tide_version)
+    if why:
+        raise StoreError(why)
+    zip_path = download(entry, downloads_dir, on_progress)
+    try:
+        files = read_theme_zip(zip_path)
+        check_theme(files, entry.slug)
+        # staging is inside the themes dir (so the final move can't cross
+        # a disk) but under a dot name with no theme.toml of its own, so
+        # a theme list read meanwhile doesn't see a half-written theme
+        staging = root / THEME_STAGING
+        staging.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(dir=str(staging), prefix=f"{entry.slug}."))
+        try:
+            fresh = work / entry.slug
+            _write_theme(files, fresh)
+            (fresh / THEME_MARKER).write_text(json.dumps({
+                "slug": entry.slug, "version": entry.version, "sha256": entry.sha256,
+            }), encoding="utf-8")
+            final = root / entry.slug
+            aside = work / "old"
+            had = final.exists() or final.is_symlink()
+            if had:
+                os.replace(final, aside)
+            try:
+                os.replace(fresh, final)
+            except OSError:
+                if had:
+                    os.replace(aside, final)
+                raise StoreError(DAMAGED) from None
+            return final
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+            try:
+                staging.rmdir()
+            except OSError:
+                pass
+    finally:
+        zip_path.unlink(missing_ok=True)
+
+
+def uninstall_theme(slug: str, root: Path | None = None) -> None:
+    """take a store theme out of the themes dir. only a folder tide itself
+    installed (it has the marker); a theme of yours is never touched. the
+    caller moves the app off it first if it's in use."""
+    root = root or config.USER_THEMES_DIR
+    if theme_marker(slug, root) is None:
+        raise StoreError("that theme isn't from the store")
+    staging = root / THEME_STAGING
+    staging.mkdir(parents=True, exist_ok=True)
+    holder = Path(tempfile.mkdtemp(dir=str(staging), prefix=f"{slug}.removed."))
+    try:
+        os.replace(root / slug, holder / "x")
+    except OSError:
+        shutil.rmtree(holder, ignore_errors=True)
+        raise StoreError("couldn't remove that theme") from None
+    shutil.rmtree(holder, ignore_errors=True)
+    try:
+        staging.rmdir()
+    except OSError:
+        pass
+
+
+def swatch_of(tokens: dict) -> tuple[str, ...]:
+    """(bg, bg_alt, fg, accent) from a theme's [tokens], a fallback for
+    any that isn't a plain #rrggbb."""
+    def pick(key: str, default: str) -> str:
+        v = tokens.get(key)
+        return v.lower() if isinstance(v, str) and _HEX_RE.match(v) else default
+    bg = pick("bg", "#101010")
+    return (bg, pick("bg_alt", bg), pick("fg", "#e6e6e6"), pick("accent", "#d4b95e"))
 
 
 # ---------------------------------------------------------------------------
