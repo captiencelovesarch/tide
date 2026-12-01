@@ -37,6 +37,10 @@ class SourceRegistry(QObject):
     # a plugin added or took away a source (ctx.sources); the source panel
     # rebuilds its rows
     listing_changed = Signal()
+    # who is signed in to a source changed: signed in, signed out, or the
+    # account's name / picture arrived. Emitted via notify_account_changed(),
+    # often from a worker thread (queued to GUI receivers like auth_expired).
+    account_changed = Signal(str)           # slug
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -101,6 +105,12 @@ class SourceRegistry(QObject):
         self._enabled.setdefault(slug, True)
         self._enabled[slug] = True
         self.active_changed.emit(slug)
+
+    def notify_account_changed(self, slug: str) -> None:
+        """Report that ``slug``'s signed-in state or account details moved
+        (the nav rail's account button listens)."""
+        if slug in self._sources:
+            self.account_changed.emit(slug)
 
     def notify_auth_expired(self, slug: str) -> None:
         """Report that ``slug``'s stored credentials no longer authenticate.

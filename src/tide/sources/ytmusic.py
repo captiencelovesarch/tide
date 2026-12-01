@@ -315,6 +315,7 @@ class YTMusicSource(MusicSource):
         self._song_memo_lock = threading.Lock()
         # Filled by probe_auth from get_account_info; "" until verified.
         self.account_name = ""
+        self.account_photo = ""     # the account picture's url
 
     # ---------- auth surface ----------
 
@@ -330,6 +331,7 @@ class YTMusicSource(MusicSource):
         self._auth_expired = True
         from . import registry
         registry().notify_auth_expired(self.slug)
+        registry().notify_account_changed(self.slug)
 
     def probe_auth(self) -> None:
         """One cheap authenticated round-trip.
@@ -360,7 +362,18 @@ class YTMusicSource(MusicSource):
         # The home greeting wants a first name; the probe already paid for
         # the round-trip, so bank it.
         if isinstance(info, dict):
+            before = (self.account_name, self.account_photo)
             self.account_name = str(info.get("accountName") or "")
+            self.account_photo = str(info.get("accountPhotoUrl") or "")
+            if before != (self.account_name, self.account_photo):
+                self._account_changed()
+
+    def _account_changed(self) -> None:
+        from . import registry
+        try:
+            registry().notify_account_changed(self.slug)
+        except Exception:
+            pass
 
     def is_authenticated(self) -> bool:
         return self.yt is not None and not self._signed_out and not self._auth_expired
@@ -382,6 +395,8 @@ class YTMusicSource(MusicSource):
         from .. import auth
         auth.clear_saved_auth()
         self._signed_out = True
+        self.account_name = self.account_photo = ""
+        self._account_changed()
 
     def reload_client(self) -> bool:
         """Rebuild the live client from whatever is currently saved on disk.
@@ -399,6 +414,7 @@ class YTMusicSource(MusicSource):
         self._signed_out = False
         self._auth_expired = False
         self._last_auth_ok = None      # unverified until the next probe
+        self._account_changed()
         return True
 
     def begin_auth(self, parent_widget) -> bool:

@@ -711,6 +711,14 @@ class MainWindow(QMainWindow):
         self.nav_fx_btn.clicked.connect(lambda: self._switch_view("audio_fx"))
         self.nav_plugins_btn.clicked.connect(lambda: self._switch_view("plugins"))
         self.nav_settings_btn.clicked.connect(self.open_settings)
+        # Not a view, so not in _nav_buttons: "sign in", or the account's
+        # picture with sign out behind it (ui/account_button.py).
+        from .account_button import AccountButton
+        self.nav_account_btn = AccountButton()
+        self.nav_account_btn.setRole("row")
+        self.nav_account_btn.sign_in_requested.connect(self._account_sign_in)
+        self.nav_account_btn.sign_out_requested.connect(self._account_sign_out)
+        self._account_photo_url = ""
 
         nav_col = QVBoxLayout()
         self._nav_col = nav_col
@@ -725,6 +733,7 @@ class MainWindow(QMainWindow):
         nav_col.addStretch(1)
         nav_col.addWidget(self.nav_plugins_btn)
         nav_col.addWidget(self.nav_settings_btn)
+        nav_col.addWidget(self.nav_account_btn)
         # modern: icon + bare label rows (brutalist ignores the role).
         for _btn in self._nav_buttons.values():
             _btn.setRole("row")
@@ -1025,6 +1034,8 @@ class MainWindow(QMainWindow):
         # delivery onto this (GUI) thread, so the slot may build widgets.
         self._auth_expired_toasted: set[str] = set()
         source_registry().auth_expired.connect(self._on_source_auth_expired)
+        source_registry().account_changed.connect(self._refresh_account)
+        QTimer.singleShot(0, self._refresh_account)
         # Silent auto-refresh bookkeeping (see _try_auto_refresh).
         self._auto_refresh_inflight = False
         self._auto_refresh_at: float | None = None    # monotonic, last attempt
@@ -1374,6 +1385,67 @@ class MainWindow(QMainWindow):
         src = getattr(self, "api", None)
         name = getattr(src, "name", "") or "youtube music"
         self.search.setPlaceholderText(f"search {name}…")
+
+    # ---------- the account button ----------
+
+    def _refresh_account(self, *_args) -> None:
+        """Put youtube music's signed-in state, name and picture on the
+        rail's account button."""
+        btn = getattr(self, "nav_account_btn", None)
+        if btn is None:
+            return
+        source = source_registry().get("ytmusic")
+        try:
+            signed_in = bool(source is not None and source.is_authenticated())
+        except Exception:
+            signed_in = False
+        name = str(getattr(source, "account_name", "") or "") if signed_in else ""
+        photo = str(getattr(source, "account_photo", "") or "") if signed_in else ""
+        btn.set_account(signed_in, name)
+        self._account_photo_url = photo
+        if not photo:
+            btn.set_picture(None)
+            return
+        from . import art_cache
+
+        def ready(image, url=photo) -> None:
+            try:
+                if image is not None and self._account_photo_url == url:
+                    self.nav_account_btn.set_picture(image)
+            except RuntimeError:
+                pass        # the window went away first
+
+        image = art_cache.cache().request(photo, ready)
+        if image is not None:
+            btn.set_picture(image)
+
+    def _account_sign_in(self) -> None:
+        # off the click: the sign-in dialog is modal
+        QTimer.singleShot(0, self._do_account_sign_in)
+
+    def _do_account_sign_in(self) -> None:
+        ok = False
+        try:
+            ok = bool(self.source_view.reauth_source("ytmusic"))
+        except Exception:
+            ok = False
+        self._refresh_account()
+        if ok:
+            self._auth_expired_toasted.discard("ytmusic")
+            # one round-trip brings the name and the picture
+            self._run_auth_heartbeat()
+
+    def _account_sign_out(self) -> None:
+        try:
+            self.source_view._sign_out_source("ytmusic")
+        except Exception:
+            pass
+        self._refresh_account()
+        from .toast import show_toast
+        try:
+            show_toast(self.toast_host(), "signed out of youtube music.")
+        except Exception:
+            pass
 
     def _run_auth_heartbeat(self) -> None:
         """Fire one cheap authenticated round-trip off-thread.
@@ -4005,6 +4077,12 @@ class MainWindow(QMainWindow):
             else:
                 btn.setSvgIcon(None)
                 btn.setIconGlyph(nav_icons.icon_for(set_name, slot))
+        from .account_button import GLYPHS as _account_glyphs
+        if set_name == "svg":
+            self.nav_account_btn.setSvgIcon(nav_icons.svg_text_for("account"))
+        else:
+            self.nav_account_btn.setSvgIcon(None)
+            self.nav_account_btn.setIconGlyph(_account_glyphs.get(set_name))
         self._nav_icon_set = set_name
         self._apply_nav_rail()
 
@@ -4047,6 +4125,7 @@ class MainWindow(QMainWindow):
         def _labels() -> None:
             for btn in self._nav_buttons.values():
                 btn.setLabelHidden(collapsed)
+            self.nav_account_btn.setLabelHidden(collapsed)
 
         if not animate:
             _labels()
