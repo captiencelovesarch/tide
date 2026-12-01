@@ -54,7 +54,7 @@ class LyricsResult:
     line_ends: list = field(default_factory=list)
     word_lines: list = field(default_factory=list)
     # where the lines came from, as the lyrics menu names it:
-    # "youtube music" | "lrclib" | "netease" ("" = unknown)
+    # "youtube music" | "lrclib" | "unison" | "netease" ("" = unknown)
     source: str = ""
 
     @property
@@ -237,6 +237,28 @@ def fetch_netease(track) -> LyricsResult | None:
                         word_lines=list(sheet), source="netease")
 
 
+def fetch_unison(track) -> LyricsResult | None:
+    """Unison's lyrics for ``track``'s video as a whole result (the lyrics
+    menu's "unison" pick). Timed against this exact video."""
+    from . import lyrics_unison
+    try:
+        entry = lyrics_unison.fetch(track)
+    except Exception:
+        return None
+    if not entry:
+        return None
+    sheet = lyrics_unison.sheet_of(entry)
+    if not sheet:
+        plain = str(entry.get("plain") or "").strip()
+        return LyricsResult(plain_text=plain, source="unison") if plain else None
+    return LyricsResult(plain_text="\n".join(l.text for l in sheet),
+                        timed_lines=[(l.start, l.text) for l in sheet],
+                        line_ends=[l.end for l in sheet],
+                        word_lines=(list(sheet) if any(l.timing == "source" for l in sheet)
+                                    else []),
+                        source="unison")
+
+
 # ---------- one fetch per song, shared ----------
 # The lyrics views, the headless tracker (discord, plugins) and the
 # next-song prefetch all ask for the same song, often at the same moment.
@@ -288,6 +310,8 @@ def _fetch_from(api_obj, track, source: str | None) -> LyricsResult | None:
                             duration_seconds=int(track.duration_seconds or 0))
     if source == "netease":
         return fetch_netease(track)
+    if source == "unison":
+        return fetch_unison(track)
     if source == "youtube music":
         timed = getattr(api_obj, "_yt_timed_lyrics", None)
         result = timed(track.video_id) if callable(timed) else None

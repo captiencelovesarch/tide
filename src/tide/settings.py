@@ -150,6 +150,11 @@ class Settings:
     # Where word timing comes from: "sources" (word-synced lyrics when a
     # source has them, else spread by length) | "lines" (always spread).
     lyrics_word_timing: str = "sources"
+    # Ask Unison (Better Lyrics' community lyrics) for word-synced lyrics
+    # (sends the video id, title, artist, album and length). Off for now:
+    # Unison's terms want its credit shown next to the lyrics, linked, and
+    # tide only shows it in the lyrics menu so far.
+    lyrics_unison: bool = False
     # Ask NetEase Cloud Music for word-synced lyrics (sends title + artist).
     lyrics_netease: bool = True
     # (precise timing, against the track's own audio, is the lyric timing

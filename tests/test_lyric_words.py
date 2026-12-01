@@ -192,5 +192,59 @@ class ProgressTest(unittest.TestCase):
         self.assertIsNone(lw.sheet_from_payload("not json"))
 
 
+TTML = """<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
+    xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Word">
+  <head><metadata><ttm:agent xml:id="v1" type="person"/></metadata></head>
+  <body dur="3:00.000"><div>
+    <p begin="0:14.445" end="0:17.521" ttm:agent="v1"><span begin="0:14.445" end="0:14.895">Oh,</span> <span begin="0:15.125" end="0:15.392">am</span> <span begin="0:15.392" end="0:15.738">I</span></p>
+    <p begin="17.6s" end="21s"><span begin="17.6" end="18.0">tip</span><span begin="18.0" end="18.4">py</span> <span begin="18.4" end="19.0">toes</span>!<span ttm:role="x-bg"><span begin="19.2" end="19.8">(ooh)</span></span><span ttm:role="x-translation" xml:lang="es">de puntillas</span></p>
+    <p begin="1:02:03.5" end="1:02:05">an hour in</p>
+    <p>no time at all</p>
+  </div></body>
+</tt>"""
+
+
+class ParseTtmlTest(unittest.TestCase):
+    def test_clock_values(self) -> None:
+        self.assertAlmostEqual(lw.ttml_time("12.5"), 12.5)
+        self.assertAlmostEqual(lw.ttml_time("12.5s"), 12.5)
+        self.assertAlmostEqual(lw.ttml_time("1:02.345"), 62.345)
+        self.assertAlmostEqual(lw.ttml_time("1:02:03.4"), 3723.4)
+        self.assertIsNone(lw.ttml_time("soon"))
+        self.assertIsNone(lw.ttml_time(None))
+
+    def test_words_syllables_and_lines(self) -> None:
+        sheet = lw.parse_ttml(TTML)
+        self.assertEqual([l.text for l in sheet], ["Oh, am I", "tippy toes!", "an hour in"])
+        first, second, third = sheet
+        self.assertEqual(first.timing, "source")
+        self.assertEqual([w.text for w in first.words], ["Oh,", "am", "I"])
+        self.assertAlmostEqual(first.start, 14.445)
+        self.assertAlmostEqual(first.end, 17.521)
+        self.assertAlmostEqual(first.words[1].start, 15.125)
+        self.assertAlmostEqual(first.words[1].end, 15.392)
+        # syllables with no space between them are one word, and loose
+        # punctuation rides on the word before it
+        self.assertEqual([w.text for w in second.words], ["tippy", "toes!"])
+        self.assertAlmostEqual(second.words[0].start, 17.6)
+        self.assertAlmostEqual(second.words[0].end, 18.4)
+        # no timed spans: a line-mode line with spread words
+        self.assertEqual(third.timing, "line")
+        self.assertAlmostEqual(third.start, 3723.5)
+        self.assertEqual([w.text for w in third.words], ["an", "hour", "in"])
+
+    def test_background_and_translation_spans_are_left_out(self) -> None:
+        second = lw.parse_ttml(TTML)[1]
+        self.assertNotIn("ooh", second.text)
+        self.assertNotIn("puntillas", second.text)
+
+    def test_bad_input_is_an_empty_sheet(self) -> None:
+        self.assertEqual(lw.parse_ttml(""), [])
+        self.assertEqual(lw.parse_ttml("<tt><body><p begin='1'>unclosed"), [])
+        self.assertEqual(lw.parse_ttml("just some words"), [])
+        bomb = '<!DOCTYPE tt [<!ENTITY a "aaaa">]><tt><body><p begin="1">&a;</p></body></tt>'
+        self.assertEqual(lw.parse_ttml(bomb), [])
+
+
 if __name__ == "__main__":
     unittest.main()

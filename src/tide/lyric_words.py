@@ -227,6 +227,110 @@ def parse_enhanced_lrc(text: str) -> list[WordLine]:
     return out
 
 
+_TTML_CLOCK = re.compile(r"^(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)s?$")
+# span roles that aren't the lead vocal: background vocals, and the
+# translation / romanization some sheets carry inside the line
+_TTML_SIDE_ROLES = ("x-bg", "x-translation", "x-roman")
+TTML_MAX_CHARS = 2 * 1024 * 1024
+
+
+def ttml_time(value: str | None) -> float | None:
+    """A TTML clock value in seconds: ``12.5``, ``12.5s``, ``1:02.345``,
+    ``1:02:03.4``. None when it isn't one."""
+    m = _TTML_CLOCK.match((value or "").strip())
+    if not m:
+        return None
+    a, b, secs = m.group(1), m.group(2), float(m.group(3))
+    if a is not None and b is not None:
+        return int(a) * 3600 + int(b) * 60 + secs
+    if a is not None:
+        return int(a) * 60 + secs
+    return secs
+
+
+def _local(name: str) -> str:
+    return name.rsplit("}", 1)[-1]
+
+
+def _attr(node, name: str) -> str | None:
+    for key, value in node.attrib.items():
+        if _local(key) == name:
+            return value
+    return None
+
+
+def parse_ttml(text: str) -> list[WordLine]:
+    """Apple-style TTML (what Better Lyrics' services hand out): one
+    ``<p begin end>`` per line, and in word-synced sheets one timed
+    ``<span>`` per word or syllable. Spans with no whitespace between
+    them are syllables of one word. Lines with no timed spans come back
+    with ``timing="line"``; a sheet with no line times at all returns [].
+
+    Only the lead vocal is read: background-vocal, translation and
+    romanization spans are left out."""
+    text = text or ""
+    if len(text) > TTML_MAX_CHARS or "<!DOCTYPE" in text or "<!ENTITY" in text:
+        return []           # lyrics are a few KB and never declare entities
+    from xml.etree import ElementTree
+    try:
+        root = ElementTree.fromstring(text)
+    except (ElementTree.ParseError, ValueError):
+        return []
+
+    def side(node) -> bool:
+        return (_attr(node, "role") or "") in _TTML_SIDE_ROLES
+
+    def walk(node, pieces: list, plain: list) -> None:
+        # the node's own text, then each child and the text after it
+        if node.text:
+            plain.append(node.text)
+            if pieces and node.text.strip():
+                s, e, frag = pieces[-1]
+                pieces[-1] = (s, e, frag + node.text)
+        for child in node:
+            if _local(child.tag) == "span" and not side(child):
+                begin, end = ttml_time(_attr(child, "begin")), ttml_time(_attr(child, "end"))
+                if begin is not None and not len(child):
+                    frag = child.text or ""
+                    plain.append(frag)
+                    pieces.append((begin, max(begin + MIN_WORD_S, end if end is not None else begin),
+                                   frag))
+                else:
+                    walk(child, pieces, plain)
+            tail = child.tail or ""
+            if tail:
+                plain.append(tail)
+                if pieces:
+                    s, e, frag = pieces[-1]
+                    pieces[-1] = (s, e, frag + tail)
+
+    out: list[WordLine] = []
+    for p in root.iter():
+        if _local(p.tag) != "p":
+            continue
+        start, end = ttml_time(_attr(p, "begin")), ttml_time(_attr(p, "end"))
+        pieces: list[tuple[float, float, str]] = []
+        plain: list[str] = []
+        walk(p, pieces, plain)
+        words = _join_pieces(pieces)
+        line_text = " ".join("".join(plain).split())
+        if not line_text:
+            continue
+        if words:
+            start = words[0].start if start is None else start
+            end = max(words[-1].end, end if end is not None else 0.0)
+        if start is None:
+            continue
+        if end is None or end <= start:
+            end = start + min(MAX_LINE_S, SECONDS_PER_CHAR * len(line_text))
+        if words:
+            out.append(WordLine(start, end, line_text, tuple(words), "source"))
+        else:
+            out.append(WordLine(start, end, line_text, spread_words(line_text, start, end)))
+    out.sort(key=lambda l: l.start)
+    return out
+
+
 def parse_lyricsfile(text: str) -> list[WordLine]:
     """LRClib's ``lyricsfile`` (YAML; lrcget's Lyricsfile 1.0): lines with
     start_ms / end_ms and optional ``words``. Needs PyYAML; without it,

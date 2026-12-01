@@ -48,7 +48,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import api, contrast, lyric_breaks, lyric_timing, lyric_words, lyrics_picks, qthreads, theming
+from .. import (
+    api, contrast, lyric_breaks, lyric_timing, lyric_words, lyrics_picks,
+    lyrics_unison, qthreads, theming,
+)
 from . import legibility, motion as motion_module, scale as _scale
 from .karaoke_line import SweepLine
 from .headings import Heading, line_heading as _line_heading
@@ -526,6 +529,15 @@ TOAST_MS = 1400
 # Clicking a line plays from it. The main window hands over its player's
 # seek; every lyrics view (tab, mini, fullscreen, visualizer tile) uses it.
 _seek_fn = None
+
+
+def _open_page(url: str) -> None:
+    """Open a credit link in the browser. https only: the address comes
+    from a lyrics service's answer."""
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+    if str(url).startswith("https://"):
+        QDesktopServices.openUrl(QUrl(url))
 
 
 def set_seeker(fn) -> None:
@@ -2521,11 +2533,32 @@ class LyricsView(QWidget):
             out.append("youtube music")
         out.append("lrclib")
         try:
+            if lyrics_unison.video_id_of(track) and lyric_timing.service().unison_allowed():
+                out.append("unison")
             if lyric_timing.service().netease_allowed():
                 out.append("netease")
         except Exception:
             pass
         return out
+
+    def _unison_credit(self) -> tuple[str, str] | None:
+        """(menu label, the song's page) when the lines or their word
+        timing on screen came from Unison, which asks to be named along
+        with whoever submitted the sheet."""
+        track, result = self._current_track, self._result
+        if track is None or result is None:
+            return None
+        try:
+            if getattr(result, "source", "") != "unison" and \
+                    lyric_timing.service().word_source(track, result) != "unison":
+                return None
+            got = lyrics_unison.credit(track)
+        except Exception:
+            return None
+        if got is None:
+            return None
+        name, page = got
+        return (f"timed by {name} on unison" if name else "timed on unison"), page
 
     def _source_menu(self, menu) -> None:
         """lyrics from <where they came from> ▸ automatic / each source,
@@ -2543,6 +2576,13 @@ class LyricsView(QWidget):
             act.triggered.connect(lambda _c=False, src=src: self.pick_source(src))
             group.addAction(act)
             sub.addAction(act)
+        credit = self._unison_credit()
+        if credit is not None:
+            label, page = credit
+            act = QAction(case(label), menu)
+            act.setToolTip(page)
+            act.triggered.connect(lambda _c=False, page=page: _open_page(page))
+            menu.addAction(act)
 
     def make_card(self, i: int) -> None:
         """Open the lyric card for line ``i`` and the lines after it."""
