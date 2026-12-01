@@ -207,8 +207,8 @@ class _Phase4Case(unittest.TestCase):
         return w
 
     def _settings_dialog(self, settings: Settings, window=None):
-        from tide.ui.settings import SettingsDialog
-        dlg = SettingsDialog(settings, parent=window)
+        from tide.ui.settings import SettingsPage
+        dlg = SettingsPage(settings, parent=window)
         self._widgets.append(dlg)
         return dlg
 
@@ -787,7 +787,7 @@ class AppearanceTabSeamTest(_Phase4Case):
         dlg.theme_picker.setCurrentIndex(dlg.theme_picker.findData("gruvbox"))
         QTest.qWait(20)
         self._flip_via_picker(dlg, "modern")
-        dlg.reject()
+        dlg.revert()
         QTest.qWait(40)
         self.assertEqual(s.preset, "modern")
         self.assertEqual(theming.manager().current().slug,

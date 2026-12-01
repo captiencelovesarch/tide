@@ -341,6 +341,7 @@ class TypeRolesEditor(QWidget):
             if role == "ui":
                 same = QLabel(theming.styled_case("the font row above"))
                 same.setProperty("class", "dim")
+                same.setWordWrap(True)      # the settings page can be narrow
                 grid.addWidget(same, r, 1)
             else:
                 fam = FamilyButton()
@@ -348,6 +349,9 @@ class TypeRolesEditor(QWidget):
                 widgets["family"] = fam
                 grid.addWidget(fam, r, 1)
             weight = QComboBox()
+            weight.setSizeAdjustPolicy(
+                QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            weight.setMinimumContentsLength(6)
             for w, label in typefaces.WEIGHTS:
                 weight.addItem(theming.styled_case(label), w)
             weight.currentIndexChanged.connect(lambda _i, ro=role: self._edit(ro))

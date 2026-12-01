@@ -1,23 +1,31 @@
-"""Settings dialog — generated from settings_schema.REGISTRY: tabs →
-sections → one widget per descriptor kind. Adding an option: add the
-Settings field, its OptionDesc, (maybe) a live applier.
+"""The settings page: a page in the main window's stack (tide 4; it
+was a modal dialog before), generated from settings_schema.REGISTRY:
+tabs → sections → one widget per descriptor kind. Adding an option:
+add the Settings field, its OptionDesc, (maybe) a live applier.
 
-The dialog reads the LIVE Settings object (the old whole-object save
-raced the satellite savers). Edits are diffed against an opening
-snapshot; accept writes ONLY the changed fields (save_fields) and
-hands the changed-key set to window.run_live_appliers. preview=True
-descriptors apply while the dialog is open and revert on cancel —
-previews never commit.
+The page reads the LIVE Settings object (the old whole-object save
+raced the satellite savers). Edits are diffed against a snapshot taken
+when the page opens and after every save; save writes ONLY the changed
+fields (save_fields) and emits ``committed`` with the changed-key set,
+which the window turns into its preset reconcile + run_live_appliers.
+preview=True descriptors apply while they are pending and go back on
+revert, so a preview never commits by itself.
+
+Commit model: a bar with [revert] [save] shows while anything is
+pending. Esc reverts. Leaving the page (any other view) saves, the
+same as pressing save; the window owns that half (_close_settings_page).
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -26,6 +34,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSpinBox,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -39,7 +48,7 @@ from . import scale
 
 
 # ---------------------------------------------------------------------------
-# dialog-side chrome the schema doesn't carry
+# page-side chrome the schema doesn't carry
 # ---------------------------------------------------------------------------
 
 # Generated widgets keep their v1 attribute names (tests and muscle
@@ -232,13 +241,21 @@ CUSTOM_BUILDERS: dict[str, object] = {
 }
 
 
+def _narrow_combo(combo: QComboBox) -> None:
+    """Size a combo by a short prototype, not its longest row, so a
+    long label never makes the page wider than a narrow window."""
+    combo.setSizeAdjustPolicy(
+        QComboBox.AdjustToMinimumContentsLengthWithIcon)
+    combo.setMinimumContentsLength(14)
+
+
 def _dim(label: QLabel) -> QLabel:
     label.setProperty("class", "dim")
     label.setWordWrap(True)
     return label
 
 
-# buttons plugins add to the dialog (ctx.ui.add_settings_button), each
+# buttons plugins add to the page (ctx.ui.add_settings_button), each
 # {"section", "label", "tooltip", "fn"}: tide powertools' editors live in
 # "power tools" and "shortcuts". fn(dialog) runs a turn after the click.
 PLUGIN_BUTTONS: list[dict] = []
@@ -280,17 +297,112 @@ def _page(*items) -> QScrollArea:
     scroll.setWidget(content)
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(QScrollArea.NoFrame)
-    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    # a last resort: the wide editors scroll on their own (_SideScroll),
+    # so this only shows at a scale nothing else fits either
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
     return scroll
 
 
-class SettingsDialog(QDialog):
-    """One window, every option — generated from the descriptor table.
-    Saves the field-diff on accept; previews revert on cancel."""
+# custom editors that are grids or strips, wider than any other row:
+# in a narrow window these scroll sideways on their own instead of
+# pushing the whole page wider than the window
+_SIDE_SCROLL_KEYS = frozenset({"font_roles", "bar_layout"})
 
-    # The descriptors that live-preview while the dialog is open, pinned
-    # against schema preview flags in tests. Everything here must have a
-    # branch in _apply_preview AND a revert in _on_cancel.
+
+class _SideScroll(QScrollArea):
+    """A wide editor that scrolls sideways when the page is narrower
+    than it. Always as tall as the editor (plus the scrollbar while
+    one shows), never taller."""
+
+    def __init__(self, inner: QWidget) -> None:
+        super().__init__()
+        self.setWidget(inner)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QScrollArea.NoFrame)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.setSizePolicy(self.sizePolicy().horizontalPolicy(),
+                           self.sizePolicy().Policy.Fixed)
+        self._narrow = False
+
+    def _height(self) -> int:
+        inner = self.widget()
+        h = max(inner.minimumSizeHint().height(), inner.sizeHint().height())
+        if self._narrow:
+            h += self.horizontalScrollBar().sizeHint().height()
+        return h
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(self.widget().sizeHint().width(), self._height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(min(160, self.widget().minimumSizeHint().width()),
+                     self._height())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        narrow = event.size().width() < self.widget().minimumSizeHint().width()
+        if narrow != self._narrow:
+            self._narrow = narrow
+            self.updateGeometry()
+        super().resizeEvent(event)
+
+
+class _WrapRow(QWidget):
+    """A field and its extras (a browse button, the ·per personality·
+    marker): one line when it fits, the extras under the field when it
+    doesn't. Its minimum width is the narrow form, so a marker never
+    makes the page wider than the window."""
+
+    def __init__(self, field: QWidget, extras: list[QWidget]) -> None:
+        super().__init__()
+        self._field = field
+        self._box = QBoxLayout(QBoxLayout.LeftToRight, self)
+        self._box.setContentsMargins(0, 0, 0, 0)
+        self._box.setSpacing(8)
+        self._box.addWidget(field, stretch=1)
+        self._extras = QHBoxLayout()
+        self._extras.setSpacing(8)
+        for extra in extras:
+            self._extras.addWidget(extra)
+        self._box.addLayout(self._extras)
+        self._box.setAlignment(self._extras, Qt.AlignLeft)
+
+    def _wide_width(self) -> int:
+        # the field's preferred width: a wide editor (_SideScroll) gets
+        # its whole grid before a marker may sit beside it
+        return (self._field.sizeHint().width() + self._box.spacing()
+                + self._extras.sizeHint().width())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        hint = super().minimumSizeHint()
+        narrow = max(self._field.minimumSizeHint().width(),
+                     self._extras.minimumSize().width())
+        return QSize(narrow, hint.height())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        want = (QBoxLayout.LeftToRight
+                if event.size().width() >= self._wide_width()
+                else QBoxLayout.TopToBottom)
+        if self._box.direction() != want:
+            self._box.setDirection(want)
+            self.updateGeometry()
+        super().resizeEvent(event)
+
+
+class SettingsPage(QWidget):
+    """Every option on one page, generated from the descriptor table.
+    Saves the field-diff on save (or when you leave the page); previews
+    go back on revert."""
+
+    # The changed-key tuple of a save, for the window's live-apply
+    # chain. Emitted on every save, even an empty one.
+    committed = Signal(tuple)
+    # True while something is pending (the bar is up).
+    dirty_changed = Signal(bool)
+
+    # The descriptors that live-preview while pending, pinned against
+    # schema preview flags in tests. Everything here must have a branch
+    # in _apply_preview AND a revert in _revert_previews.
     PREVIEW_KEYS = frozenset({
         "theme",
         "font_family_override",
@@ -302,15 +414,9 @@ class SettingsDialog(QDialog):
 
     def __init__(self, current_settings: settings_module.Settings, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("tide — settings")
-        self.setModal(True)
-        scale.fit_dialog(self, 680, 720, min_width=620)
-        # The scale can change from inside this very dialog; the theme
-        # manager re-emits theme_changed after a scale change, so refit
-        # then (grow only — a box the user dragged bigger stays bigger).
-        theming.manager().theme_changed.connect(self._refit_for_scale)
+        self.setObjectName("settingsPage")
 
-        # The LIVE settings object; accept writes changed fields onto it.
+        # The LIVE settings object; save writes changed fields onto it.
         self._settings = current_settings
         self._defaults = settings_module.Settings()
         self._descs = settings_schema.REGISTRY
@@ -322,31 +428,23 @@ class SettingsDialog(QDialog):
         self._originals: dict[str, object] = {}
         self._accepted_changes: tuple[str, ...] = ()
         self._populating = False
-        # reject() is every cancel path (button, Esc, window close);
-        # these guard the revert to run at most once, never after accept.
-        self._accepted = False
-        self._reverted = False
+        self._dirty = False
         # A strip-builder pick made while the LAYOUT is only a preview
-        # parks here — accept lands layout + bar together, cancel drops
+        # parks here — save lands layout + bar together, revert drops
         # both.
         self._pending_strip_overrides: dict | None = None
         self._pending_strip_base = ""
 
-        # Preview snapshot — what cancel puts back.
-        self._initial_theme = current_settings.theme
-        self._initial_thumbnails = current_settings.show_thumbnails or "theme"
-        self._initial_font = current_settings.font_family_override or ""
-        self._initial_font_size = int(current_settings.font_size_override_pt or 0)
-        self._initial_case = current_settings.text_case_override or ""
-        self._initial_layout = current_settings.layout or "classic"
-        self._initial_overrides = dict(current_settings.layout_overrides or {})
+        # Preview snapshot — what revert puts back.
+        self._take_snapshot()
 
         self._build_ui()
         self._populate()
+        self._update_bar()
 
         # Manual session refresh reports through a window signal (worker
         # + dedup live on MainWindow). Qt drops the connection with the
-        # dialog — no teardown bookkeeping.
+        # page — no teardown bookkeeping.
         win = self._find_main_window()
         if win is not None:
             win.session_refresh_finished.connect(self._on_refresh_session_finished)
@@ -366,6 +464,9 @@ class SettingsDialog(QDialog):
             form = forms.get(slot)
             if form is None:
                 form = QFormLayout()
+                # a narrow window puts the widget under its label
+                # instead of pushing the page wider than the window
+                form.setRowWrapPolicy(QFormLayout.WrapLongRows)
                 forms[slot] = form
                 section_order[desc.tab].append(desc.section)
             row = self._compose_row(desc, widget)
@@ -392,25 +493,56 @@ class SettingsDialog(QDialog):
         # settings with them. The tab stays one line long so people who
         # look here find them.
         tabs.addTab(_page(_plugins_moved()), "plugins")
-        # About is dialog chrome, not options — its own quiet tab.
+        # About is page chrome, not options — its own quiet tab.
         tabs.addTab(_page(*self._about_items()), "about")
+        tabs.tabBar().setUsesScrollButtons(True)
+        tabs.tabBar().setExpanding(False)
+        # a narrow window scrolls the tabs; the themes style tool buttons
+        # in a way that drops Qt's arrows, so the scrollers say it in text
+        for btn in tabs.tabBar().findChildren(QToolButton):
+            arrow = {"ScrollLeftButton": "‹",
+                     "ScrollRightButton": "›"}.get(btn.objectName())
+            if arrow:
+                btn.setToolButtonStyle(Qt.ToolButtonTextOnly)
+                btn.setText(arrow)
+                # Qt gives a scroller 16px; the themes' button padding
+                # would leave no room for the arrow
+                btn.setStyleSheet("padding: 0px;")
+        # no torn-tab zigzag on a scrolled bar (Qt's default, unthemed)
+        tabs.tabBar().setStyleSheet("QTabBar::tear { width: 0px; border: none; }")
         self._tabs = tabs
 
+        self.heading = Heading("settings")
+
+        # The pending bar: up while something differs from the last
+        # save. Buttons are deferred out of the click emission: a save
+        # can restyle the whole window (a personality flip).
         self.save_btn = QPushButton("save")
-        self.save_btn.setDefault(True)
-        self.save_btn.clicked.connect(self._on_save)
-        self.cancel_btn = QPushButton("cancel")
-        self.cancel_btn.clicked.connect(self._on_cancel)
-        btn_row = QHBoxLayout()
-        btn_row.addStretch(1)
-        btn_row.addWidget(self.cancel_btn)
-        btn_row.addWidget(self.save_btn)
+        self.save_btn.clicked.connect(
+            lambda: QTimer.singleShot(0, self._on_save))
+        self.revert_btn = QPushButton("revert")
+        self.revert_btn.setToolTip("put back everything since the last save (esc)")
+        self.revert_btn.clicked.connect(
+            lambda: QTimer.singleShot(0, self.revert))
+        self.bar_label = _dim(QLabel(
+            "unsaved changes. leaving settings saves them."))
+        bar = QFrame()
+        bar.setObjectName("settingsBar")
+        bar_row = QHBoxLayout(bar)
+        bar_row.setContentsMargins(0, 0, 0, 0)
+        bar_row.setSpacing(8)
+        bar_row.addWidget(self.bar_label, stretch=1)
+        bar_row.addWidget(self.revert_btn)
+        bar_row.addWidget(self.save_btn)
+        self.pending_bar = bar
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(22, 18, 22, 14)
+        self._root = root
+        root.setContentsMargins(24, 18, 24, 14)
         root.setSpacing(10)
+        root.addWidget(self.heading)
         root.addWidget(tabs, stretch=1)
-        root.addLayout(btn_row)
+        root.addWidget(bar)
 
     def _make_widget(self, desc: settings_schema.OptionDesc) -> QWidget:
         kind = desc.kind
@@ -423,6 +555,7 @@ class SettingsDialog(QDialog):
                 w = _RereadCombo(lambda d=desc: self._choice_rows(d))
             else:
                 w = QComboBox()
+            _narrow_combo(w)
             for value, label in self._choice_rows(desc):
                 w.addItem(label, value)
             w.currentIndexChanged.connect(
@@ -533,6 +666,8 @@ class SettingsDialog(QDialog):
                      widget: QWidget) -> QWidget:
         """The widget plus its row chrome: per-key extras (help buttons)
         and the ·per personality· marker for STASH_FIELDS descriptors."""
+        if desc.key in _SIDE_SCROLL_KEYS:
+            widget = _SideScroll(widget)
         extras: list[QWidget] = []
         if desc.key == "font_family_override":
             # 2.3: the live browser — search, each face in itself, a sample.
@@ -554,16 +689,9 @@ class SettingsDialog(QDialog):
             self._preset_markers[desc.key] = marker
         if not extras and marker is None:
             return widget
-        box = QWidget()
-        row = QHBoxLayout(box)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(8)
-        row.addWidget(widget, stretch=1)
-        for extra in extras:
-            row.addWidget(extra)
         if marker is not None:
-            row.addWidget(marker)
-        return box
+            extras.append(marker)
+        return _WrapRow(widget, extras)
 
     def _open_font_browser(self) -> None:
         from .appearance_pickers import FontBrowser
@@ -578,6 +706,7 @@ class SettingsDialog(QDialog):
         """The v1 full-family font picker: every system family in its
         own face, bundled fonts pinned up top, editable."""
         picker = QComboBox()
+        _narrow_combo(picker)
         picker.addItem("from theme", "")
         for f in ("IBM Plex Mono", "JetBrains Mono", "Inter"):
             picker.addItem(f"{f} · bundled", f)
@@ -624,9 +753,12 @@ class SettingsDialog(QDialog):
         picker.setInsertPolicy(QComboBox.NoInsert)
         picker.currentIndexChanged.connect(
             lambda _i=0, k=desc.key: self._on_option_changed(k))
+        # a typed family name applies on save; the bar has to show it's
+        # pending all the same
+        picker.editTextChanged.connect(lambda _t="": self._update_bar())
         return picker
 
-    # ---------- dialog chrome (hand-built, non-descriptor surfaces) ----------
+    # ---------- page chrome (hand-built, non-descriptor surfaces) ----------
 
     def _tab_prelude(self, tab: str) -> list:
         if tab == "appearance":
@@ -702,8 +834,8 @@ class SettingsDialog(QDialog):
             self.refresh_session_btn = QPushButton("refresh session")
             self.refresh_session_btn.clicked.connect(self._on_refresh_session)
             # Inline state row: at rest → "checking browsers…" → outcome.
-            # The window also toasts, but this modal sits over the toast
-            # host — the row is what the user actually sees.
+            # The window also toasts; the row keeps the answer next to
+            # the button that asked.
             self.refresh_session_status = _dim(QLabel(self._session_state_text()))
             refresh_key = self._binding_text("refresh_session", "ctrl+shift+r")
             key_line = (f" {refresh_key} does the same thing without opening "
@@ -808,6 +940,7 @@ class SettingsDialog(QDialog):
             "brings yours back exactly as you left them."
         ))
         self.personality_picker = QComboBox()
+        _narrow_combo(self.personality_picker)
         self.personality_picker.setToolTip(
             "flips the whole look at once: theme, layout, motion, corners, "
             "nav icons, backdrops, sounds and glyphs.")
@@ -820,9 +953,10 @@ class SettingsDialog(QDialog):
         self.chooser_btn.clicked.connect(self._on_open_chooser)
         row = QHBoxLayout()
         row.setSpacing(8)
-        row.addWidget(self.personality_picker)
+        # stretches, so the blurb in each row shows whole when there's
+        # room and shortens only in a narrow window
+        row.addWidget(self.personality_picker, stretch=1)
         row.addWidget(self.chooser_btn)
-        row.addStretch(1)
         col = QVBoxLayout()
         col.setSpacing(6)
         col.addWidget(blurb)
@@ -864,7 +998,7 @@ class SettingsDialog(QDialog):
         QTimer.singleShot(0, lambda: self._flip_personality(preset_id))
 
     def _flip_personality(self, preset_id: str) -> None:
-        """Commit a flip from inside the open dialog, through
+        """Commit a flip from the settings page, through
         app.commit_personality_choice — the ONE commit path the wizard
         and chooser take too, so stamp / slot seeding / manager order /
         field-scoped save are identical whichever door the user came
@@ -887,7 +1021,7 @@ class SettingsDialog(QDialog):
         QTimer.singleShot(0, self._do_open_chooser)
 
     def _do_open_chooser(self) -> None:
-        """Reopen "choose your tide" over the settings dialog.
+        """Reopen "choose your tide" over the window.
         app.run_chooser owns the modal and the commit; a dismissal
         resolves to nothing and leaves the personality untouched."""
         from .. import app as app_module
@@ -901,11 +1035,43 @@ class SettingsDialog(QDialog):
             # dialog and the app agree.
             self._rebase_after_personality_flip()
 
+    def _take_snapshot(self) -> None:
+        """What revert puts back: the live values as of opening, or of
+        the last save / personality flip."""
+        s = self._settings
+        self._initial_theme = s.theme
+        self._initial_thumbnails = s.show_thumbnails or "theme"
+        self._initial_font = s.font_family_override or ""
+        self._initial_font_size = int(s.font_size_override_pt or 0)
+        self._initial_case = s.text_case_override or ""
+        self._initial_layout = s.layout or "classic"
+        self._initial_overrides = dict(s.layout_overrides or {})
+
+    def resync(self) -> None:
+        """Re-base the whole page on the live settings: a new snapshot,
+        nothing pending, every widget re-read. Runs after a save, a
+        revert and a personality flip; the window calls it after its
+        commit chain, which can move settings again (a cross-personality
+        theme flips, a theme's [look] lands)."""
+        self._pending.clear()
+        self._pending_strip_overrides = None
+        self._pending_strip_base = ""
+        self._take_snapshot()
+        # Rebuild the theme rows BEFORE _populate re-selects: the combo
+        # may still hold the other personality's catalog, and _populate
+        # would fall back to a theme the user never picked. The cleared
+        # _pending / re-based _initial_theme above keep a stale pick out
+        # of the keeper rows.
+        self.refresh_theme_choices()
+        self._populate()
+        self._sync_personality_picker()
+        self._update_bar()
+
     def _rebase_after_personality_flip(self) -> None:
-        """Re-open this dialog onto the personality that just landed.
+        """Re-open this page onto the personality that just landed.
         A flip is a COMMIT — every snapshot here was taken against the
-        OUTGOING personality, so without a re-base accept would write
-        the outgoing look back over the flip and cancel would "revert"
+        OUTGOING personality, so without a re-base save would write
+        the outgoing look back over the flip and revert would "revert"
         a commit. Per-personality pending edits are dropped (the flip
         replaced them); shared ones are re-staged so a half-typed
         token survives. The WINDOW's snapshot gets the same re-base
@@ -915,29 +1081,12 @@ class SettingsDialog(QDialog):
             key: value for key, value in self._pending.items()
             if key in self._by_key and not self._by_key[key].per_preset
         }
-        self._pending.clear()
-        # A parked strip pick describes the OUTGOING personality's layout.
-        self._pending_strip_overrides = None
-        self._pending_strip_base = ""
-        s = self._settings
-        self._initial_theme = s.theme
-        self._initial_thumbnails = s.show_thumbnails or "theme"
-        self._initial_font = s.font_family_override or ""
-        self._initial_font_size = int(s.font_size_override_pt or 0)
-        self._initial_case = s.text_case_override or ""
-        self._initial_layout = s.layout or "classic"
-        self._initial_overrides = dict(s.layout_overrides or {})
+        # (a parked strip pick describes the OUTGOING personality's
+        # layout; resync drops it)
+        self.resync()
         win = self._find_main_window()
         if win is not None and hasattr(win, "rebase_settings_snapshot"):
-            win.rebase_settings_snapshot(s)
-        # Rebuild the theme rows BEFORE _populate re-selects: the combo
-        # still holds the outgoing personality's catalog, and _populate
-        # would fall back to a theme the user never picked. The cleared
-        # _pending / re-based _initial_theme above keep the outgoing
-        # theme out of the keeper rows.
-        self.refresh_theme_choices()
-        self._populate()
-        self._sync_personality_picker()
+            win.rebase_settings_snapshot(self._settings)
         for key, value in keep.items():
             # Through the widgets, so the normal change handler rebuilds
             # the diff. Nothing previews: every preview descriptor is
@@ -982,6 +1131,7 @@ class SettingsDialog(QDialog):
             "licensed:  gpl-3.0-or-later"
         )
         credits.setProperty("class", "dim")
+        credits.setWordWrap(True)
         credits.setStyleSheet("font-family: monospace;")
         credits.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.repo_btn = QPushButton("github  →")
@@ -1113,6 +1263,7 @@ class SettingsDialog(QDialog):
             getattr(self, hook)()
         if desc.preview:
             self._apply_preview(key, value)
+        self._update_bar()
 
     def _apply_enable_rule(self, controller: str) -> None:
         on = bool(self._read_value(self._by_key[controller]))
@@ -1123,8 +1274,8 @@ class SettingsDialog(QDialog):
 
     def _apply_preview(self, key: str, value) -> None:
         """Live-preview one option through the managers. Never persists
-        — cancel reverts via the opening snapshot, and the managers
-        no-op on same-value pushes."""
+        — revert goes back to the snapshot, and the managers no-op on
+        same-value pushes."""
         if key == "theme":
             if value:
                 theming.manager().apply(str(value))
@@ -1153,33 +1304,51 @@ class SettingsDialog(QDialog):
         editing those)."""
         if not slug:
             return
-        parent = self.parent()
-        if parent is None or not hasattr(parent, "apply_layout"):
+        win = self._layout_host()
+        if win is None:
             return
         from .. import layout as layout_module
         effective = layout_module.manager().apply(
             slug, dict(self._settings.layout_overrides or {}))
         if effective is not None:
-            parent.apply_layout(effective)
+            win.apply_layout(effective)
 
-    # ---------- accept / cancel ----------
+    # ---------- pending state / save / revert ----------
+
+    def _diff(self) -> list[str]:
+        """Keys whose widget value differs from the snapshot."""
+        out = []
+        for desc in self._descs:
+            value = self._read_value(desc)
+            if value is not None and value != self._originals.get(desc.key):
+                out.append(desc.key)
+        return out
+
+    def is_dirty(self) -> bool:
+        return bool(self._diff()) or self._pending_strip_overrides is not None
+
+    def _update_bar(self) -> None:
+        if self._populating:
+            return
+        dirty = self.is_dirty()
+        self.pending_bar.setVisible(dirty)
+        if dirty != self._dirty:
+            self._dirty = dirty
+            self.dirty_changed.emit(dirty)
 
     def _on_save(self) -> None:
         """Write ONLY the fields whose widget value differs from the
-        opening snapshot, save exactly those via save_fields, and
-        remember the changed keys for the live-apply chain."""
+        snapshot, save exactly those via save_fields, re-base the page
+        on the result, and emit ``committed`` for the live-apply
+        chain."""
         s = self._settings
         changed: list[str] = []
-        for desc in self._descs:
-            value = self._read_value(desc)
-            if value is None:
-                continue
-            if value != self._originals[desc.key]:
-                setattr(s, desc.key, value)
-                changed.append(desc.key)
-        # A parked strip pick commits only if the accepted layout is
-        # still the one it was diffed against; otherwise it's dropped —
-        # its diff describes another layout's slots.
+        for key in self._diff():
+            setattr(s, key, self._read_value(self._by_key[key]))
+            changed.append(key)
+        # A parked strip pick commits only if the saved layout is still
+        # the one it was diffed against; otherwise it's dropped — its
+        # diff describes another layout's slots.
         parked = self._pending_strip_overrides
         if parked is not None:
             self._pending_strip_overrides = None
@@ -1193,32 +1362,38 @@ class SettingsDialog(QDialog):
             s.report_plays_answered = True
             changed.append("report_plays_answered")
         self._accepted_changes = tuple(changed)
-        self._accepted = True
         if changed:
             settings_module.save_fields(s, *changed)
-        self.accept()
+        self.resync()
+        self.committed.emit(tuple(changed))
 
     def changed_keys(self) -> tuple[str, ...]:
-        """The accepted diff the live-apply chain runs on; empty until
-        an accept happens."""
+        """The last save's diff, the one the live-apply chain ran on;
+        empty until a save happens."""
         return self._accepted_changes
 
-    def _on_cancel(self) -> None:
-        # Everything happens in reject() so button-cancel, Esc and the
-        # window-manager close share ONE revert path.
-        self.reject()
+    def revert(self) -> None:
+        """Put back every preview and every widget to the snapshot.
+        Safe to call twice: the second finds nothing to undo."""
+        self._revert_previews()
+        self.resync()
 
-    def reject(self) -> None:   # cancel button, Esc, AND window close
-        """QDialog routes Esc and the titlebar close straight here, NOT
-        through the cancel button — so the preview revert lives here,
-        guarded to run once and never after an accept."""
-        if not self._accepted and not self._reverted:
-            self._reverted = True
-            self._revert_previews()
-        super().reject()
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        # a narrow window gets the side margins back for the rows
+        side = 24 if event.size().width() >= 640 else 12
+        if self._root.contentsMargins().left() != side:
+            self._root.setContentsMargins(side, 18, side, 14)
+        super().resizeEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() == Qt.Key_Escape and self.is_dirty():
+            self.revert()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def _revert_previews(self) -> None:
-        # Put back the opening state (no-ops when untouched).
+        # Put back the snapshot (no-ops when untouched).
         theming.manager().set_user_font(self._initial_font)
         theming.manager().set_user_font_size(self._initial_font_size)
         theming.set_case_override(self._initial_case)
@@ -1232,19 +1407,19 @@ class SettingsDialog(QDialog):
         if (self._initial_layout != layout_now
                 or self._pending_strip_overrides is not None):
             # A parked strip pick is pixels-only — re-applying the
-            # opening layout+overrides erases it.
+            # snapshot's layout+overrides erases it.
             self._pending_strip_overrides = None
             self._revert_layout_preview()
 
     def _revert_layout_preview(self) -> None:
-        parent = self.parent()
-        if parent is None or not hasattr(parent, "apply_layout"):
+        win = self._layout_host()
+        if win is None:
             return
         from .. import layout as layout_module
         effective = layout_module.manager().apply(
             self._initial_layout, dict(self._initial_overrides))
         if effective is not None:
-            parent.apply_layout(effective)
+            win.apply_layout(effective)
 
     # ---------- session / advanced chrome handlers ----------
 
@@ -1273,6 +1448,14 @@ class SettingsDialog(QDialog):
         dedup flags and the completion signal."""
         win = self.parent()
         while win is not None and not hasattr(win, "refresh_session_manual"):
+            win = win.parent()
+        return win
+
+    def _layout_host(self):
+        """The window that previews layouts (apply_layout), or None
+        when the page has no window (tests)."""
+        win = self.parent()
+        while win is not None and not hasattr(win, "apply_layout"):
             win = win.parent()
         return win
 
@@ -1349,8 +1532,8 @@ class SettingsDialog(QDialog):
         dlg.exec()
 
     def _on_open_audio_fx(self) -> None:
-        """Save + close, then jump to the full audio FX panel (which
-        mutates state without this dialog)."""
+        """Save, then jump to the full audio FX panel (which mutates
+        state without this page)."""
         self._on_save()
         win = self.parent()
         while win is not None and not hasattr(win, "_switch_view"):
@@ -1363,16 +1546,13 @@ class SettingsDialog(QDialog):
 
     # ---------- power tools ----------
 
-    def _refit_for_scale(self, _theme) -> None:
-        scale.fit_dialog(self, 680, 720, min_width=620, grow_only=True)
-
     def _on_theme_saved(self, slug: str) -> None:
         """A theme was just written AND applied by the editor (registry
         already refreshed). Persisting ``settings.theme`` is OUR job:
         rebuild the combo (via refresh_theme_choices, so the slug is
         listed even across the aesthetic filter) and select it, so the
-        pick rides the normal pending-diff + accept path. Cancel still
-        reverts the applied theme — previews never commit; the saved
+        pick rides the normal pending-diff + save path. Revert still
+        puts the old theme back — previews never commit; the saved
         theme dir just stays on disk."""
         combo = self._widgets.get("theme")
         if combo is None:
@@ -1409,14 +1589,15 @@ class SettingsDialog(QDialog):
     def _on_strip_overrides(self, payload: dict) -> None:
         """The strip builder's accepted diff: committed immediately
         when no layout preview is pending, otherwise PARKED — previewed
-        on the window, committed only when accept commits the layout it
-        was diffed against, dropped on cancel. An empty dict means
+        on the window, committed only when save commits the layout it
+        was diffed against, dropped on revert. An empty dict means
         "clear to layout defaults" and MUST still apply."""
         if self._layout_preview_pending():
             self._pending_strip_overrides = dict(payload)
             self._pending_strip_base = (
                 self._widgets["layout"].currentData() or "classic")
             self._preview_parked_strip()
+            self._update_bar()
             return
         self._commit_strip_overrides(payload)
 
@@ -1433,27 +1614,32 @@ class SettingsDialog(QDialog):
             self._settings.layout_overrides = dict(payload)
             layout_module.manager().update_overrides(dict(payload))
             settings_module.save_fields(self._settings, "layout_overrides")
-        # The committed bar is a COMMIT — a later cancel must revert
+        # The committed bar is a COMMIT — a later revert must go back
         # onto these overrides, not the opening snapshot.
         self._initial_overrides = dict(self._settings.layout_overrides or {})
 
     def _preview_parked_strip(self) -> None:
         """Show the parked bar on the previewed layout — pixels only;
-        nothing persists, cancel re-applies the opening snapshot."""
-        parent = self.parent()
-        if parent is None or not hasattr(parent, "apply_layout"):
+        nothing persists, revert re-applies the snapshot."""
+        win = self._layout_host()
+        if win is None:
             return
         from .. import layout as layout_module
         effective = layout_module.manager().apply(
             self._pending_strip_base,
             dict(self._pending_strip_overrides or {}))
         if effective is not None:
-            parent.apply_layout(effective)
+            win.apply_layout(effective)
 
     # ---------- result ----------
 
     def updated_settings(self) -> settings_module.Settings:
         return self._settings
+
+
+# The old name. tide powertools and branches cut before tide 4 still
+# say SettingsDialog; it is the page.
+SettingsDialog = SettingsPage
 
 
 class _TasteProfileDialog(QDialog):

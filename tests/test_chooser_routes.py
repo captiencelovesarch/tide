@@ -566,8 +566,8 @@ class SettingsRepickTest(_RouteCase):
         return s
 
     def _dialog(self, settings: Settings, window=None):
-        from tide.ui.settings import SettingsDialog
-        dlg = SettingsDialog(settings, parent=window)
+        from tide.ui.settings import SettingsPage
+        dlg = SettingsPage(settings, parent=window)
         self._widgets.append(dlg)
         return dlg
 
@@ -647,22 +647,21 @@ class SettingsRepickTest(_RouteCase):
     # ---- flip + cross-personality pick, through the REAL open path
 
     def _open_flip_and_pick(self, w, flip_to: str, slug: str):
-        """Drive the real _do_open_settings: flip the personality from
-        inside the dialog, tick the show-all escape, pick ``slug``,
-        accept. The window's own snapshot bookkeeping runs for real."""
-        from tide.ui.settings import SettingsDialog
-
-        def fake_exec(dlg):
-            self._flip_to(dlg, flip_to)
-            dlg.theme_show_all_toggle.setChecked(True)
-            idx = dlg.theme_picker.findData(slug)
-            self.assertGreaterEqual(idx, 0, f"{slug} is not listed")
-            dlg.theme_picker.setCurrentIndex(idx)
-            dlg._on_save()
-            return dlg.result()
-
-        with mock.patch.object(SettingsDialog, "exec", fake_exec):
-            w._do_open_settings()
+        """Drive the real settings page: open it through the window,
+        flip the personality from it, tick the show-all escape, pick
+        ``slug``, save, leave. The window's own snapshot bookkeeping
+        runs for real."""
+        from tide.ui.settings import SettingsPage
+        w._do_open_settings()
+        page = w.settings_page
+        self.assertIsInstance(page, SettingsPage)
+        self._flip_to(page, flip_to)
+        page.theme_show_all_toggle.setChecked(True)
+        idx = page.theme_picker.findData(slug)
+        self.assertGreaterEqual(idx, 0, f"{slug} is not listed")
+        page.theme_picker.setCurrentIndex(idx)
+        page._on_save()
+        w._switch_view("home")
         QTest.qWait(40)
 
     def test_a_flip_then_a_cross_pick_files_each_theme_on_its_own_side(self) -> None:
@@ -714,7 +713,7 @@ class SettingsRepickTest(_RouteCase):
         QTest.qWait(20)
         dlg = self._dialog(s, w)
         self._flip_to(dlg, "modern")
-        dlg.reject()
+        dlg.revert()
         QTest.qWait(30)
         self.assertEqual(s.preset, "modern")
         self.assertEqual(theming.manager().current().slug,
