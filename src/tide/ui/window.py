@@ -710,7 +710,7 @@ class MainWindow(QMainWindow):
         self.nav_source_btn.clicked.connect(lambda: self._switch_view("source"))
         self.nav_fx_btn.clicked.connect(lambda: self._switch_view("audio_fx"))
         self.nav_plugins_btn.clicked.connect(lambda: self._switch_view("plugins"))
-        self.nav_settings_btn.clicked.connect(self.open_settings)
+        self.nav_settings_btn.clicked.connect(lambda: self._switch_view("settings"))
         # Not a view, so not in _nav_buttons: "sign in", or the account's
         # picture with sign out behind it (ui/account_button.py).
         from .account_button import AccountButton
@@ -1100,6 +1100,13 @@ class MainWindow(QMainWindow):
         self.store_view: QWidget = QWidget()
         self.stack.addWidget(self.store_view)
         self._store = None
+        # 13 — settings (tide 4: a page, not a dialog). a placeholder;
+        # each open builds a fresh SettingsPage here (_show_settings_page)
+        self.settings_page: QWidget = QWidget()
+        self.stack.addWidget(self.settings_page)
+        self._settings_dialog_open = False      # the page is up
+        self._settings_before_dialog = None
+        self.stack.currentChanged.connect(self._settings_page_left)
 
         # Simple back stack of previous indices so AlbumView/ArtistView can pop.
         self._view_history: list[int] = []
@@ -1906,6 +1913,7 @@ class MainWindow(QMainWindow):
     _NAV_ROOT_VIEWS: dict[int, str] = {
         0: "home", 1: "library", 2: "queue", 3: "lyrics", 4: "history",
         8: "visualizer", 9: "source", 10: "audio_fx", 12: "plugins",
+        13: "settings",
     }
 
     def _mark_nav_current(self, index: int) -> None:
@@ -2036,6 +2044,8 @@ class MainWindow(QMainWindow):
             shown = getattr(self.store_view, "shown", None)
             if callable(shown):
                 shown()
+        elif name == "settings":
+            self._show_settings_page()
         # Reset back-stack on root-level navigation so [back] doesn't
         # bounce between top-level views.
         if prev in (6, 7, 11) and self.stack.currentIndex() not in (6, 7, 11):
@@ -3710,8 +3720,8 @@ class MainWindow(QMainWindow):
         wipes layout_overrides — the old wipe made theme browsing lossy.
 
         - programmatic flip in progress → nothing; the stash owns it.
-        - settings dialog open → nothing: flipping from here turned
-          arrow-key browsing into persisted flips. The accept path
+        - settings page open → nothing: flipping from here turned
+          arrow-key browsing into persisted flips. The save path
           reconciles instead.
         - same-personality pick → already applied; slot picks stay.
         - cross-personality pick → file the theme into the target's
@@ -3954,9 +3964,9 @@ class MainWindow(QMainWindow):
                 pass
 
     def rebase_settings_snapshot(self, settings) -> None:
-        """The open settings dialog just COMMITTED a personality flip
-        (route b3): re-base the pre-dialog snapshot the accept-time
-        reconcile reads (the dialog re-bases its own half). Without
+        """The open settings page just COMMITTED a personality flip
+        (route b3): re-base the snapshot the save-time reconcile reads
+        (the page re-bases its own half). Without
         it: flip brutalist→modern, tick "show all themes", pick a
         brutalist theme, accept — the reconcile files the BRUTALIST
         slug as modern's remembered theme. A flip is a commit, so
@@ -3968,7 +3978,7 @@ class MainWindow(QMainWindow):
         self._settings_before_dialog = _copy.copy(settings)
 
     def _reconcile_preset_after_dialog(self, before, new) -> None:
-        """Preset bookkeeping for an ACCEPTED settings dialog
+        """Preset bookkeeping for a settings page save
         (cross-personality previews are suppressed while it's open).
         Same-personality accept: refresh the active stash so the next
         flip round-trips the dialog's tweaks. Theme from the OTHER
@@ -5644,7 +5654,7 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
-    # ---------- settings dialog ----------
+    # ---------- plugin store / settings page ----------
 
     def attach_store(self, host) -> None:
         """the plugin store, once the plugin host exists. the page itself is
@@ -5692,54 +5702,86 @@ class MainWindow(QMainWindow):
         self.store_view = view
 
     def open_settings(self) -> None:
-        # Defer the modal past the click handler — a QDialog opened
-        # directly inside the clicked emission segfaults on PySide6 +
-        # py3.14 ([[feedback-pyside-modal]]).
+        # Deferred: callers include a toast's action and a popover's
+        # signal, and building the page inside their emission is asking
+        # for trouble.
         QTimer.singleShot(0, self._do_open_settings)
 
     def _do_open_settings(self) -> None:
-        """Open the generated settings dialog; on accept, run the
-        live-apply chain for the keys that changed. The dialog edits
-        the live Settings in place and saves the field-diff itself — no
-        deepcopy-replace, so the object every satellite saver holds
-        stays the truth."""
+        self._switch_view("settings")
+
+    def _show_settings_page(self) -> None:
+        """Bring up the settings page (stack slot 13). Each open builds
+        a fresh page on the live Settings, so plugin buttons, key
+        bindings and the session line are current; while it's up it
+        stays put. The page edits the live Settings in place and saves
+        the field-diff itself; ``committed`` runs the window's half."""
         import copy as _copy
-        from .settings import SettingsDialog
+        from .settings import SettingsPage
+        page = self.settings_page
+        if isinstance(page, SettingsPage) and getattr(
+                self, "_settings_dialog_open", False):
+            self._set_stack_index(self.stack.indexOf(page))
+            return
         current = getattr(self, "_settings", None)
         if current is None:
             # Settings injection from app.py hasn't happened (e.g. tests).
             from .. import settings as settings_module
             current = settings_module.load()
-        # Pre-dialog values for the preset reconcile (shallow copy — it
-        # only reads scalars). Parked on the window: route b3 can flip
-        # the personality from INSIDE the dialog, and
-        # rebase_settings_snapshot updates this so the reconcile
-        # describes the personality the dialog CLOSED on.
-        before = _copy.copy(current)
-        self._settings_before_dialog = before
-        dlg = SettingsDialog(current, parent=self)
-        self._ui_sound("modal_open")
-        # The flag keeps _maybe_apply_theme_slot_prefs from turning a
-        # theme preview into a personality flip; the accept path below
-        # reconciles the final pick instead.
+            self._settings = current
+        # Pre-commit values for the preset reconcile (shallow copy — it
+        # only reads scalars). Route b3 can flip the personality from
+        # the page; rebase_settings_snapshot keeps this describing the
+        # personality the page is on. The flag keeps
+        # _maybe_apply_theme_slot_prefs from turning a theme preview
+        # into a personality flip; the commit reconciles the pick.
+        self._settings_before_dialog = _copy.copy(current)
         self._settings_dialog_open = True
-        try:
-            result = dlg.exec()
-        finally:
-            self._settings_dialog_open = False
-            self._ui_sound("modal_close")
-            rebased = getattr(self, "_settings_before_dialog", None)
-            if rebased is not None:
-                before = rebased
-            self._settings_before_dialog = None
-        if result != dlg.DialogCode.Accepted:
-            dlg.deleteLater()
-            return
-        changed = dlg.changed_keys()
-        dlg.deleteLater()
-        self._settings = current
+        new = SettingsPage(current, parent=self)
+        new.committed.connect(self._on_settings_committed)
+        index = self.stack.indexOf(page)
+        self.stack.insertWidget(index, new)
+        self.stack.removeWidget(page)
+        page.deleteLater()
+        self.settings_page = new
+        self._set_stack_index(index)
+
+    def _on_settings_committed(self, changed) -> None:
+        """The page saved: reconcile the personality bookkeeping, run
+        the live appliers, and re-base for the next save."""
+        import copy as _copy
+        current = self._settings
+        before = getattr(self, "_settings_before_dialog", None)
         self._reconcile_preset_after_dialog(before, current)
-        self.run_live_appliers(changed)
+        self.run_live_appliers(tuple(changed))
+        if self._settings_dialog_open:
+            self._settings_before_dialog = _copy.copy(current)
+            page = self.settings_page
+            if hasattr(page, "resync"):
+                # the reconcile can move settings again (a cross-
+                # personality theme flips, a theme's [look] lands)
+                page.resync()
+
+    def _settings_page_left(self, index: int) -> None:
+        if (getattr(self, "_settings_dialog_open", False)
+                and self.stack.widget(index) is not self.settings_page):
+            # out of the stack's emission: the save can restyle
+            QTimer.singleShot(0, self._close_settings_page)
+
+    def _close_settings_page(self) -> None:
+        """Leaving the page saves what's pending, the same as [save].
+        Previews you didn't want are what [revert] / Esc are for."""
+        if not getattr(self, "_settings_dialog_open", False):
+            return
+        if self.stack.currentWidget() is self.settings_page:
+            return      # came straight back
+        self._settings_dialog_open = False
+        page = self.settings_page
+        try:
+            if hasattr(page, "is_dirty") and page.is_dirty():
+                page._on_save()
+        finally:
+            self._settings_before_dialog = None
 
     # ---------- session persistence ----------
 
@@ -5897,6 +5939,13 @@ class MainWindow(QMainWindow):
                 timer.stop()
         self._flush_settings_save()
         self._flush_audio_fx_state()
+        # quitting leaves the settings page too: what's pending saves
+        if getattr(self, "_settings_dialog_open", False):
+            self.stack.setCurrentIndex(0)
+            try:
+                self._close_settings_page()
+            except Exception:
+                pass
         # Remember + persist the final window size for the active layout.
         self._remember_window_size()
         settings = getattr(self, "_settings", None)

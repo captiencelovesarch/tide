@@ -232,8 +232,8 @@ if __name__ == "__main__":
 
 
 class DialogScaleTest(unittest.TestCase):
-    """Dialogs size themselves through the UI scale, and the settings
-    dialog refits when the scale changes while it is open."""
+    """Dialogs size themselves through the UI scale; the settings page
+    stays narrow enough for the window at any scale."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -254,24 +254,18 @@ class DialogScaleTest(unittest.TestCase):
         self._sheet.stop()
         scale.set_factor(scale.Scale.NORMAL)
 
-    def test_settings_dialog_scales_and_refits_live(self) -> None:
+    def test_settings_page_fits_a_narrow_window_at_every_scale(self) -> None:
+        # the page lives in the window's stack now: whatever it asks for
+        # as a minimum, the window has to give it. It must never ask
+        # for more than a narrow window has.
         from tide.settings import Settings
-        from tide.ui.settings import SettingsDialog
-        scale.set_factor(scale.Scale.NORMAL)
-        dlg = SettingsDialog(Settings())
-        self.addCleanup(dlg.deleteLater)
-        self.assertEqual(dlg.minimumWidth(), 620)
-        self.assertEqual((dlg.width(), dlg.height()), (680, 720))
-        scale.set_factor(scale.Scale.HUGE)
-        theming.manager().apply("nord")            # re-emits theme_changed
-        QTest.qWait(10)
-        self.assertEqual(dlg.minimumWidth(), scale.px(620))
-        self.assertGreaterEqual(dlg.width(), scale.px(680))
-        # grow only: a bigger box the user dragged stays bigger
-        dlg.resize(1200, 1000)
-        theming.manager().apply("nord")
-        QTest.qWait(10)
-        self.assertEqual((dlg.width(), dlg.height()), (1200, 1000))
+        from tide.ui.settings import SettingsPage
+        for factor in (scale.Scale.NORMAL, scale.Scale.HUGE):
+            with self.subTest(factor=factor):
+                scale.set_factor(factor)
+                page = SettingsPage(Settings())
+                self.addCleanup(page.deleteLater)
+                self.assertLessEqual(page.minimumSizeHint().width(), 420)
 
     # (the keymap editor's scale check moved to tide-plugins with tide
     # powertools, tests/test_keymap_editor.py)

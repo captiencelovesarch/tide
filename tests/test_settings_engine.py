@@ -63,8 +63,8 @@ class _DialogCase(unittest.TestCase):
         QTest.qWait(10)
 
     def _dialog(self, s: Settings | None = None):
-        from tide.ui.settings import SettingsDialog
-        dlg = SettingsDialog(s or Settings())
+        from tide.ui.settings import SettingsPage
+        dlg = SettingsPage(s or Settings())
         self.addCleanup(dlg.deleteLater)
         return dlg
 
@@ -134,9 +134,9 @@ class GenerationTests(_DialogCase):
         self.assertEqual(labels, list(schema.TABS) + ["plugins", "about"])
 
     def test_preview_keys_pin_the_schema_flags(self) -> None:
-        from tide.ui.settings import SettingsDialog
+        from tide.ui.settings import SettingsPage
         self.assertEqual(
-            SettingsDialog.PREVIEW_KEYS,
+            SettingsPage.PREVIEW_KEYS,
             {d.key for d in schema.REGISTRY if d.preview},
         )
 
@@ -238,7 +238,7 @@ class PreviewTests(_DialogCase):
         dlg.theme_picker.setCurrentIndex(idx)
         self.assertEqual(theming.manager().current().slug, "gruvbox",
                          "picking a theme must preview immediately")
-        dlg._on_cancel()
+        dlg.revert()
         self.assertEqual(theming.manager().current().slug, "brutalist-mono",
                          "cancel must restore the pre-dialog theme")
         self.assertEqual(s.theme, "brutalist-mono",
@@ -253,7 +253,7 @@ class PreviewTests(_DialogCase):
         self.assertGreaterEqual(idx, 0)
         dlg.case_picker.setCurrentIndex(idx)
         self.assertEqual(theming._CASE_OVERRIDE, "upper")
-        dlg._on_cancel()
+        dlg.revert()
         self.assertEqual(theming._CASE_OVERRIDE, "")
         self.assertEqual(s.text_case_override, "")
 
@@ -264,14 +264,12 @@ class PreviewTests(_DialogCase):
         idx = dlg.thumbnails_picker.findData("off")
         dlg.thumbnails_picker.setCurrentIndex(idx)
         self.assertEqual(track_row._thumbnail_setting_override, "off")
-        dlg._on_cancel()
+        dlg.revert()
         self.assertEqual(track_row._thumbnail_setting_override, "theme")
         self.assertEqual(s.show_thumbnails, "theme")
 
-    def test_esc_reverts_previews_like_cancel(self) -> None:
-        # QDialog's Esc calls reject() directly, never the cancel button —
-        # the revert must live on reject() or previews leak past a
-        # keyboard cancel (rule 8)
+    def test_esc_reverts_previews_like_the_revert_button(self) -> None:
+        # Esc on the page is the keyboard [revert] (rule 8)
         from PySide6.QtCore import Qt as _Qt
         s = Settings()          # theme = brutalist-mono
         dlg = self._dialog(s)
@@ -280,53 +278,51 @@ class PreviewTests(_DialogCase):
         dlg.theme_picker.setCurrentIndex(idx)
         self.assertEqual(theming.manager().current().slug, "gruvbox")
         QTest.keyClick(dlg, _Qt.Key_Escape)
-        from PySide6.QtWidgets import QDialog
-        self.assertEqual(dlg.result(), QDialog.Rejected)
+        self.assertFalse(dlg.is_dirty())
+        self.assertEqual(dlg.theme_picker.currentData(), "brutalist-mono")
         self.assertEqual(theming.manager().current().slug, "brutalist-mono",
-                         "Esc must revert previews exactly like [cancel]")
+                         "Esc must revert previews exactly like [revert]")
         self.assertEqual(s.theme, "brutalist-mono")
         self.assertEqual(self.saved_field_calls, [])
 
-    def test_bare_reject_reverts_previews(self) -> None:
-        # the WM close button routes through closeEvent → reject(), so a
-        # direct reject() stands in for close-X
+    def test_bare_revert_reverts_previews(self) -> None:
         s = Settings()
         dlg = self._dialog(s)
         idx = dlg.case_picker.findData("upper")
         self.assertGreaterEqual(idx, 0)
         dlg.case_picker.setCurrentIndex(idx)
         self.assertEqual(theming._CASE_OVERRIDE, "upper")
-        dlg.reject()
+        dlg.revert()
         self.assertEqual(theming._CASE_OVERRIDE, "",
-                         "close-X (reject) must revert the case preview")
+                         "revert must put the case preview back")
         self.assertEqual(s.text_case_override, "")
 
     def test_revert_runs_once_across_cancel_paths(self) -> None:
-        # button-cancel then teardown reject must not revert twice — a
-        # second apply would be a pointless extra restyle
+        # a second revert finds nothing to undo — another apply would be
+        # a pointless extra restyle
         s = Settings()
         dlg = self._dialog(s)
         idx = dlg.theme_picker.findData("gruvbox")
         dlg.theme_picker.setCurrentIndex(idx)
         with mock.patch.object(theming.manager(), "apply",
                                wraps=theming.manager().apply) as spy:
-            dlg._on_cancel()
-            dlg.reject()
+            dlg.revert()
+            dlg.revert()
             self.assertEqual(spy.call_count, 1,
                              "the revert must run exactly once")
 
-    def test_reject_after_accept_does_not_revert(self) -> None:
-        # accept commits the previewed theme; a stray reject afterwards
-        # (teardown paths) must not un-apply committed state
+    def test_revert_after_save_does_not_revert(self) -> None:
+        # save commits the previewed theme and re-bases the page; a
+        # revert afterwards must not un-apply committed state
         s = Settings()
         dlg = self._dialog(s)
         idx = dlg.theme_picker.findData("gruvbox")
         dlg.theme_picker.setCurrentIndex(idx)
         dlg._on_save()
         self.assertEqual(s.theme, "gruvbox")
-        dlg.reject()
+        dlg.revert()
         self.assertEqual(theming.manager().current().slug, "gruvbox",
-                         "reject after accept reverted committed state")
+                         "revert after save reverted committed state")
 
     def test_populate_does_not_fire_previews(self) -> None:
         theming.manager().apply("brutalist-mono")
@@ -505,9 +501,8 @@ class LiveApplyRunTests(_WindowCase):
         self.assertEqual(mgr.user_font_size(), 12)
 
     def test_layout_preview_reverts_on_esc_too(self) -> None:
-        # Esc goes through QDialog.reject(), not the cancel button (rule
-        # 8) — and the layout preview rebuilds the REAL window's strip,
-        # not just manager state
+        # Esc is the keyboard [revert] (rule 8) — and the layout preview
+        # rebuilds the REAL window's strip, not just manager state
         from PySide6.QtCore import Qt as _Qt
         mock.patch.object(settings_module, "save", lambda s: None).start()
         mock.patch.object(settings_module, "save_fields",
@@ -516,8 +511,8 @@ class LiveApplyRunTests(_WindowCase):
         s.first_launch_complete = True
         w = self._make_window(s)
         QTest.qWait(30)
-        from tide.ui.settings import SettingsDialog
-        dlg = SettingsDialog(s, parent=w)
+        from tide.ui.settings import SettingsPage
+        dlg = SettingsPage(s, parent=w)
         idx = dlg.layout_picker.findData("focused")
         self.assertGreaterEqual(idx, 0)
         dlg.layout_picker.setCurrentIndex(idx)
@@ -538,16 +533,16 @@ class LiveApplyRunTests(_WindowCase):
         s.first_launch_complete = True
         w = self._make_window(s)
         QTest.qWait(30)
-        from tide.ui.settings import SettingsDialog
+        from tide.ui.settings import SettingsPage
         # no explicit cleanup: parented to the window, dies with it in teardown
-        dlg = SettingsDialog(s, parent=w)
+        dlg = SettingsPage(s, parent=w)
         idx = dlg.layout_picker.findData("focused")
         self.assertGreaterEqual(idx, 0)
         dlg.layout_picker.setCurrentIndex(idx)
         self.assertEqual(layout_module.manager().current().slug, "focused",
                          "picking a layout must preview immediately")
         self.assertEqual(w._layout_slug, "focused")
-        dlg._on_cancel()
+        dlg.revert()
         self.assertEqual(layout_module.manager().current().slug, "classic",
                          "cancel must restore the pre-dialog layout")
         self.assertEqual(w._layout_slug, "classic")
@@ -574,8 +569,8 @@ class ParkedStripOverrideTests(_WindowCase):
         s.first_launch_complete = True
         w = self._make_window(s)
         QTest.qWait(30)
-        from tide.ui.settings import SettingsDialog
-        dlg = SettingsDialog(s, parent=w)   # dies with the window
+        from tide.ui.settings import SettingsPage
+        dlg = SettingsPage(s, parent=w)   # dies with the window
         idx = dlg.layout_picker.findData("focused")
         self.assertGreaterEqual(idx, 0)
         dlg.layout_picker.setCurrentIndex(idx)      # preview applies
@@ -596,7 +591,7 @@ class ParkedStripOverrideTests(_WindowCase):
     def test_cancel_drops_the_parked_pick(self) -> None:
         s, w, dlg = self._previewing_dialog()
         dlg._on_strip_overrides({"progress": "dotted"})
-        dlg._on_cancel()
+        dlg.revert()
         self.assertEqual(w._layout_slug, "classic")
         self.assertEqual(w._slot_progress, "blocks",
                          "cancel left the parked bar on the window")
@@ -637,8 +632,8 @@ class ParkedStripOverrideTests(_WindowCase):
         s.first_launch_complete = True
         w = self._make_window(s)
         QTest.qWait(30)
-        from tide.ui.settings import SettingsDialog
-        dlg = SettingsDialog(s, parent=w)
+        from tide.ui.settings import SettingsPage
+        dlg = SettingsPage(s, parent=w)
         dlg._on_strip_overrides({"progress": "dotted"})
         self.assertEqual(s.layout_overrides, {"progress": "dotted"})
         self.assertIn(("layout_overrides",), self.save_calls)

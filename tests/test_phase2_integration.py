@@ -278,13 +278,13 @@ class StripBuilderWiringTests(_IntegrationCase):
     def test_builder_emission_routes_through_the_dialog(self) -> None:
         # a real StripBuilder accept → the dialog's on_chosen handler →
         # the window's sanctioned apply/persist path
-        from tide.ui.settings import SettingsDialog
+        from tide.ui.settings import SettingsPage
         from tide.ui.strip_builder import StripBuilder
         s = Settings()
         s.first_launch_complete = True
         w = self._make_window(s)
         QTest.qWait(30)
-        dlg = SettingsDialog(s, parent=w)
+        dlg = SettingsPage(s, parent=w)
         builder = StripBuilder(overrides=dict(s.layout_overrides or {}),
                                parent=dlg)
         builder.overrides_chosen.connect(dlg._on_strip_overrides)
@@ -322,7 +322,7 @@ class KeymapLiveTests(_IntegrationCase):
         self.assertNotIn("ctrl+i", w.sleep_btn.toolTip())
 
     def test_dialog_blurbs_derive_from_the_keymap(self) -> None:
-        from tide.ui.settings import SettingsDialog
+        from tide.ui.settings import SettingsPage
         s = Settings()
         s.first_launch_complete = True
         w = self._make_window(s)
@@ -330,7 +330,7 @@ class KeymapLiveTests(_IntegrationCase):
         s.keymap = {"view_audio_fx": "Ctrl+0", "mini_mode": "",
                     "refresh_session": "F9"}
         app_module._attach_settings(w, s)
-        dlg = SettingsDialog(s, parent=w)   # dies with w in tearDown
+        dlg = SettingsPage(s, parent=w)   # dies with w in tearDown
         self.assertIn("ctrl+0", dlg.fx_blurb.text())
         self.assertNotIn("ctrl+8", dlg.fx_blurb.text())
         self.assertIn("f9", dlg.session_blurb.text())
@@ -367,8 +367,8 @@ class _DialogCase(unittest.TestCase):
         QTest.qWait(10)
 
     def _dialog(self, s: Settings | None = None):
-        from tide.ui.settings import SettingsDialog
-        dlg = SettingsDialog(s or Settings())
+        from tide.ui.settings import SettingsPage
+        dlg = SettingsPage(s or Settings())
         self.addCleanup(dlg.deleteLater)
         return dlg
 
@@ -441,7 +441,7 @@ class DialogToolWiringTests(_DialogCase):
         dlg = self._dialog(s)
         dlg._on_theme_saved("gruvbox")
         self.assertEqual(theming.manager().current().slug, "gruvbox")
-        dlg._on_cancel()
+        dlg.revert()
         self.assertEqual(theming.manager().current().slug, "brutalist-mono")
         self.assertEqual(s.theme, "brutalist-mono")
         self.assertEqual(self.saved_field_calls, [])

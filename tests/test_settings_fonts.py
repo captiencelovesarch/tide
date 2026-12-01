@@ -47,8 +47,8 @@ class FontPickerTests(unittest.TestCase):
         QTest.qWait(10)
 
     def _dialog(self, s: Settings | None = None):
-        from tide.ui.settings import SettingsDialog
-        return SettingsDialog(s or Settings())
+        from tide.ui.settings import SettingsPage
+        return SettingsPage(s or Settings())
 
     def test_picker_lists_proportional_families(self) -> None:
         family = _proportional_family()
@@ -84,7 +84,7 @@ class FontPickerTests(unittest.TestCase):
             dlg.font_picker.setCurrentIndex(idx)
             self.assertEqual(theming.manager().user_font(), family,
                              "picking a row must preview immediately")
-            dlg._on_cancel()
+            dlg.revert()
             self.assertEqual(theming.manager().user_font(), "",
                              "cancel must restore the pre-dialog font")
         finally:
@@ -158,8 +158,8 @@ class FontPlaceholderSaveTest(unittest.TestCase):
         theming.manager().set_user_font("")
 
     def test_from_theme_row_saves_empty_override(self) -> None:
-        from tide.ui.settings import SettingsDialog
-        dlg = SettingsDialog(Settings())
+        from tide.ui.settings import SettingsPage
+        dlg = SettingsPage(Settings())
         try:
             dlg.font_picker.setCurrentIndex(0)   # "from theme"
             dlg._on_save()
@@ -168,8 +168,8 @@ class FontPlaceholderSaveTest(unittest.TestCase):
             dlg.deleteLater()
 
     def test_bundled_row_saves_family_not_label(self) -> None:
-        from tide.ui.settings import SettingsDialog
-        dlg = SettingsDialog(Settings())
+        from tide.ui.settings import SettingsPage
+        dlg = SettingsPage(Settings())
         try:
             dlg.font_picker.setCurrentIndex(1)   # "IBM Plex Mono · bundled"
             dlg._on_save()
@@ -178,8 +178,8 @@ class FontPlaceholderSaveTest(unittest.TestCase):
             dlg.deleteLater()
 
     def test_typed_family_still_saves(self) -> None:
-        from tide.ui.settings import SettingsDialog
-        dlg = SettingsDialog(Settings())
+        from tide.ui.settings import SettingsPage
+        dlg = SettingsPage(Settings())
         try:
             dlg.font_picker.setCurrentText("Some Font I Typed")
             dlg._on_save()

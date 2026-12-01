@@ -396,9 +396,9 @@ class DialogTests(unittest.TestCase):
     def test_settings_dialog_points_at_the_store(self):
         from PySide6.QtWidgets import QLabel
         from tide.settings import Settings
-        from tide.ui.settings import SettingsDialog
-        dlg = SettingsDialog(Settings())
-        self.addCleanup(lambda: shiboken6.isValid(dlg) and dlg.reject() is None
+        from tide.ui.settings import SettingsPage
+        dlg = SettingsPage(Settings())
+        self.addCleanup(lambda: shiboken6.isValid(dlg) and dlg.revert() is None
                         and shiboken6.delete(dlg))
         names = [dlg._tabs.tabText(i) for i in range(dlg._tabs.count())]
         self.assertEqual(names[-2:], ["plugins", "about"])

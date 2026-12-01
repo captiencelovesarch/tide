@@ -321,8 +321,8 @@ class _DialogCase(unittest.TestCase):
         QTest.qWait(20)
 
     def _dialog(self, s: Settings):
-        from tide.ui.settings import SettingsDialog
-        dlg = SettingsDialog(s)
+        from tide.ui.settings import SettingsPage
+        dlg = SettingsPage(s)
         self._dialogs.append(dlg)
         return dlg
 
@@ -448,7 +448,7 @@ class PickerFilterTests(_DialogCase):
         s = _settings_for("brutalist", "brutalist-mono")
         dlg = self._dialog(s)
         dlg.theme_show_all_toggle.setChecked(True)
-        dlg._on_cancel()
+        dlg.revert()
         self.assertFalse(s.theme_picker_show_all)
         self.assertEqual(self.saved_field_calls, [])
 
@@ -553,29 +553,26 @@ class _WindowCase(unittest.TestCase):
 
 class CrossPersonalityPickTests(_WindowCase):
     def _open_and_pick(self, w, slug: str, show_all: bool):
-        """Drive the REAL _do_open_settings route with a scripted exec:
-        tick the escape hatch, pick ``slug``, accept."""
-        from tide.ui.settings import SettingsDialog
+        """Drive the REAL settings page through the window: tick the
+        escape hatch, pick ``slug``, leave the page (which saves)."""
+        from tide.ui.settings import SettingsPage
         seen: dict = {}
-
-        def fake_exec(dlg):
-            dlg.theme_show_all_toggle.setChecked(show_all)
-            seen["rows"] = [dlg.theme_picker.itemData(i)
-                            for i in range(dlg.theme_picker.count())]
-            idx = dlg.theme_picker.findData(slug)
-            seen["found"] = idx
-            if idx < 0:
-                dlg.reject()
-                return dlg.result()
-            dlg.theme_picker.setCurrentIndex(idx)
-            dlg._on_save()
-            # the dialog itself must never flip the personality — the
-            # window's reconcile owns that (do not duplicate the logic)
-            seen["preset_at_accept"] = dlg._settings.preset
-            return dlg.result()
-
-        with mock.patch.object(SettingsDialog, "exec", fake_exec):
-            w._do_open_settings()
+        w._do_open_settings()
+        page = w.settings_page
+        assert isinstance(page, SettingsPage)
+        page.theme_show_all_toggle.setChecked(show_all)
+        seen["rows"] = [page.theme_picker.itemData(i)
+                        for i in range(page.theme_picker.count())]
+        idx = page.theme_picker.findData(slug)
+        seen["found"] = idx
+        if idx >= 0:
+            page.theme_picker.setCurrentIndex(idx)
+            # the page itself must never flip the personality, even
+            # while previewing — the window's reconcile owns that
+            QTest.qWait(20)
+            seen["preset_at_accept"] = page._settings.preset
+        w._switch_view("home")
+        QTest.qWait(20)
         return seen
 
     def test_show_all_off_hides_the_other_side_entirely(self) -> None:
