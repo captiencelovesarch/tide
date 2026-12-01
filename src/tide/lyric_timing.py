@@ -9,8 +9,9 @@ in the background, delivering each stage through ``updated``:
 
   1. **source words** — the result's own word sheet (LRClib lyricsfile /
      enhanced LRC), else Unison's sheet for this exact video, else
-     NetEase's YRC, matched onto the video's lines by text and shifted by
-     the median offset (lyric_words.adopt_source_words);
+     Better Lyrics' sheet, else NetEase's YRC, matched onto the video's
+     lines by text and shifted by the median offset
+     (lyric_words.adopt_source_words);
   2. **precise timing** (optional, the lyric timing plugin's aligner,
      :meth:`WordTimingService.set_aligner`) — the track's audio, aligned
      against the text: re-times a sheet that sits clearly off and places
@@ -20,9 +21,9 @@ Lines nobody could time stay in line mode (words spread by length across
 the line window), so karaoke always has something to sweep.
 
 Settings are read through a provider so the service stays Qt-light and
-testable: ``lyrics_word_timing`` ("sources" | "lines"), ``lyrics_unison``
-and ``lyrics_netease`` (bools). Precise timing is on while an aligner is
-set.
+testable: ``lyrics_word_timing`` ("sources" | "lines"), ``lyrics_unison``,
+``lyrics_betterlyrics`` and ``lyrics_netease`` (bools). Precise timing
+is on while an aligner is set.
 """
 from __future__ import annotations
 
@@ -85,6 +86,7 @@ class _Job:
     netease: bool
     precise: bool
     unison: bool = False
+    betterlyrics: bool = False
 
 
 class WordTimingService(QObject):
@@ -106,11 +108,12 @@ class WordTimingService(QObject):
         # from the lyric timing plugin (ctx.lyrics.add_aligner)
         self._aligner: Callable | None = None
         # where each song's source words came from ("own" | "unison" |
-        # "netease"), for the lyrics menu's credit
+        # "better lyrics" | "netease"), for the lyrics menu's credit
         self._word_src: dict[str, tuple[str, str]] = {}
         # test seams
         self.fetch_netease = None
         self.fetch_unison = None
+        self.fetch_betterlyrics = None
         self.align = None
 
     def set_aligner(self, fn: Callable | None) -> None:
@@ -159,15 +162,20 @@ class WordTimingService(QObject):
         s = self._settings_provider() if self._settings_provider is not None else None
         return bool(getattr(s, "lyrics_unison", False))
 
+    def betterlyrics_allowed(self) -> bool:
+        """Whether the settings let tide ask Better Lyrics at all."""
+        s = self._settings_provider() if self._settings_provider is not None else None
+        return bool(getattr(s, "lyrics_betterlyrics", True))
+
     def _fingerprint(self, result) -> str:
         sources, netease, precise = self._flags()
         return (f"{_text_hash(result)}|{int(sources)}{int(netease)}{int(precise)}"
-                f"{int(self.unison_allowed())}")
+                f"{int(self.unison_allowed())}{int(self.betterlyrics_allowed())}")
 
     def word_source(self, track, result) -> str:
         """Where the words on ``track``'s sheet came from: "own" (the
-        lyrics' own source), "unison", "netease", or "" when no source
-        words were adopted (or it isn't known yet)."""
+        lyrics' own source), "unison", "better lyrics", "netease", or ""
+        when no source words were adopted (or it isn't known yet)."""
         key = track_key(track)
         if key is None or result is None:
             return ""
@@ -209,7 +217,7 @@ class WordTimingService(QObject):
         if not schedule or not (sources or precise):
             return base
         self._enqueue(_Job(key, track, result, fp, sources, netease, precise,
-                           self.unison_allowed()))
+                           self.unison_allowed(), self.betterlyrics_allowed()))
         return base
 
     # ---------- worker ----------
@@ -314,6 +322,8 @@ class WordTimingService(QObject):
         got, src = adopt(list(getattr(job.result, "word_lines", []) or [])), "own"
         if got is None and job.unison and not self._superseded(job):
             got, src = adopt(self._unison(job.track) or []), "unison"
+        if got is None and job.betterlyrics and not self._superseded(job):
+            got, src = adopt(self._betterlyrics(job.track) or []), "better lyrics"
         if got is None and job.netease and not self._superseded(job):
             got, src = adopt(self._netease(job.track) or []), "netease"
         if got is None:
@@ -322,6 +332,15 @@ class WordTimingService(QObject):
         cache.put_blob_json(NAMESPACE, f"{job.key}|{job.fingerprint}|src", src,
                             TTL_SECONDS, MAX_PAYLOAD_BYTES)
         return got, True
+
+    def _betterlyrics(self, track) -> list[WordLine] | None:
+        fetch = self.fetch_betterlyrics
+        if fetch is None:
+            from .lyrics_betterlyrics import fetch_words as fetch
+        try:
+            return fetch(track)
+        except Exception:
+            return None
 
     def _unison(self, track) -> list[WordLine] | None:
         fetch = self.fetch_unison

@@ -54,7 +54,8 @@ class LyricsResult:
     line_ends: list = field(default_factory=list)
     word_lines: list = field(default_factory=list)
     # where the lines came from, as the lyrics menu names it:
-    # "youtube music" | "lrclib" | "unison" | "netease" ("" = unknown)
+    # "youtube music" | "lrclib" | "unison" | "better lyrics" | "netease"
+    # ("" = unknown)
     source: str = ""
 
     @property
@@ -259,6 +260,25 @@ def fetch_unison(track) -> LyricsResult | None:
                         source="unison")
 
 
+def fetch_betterlyrics(track) -> LyricsResult | None:
+    """Better Lyrics' sheet for ``track`` as a whole result (the lyrics
+    menu's "better lyrics" pick). Timed against the album recording, so
+    it can sit off this video; the timing nudge is there for that."""
+    from . import lyrics_betterlyrics
+    try:
+        sheet = lyrics_betterlyrics.sheet_of(lyrics_betterlyrics.fetch(track))
+    except Exception:
+        return None
+    if not sheet:
+        return None
+    return LyricsResult(plain_text="\n".join(l.text for l in sheet),
+                        timed_lines=[(l.start, l.text) for l in sheet],
+                        line_ends=[l.end for l in sheet],
+                        word_lines=(list(sheet) if any(l.timing == "source" for l in sheet)
+                                    else []),
+                        source="better lyrics")
+
+
 # ---------- one fetch per song, shared ----------
 # The lyrics views, the headless tracker (discord, plugins) and the
 # next-song prefetch all ask for the same song, often at the same moment.
@@ -312,6 +332,8 @@ def _fetch_from(api_obj, track, source: str | None) -> LyricsResult | None:
         return fetch_netease(track)
     if source == "unison":
         return fetch_unison(track)
+    if source == "better lyrics":
+        return fetch_betterlyrics(track)
     if source == "youtube music":
         timed = getattr(api_obj, "_yt_timed_lyrics", None)
         result = timed(track.video_id) if callable(timed) else None

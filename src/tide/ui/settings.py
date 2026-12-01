@@ -79,6 +79,7 @@ _WIDGET_ATTRS: dict[str, str] = {
     "lyrics_list_sweep": "lyrics_list_sweep_toggle",
     "lyrics_word_timing": "lyrics_word_timing_picker",
     "lyrics_unison": "lyrics_unison_toggle",
+    "lyrics_betterlyrics": "lyrics_betterlyrics_toggle",
     "lyrics_netease": "lyrics_netease_toggle",
     "lyrics_offset_ms": "lyrics_offset_spin",
     "ui_sounds_enabled": "ui_sounds_toggle",

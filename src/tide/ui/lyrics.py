@@ -49,8 +49,8 @@ from PySide6.QtWidgets import (
 )
 
 from .. import (
-    api, contrast, lyric_breaks, lyric_timing, lyric_words, lyrics_picks,
-    lyrics_unison, qthreads, theming,
+    api, contrast, lyric_breaks, lyric_timing, lyric_words, lyrics_betterlyrics,
+    lyrics_picks, lyrics_unison, qthreads, theming,
 )
 from . import legibility, motion as motion_module, scale as _scale
 from .karaoke_line import SweepLine
@@ -2535,11 +2535,27 @@ class LyricsView(QWidget):
         try:
             if lyrics_unison.video_id_of(track) and lyric_timing.service().unison_allowed():
                 out.append("unison")
+            if lyric_timing.service().betterlyrics_allowed():
+                out.append("better lyrics")
             if lyric_timing.service().netease_allowed():
                 out.append("netease")
         except Exception:
             pass
         return out
+
+    def _betterlyrics_credit(self) -> tuple[str, str] | None:
+        """(menu label, Better Lyrics' site) when the lines or their word
+        timing on screen came from Better Lyrics. Its docs ask for a link."""
+        track, result = self._current_track, self._result
+        if track is None or result is None:
+            return None
+        try:
+            if getattr(result, "source", "") != "better lyrics" and \
+                    lyric_timing.service().word_source(track, result) != "better lyrics":
+                return None
+        except Exception:
+            return None
+        return "word timing from better lyrics", lyrics_betterlyrics.HOME_URL
 
     def _unison_credit(self) -> tuple[str, str] | None:
         """(menu label, the song's page) when the lines or their word
@@ -2576,7 +2592,7 @@ class LyricsView(QWidget):
             act.triggered.connect(lambda _c=False, src=src: self.pick_source(src))
             group.addAction(act)
             sub.addAction(act)
-        credit = self._unison_credit()
+        credit = self._unison_credit() or self._betterlyrics_credit()
         if credit is not None:
             label, page = credit
             act = QAction(case(label), menu)

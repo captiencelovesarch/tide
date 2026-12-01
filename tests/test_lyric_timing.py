@@ -66,6 +66,8 @@ class ServiceTest(unittest.TestCase):
         self.svc.fetch_netease = fake_ne
         self.unison_calls = 0
         self.svc.fetch_unison = lambda _track: None
+        self.bl_calls = 0
+        self.svc.fetch_betterlyrics = lambda _track: None
         self.track = SimpleNamespace(video_id="vid1", source="ytmusic", title="bad guy",
                                      artists="Billie Eilish", duration_seconds=194)
         self.result = LyricsResult(timed_lines=list(LINES), line_ends=[12.0, 15.0, None])
@@ -128,6 +130,26 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(_wait(lambda: self.got))
         self.assertEqual(self.calls, 1)
         self.assertEqual(self.svc.word_source(self.track, self.result), "netease")
+
+    def test_better_lyrics_comes_after_unison_and_before_netease(self) -> None:
+        def fake_bl(_track):
+            self.bl_calls += 1
+            return _source_sheet(1.5)       # the album recording, 1.5 s off this video
+        self.svc.fetch_betterlyrics = fake_bl
+        self.svc.sheet_for(self.track, self.result)
+        self.assertTrue(_wait(lambda: self.got))
+        self.assertEqual((self.bl_calls, self.calls), (1, 0))
+        first = self.got[-1][1][0]
+        self.assertEqual(first.timing, "source")
+        self.assertAlmostEqual(first.words[0].start, 10.0)       # moved onto the video's line
+        self.assertEqual(self.svc.word_source(self.track, self.result), "better lyrics")
+
+    def test_better_lyrics_toggle(self) -> None:
+        self.settings.lyrics_betterlyrics = False
+        self.svc.fetch_betterlyrics = lambda _track: self.fail("better lyrics is switched off")
+        self.svc.sheet_for(self.track, self.result)
+        self.assertTrue(_wait(lambda: self.got))
+        self.assertEqual(self.calls, 1)
 
     def test_unison_toggle(self) -> None:
         self.settings.lyrics_unison = False
@@ -290,6 +312,75 @@ class UnisonTest(unittest.TestCase):
         with mock.patch.object(self.un, "_get", return_value=(200, body)):
             result = fetch_unison(plain)
         self.assertEqual((result.plain_text, result.timed_lines), ("White shirt\nnow red", []))
+
+
+class BetterLyricsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        from tide import lyrics_betterlyrics as bl
+        self.bl = bl
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p = mock.patch.object(bl.config, "LYRICS_CACHE_DIR", Path(self.tmp.name))
+        p.start()
+        self.addCleanup(p.stop)
+        bl._blocked_until = 0.0
+        self.addCleanup(setattr, bl, "_blocked_until", 0.0)
+        self.track = SimpleNamespace(video_id="vid1", source="ytmusic", title="bad guy",
+                                     artists="Billie Eilish", album="WHEN WE ALL FALL ASLEEP",
+                                     duration_seconds=194.4)
+
+    def test_hit_is_parsed_and_asked_for_once(self) -> None:
+        answer = (200, {"ttml": UNISON_TTML}, {"X-RateLimit-Remaining": "9"})
+        with mock.patch.object(self.bl, "_get", return_value=answer) as get:
+            sheet = self.bl.fetch_words(self.track)
+            again = self.bl.fetch_words(self.track)
+        self.assertEqual(get.call_count, 1)
+        self.assertEqual(get.call_args[0][0], {
+            "s": "bad guy", "a": "Billie Eilish", "al": "WHEN WE ALL FALL ASLEEP",
+            "d": "194", "videoId": "vid1"})
+        self.assertEqual([w.text for w in sheet[0].words], ["White", "shirt"])
+        self.assertEqual(again[0].words[1].start, 10.5)
+        self.assertFalse(self.bl.resting())
+
+    def test_a_song_they_have_not_cached_is_a_miss_for_a_few_days(self) -> None:
+        with mock.patch.object(self.bl, "_get", return_value=(401, None, {})) as get:
+            self.assertIsNone(self.bl.fetch(self.track))
+            self.assertIsNone(self.bl.fetch(self.track))
+        self.assertEqual(get.call_count, 1)
+
+    def test_told_to_stop_it_stops_asking_and_remembers_nothing(self) -> None:
+        other = SimpleNamespace(video_id="vid2", source="ytmusic", title="t", artists="a")
+        with mock.patch.object(self.bl, "_get", return_value=(429, None, {"Retry-After": "300"})) as get:
+            self.assertIsNone(self.bl.fetch(self.track))
+            self.assertTrue(self.bl.resting())
+            self.assertIsNone(self.bl.fetch(other))             # not even asked
+            self.assertEqual(get.call_count, 1)
+        self.bl._blocked_until = 0.0
+        with mock.patch.object(self.bl, "_get", return_value=(200, {"ttml": UNISON_TTML}, {})) as get:
+            self.assertIsNotNone(self.bl.fetch(self.track))      # the 429 was not cached as a miss
+            self.assertEqual(get.call_count, 1)
+
+    def test_an_empty_allowance_rests_a_little(self) -> None:
+        answer = (200, {"ttml": UNISON_TTML}, {"x-ratelimit-remaining": "0"})
+        with mock.patch.object(self.bl, "_get", return_value=answer):
+            self.assertIsNotNone(self.bl.fetch(self.track))
+        self.assertTrue(self.bl.resting())
+
+    def test_trouble_is_not_cached_and_nameless_songs_are_not_asked(self) -> None:
+        with mock.patch.object(self.bl, "_get", return_value=(0, None, {})) as get:
+            self.bl.fetch(self.track)
+            self.bl.fetch(self.track)
+            self.assertEqual(get.call_count, 2)
+            self.assertIsNone(self.bl.fetch(SimpleNamespace(video_id="x", title="", artists="a")))
+            self.assertEqual(get.call_count, 2)
+
+    def test_the_menu_pick_is_a_whole_result(self) -> None:
+        from tide.lyrics_provider import fetch_betterlyrics
+        with mock.patch.object(self.bl, "_get", return_value=(200, {"ttml": UNISON_TTML}, {})):
+            result = fetch_betterlyrics(self.track)
+        self.assertEqual(result.source, "better lyrics")
+        self.assertEqual(result.timed_lines, [(10.0, "White shirt")])
+        self.assertEqual(len(result.word_lines), 1)
 
 
 if __name__ == "__main__":

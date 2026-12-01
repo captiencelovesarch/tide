@@ -402,9 +402,9 @@ REGISTRY: tuple[OptionDesc, ...] = (
             ("lines", "estimate from the line timing"),
         ),
         live="apply_lyrics_timing_setting",
-        tooltip="word-synced lyrics come from lrclib, unison or netease and "
-                "are lined up with this video's own timing. songs without "
-                "them spread each line's words by length.",
+        tooltip="word-synced lyrics come from lrclib, unison, better lyrics "
+                "or netease and are lined up with this video's own timing. "
+                "songs without them spread each line's words by length.",
     ),
     OptionDesc(
         key="lyrics_unison", label="ask unison for word-synced lyrics",
@@ -414,6 +414,14 @@ REGISTRY: tuple[OptionDesc, ...] = (
                 "against the exact youtube video. it has fewer songs than "
                 "the others. the lookup sends the video id, title, artist, "
                 "album and length to unison.betterlyrics.org.",
+    ),
+    OptionDesc(
+        key="lyrics_betterlyrics", label="ask better lyrics for word-synced lyrics",
+        kind="bool", tab="playback", section="lyrics",
+        live="apply_lyrics_timing_setting",
+        tooltip="better lyrics has word timing for most well-known songs. "
+                "the lookup sends the title, artist, album, length and "
+                "video id to api.betterlyrics.org.",
     ),
     OptionDesc(
         key="lyrics_netease", label="ask netease for word-synced lyrics",

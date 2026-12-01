@@ -43,5 +43,7 @@ def _no_live_capture(monkeypatch):
 def _no_unison_network(monkeypatch):
     # every youtube track's word timing would ask unison.betterlyrics.org.
     # tests that want an answer patch lyrics_unison._get themselves.
-    from tide import lyrics_unison
+    from tide import lyrics_betterlyrics, lyrics_unison
     monkeypatch.setattr(lyrics_unison, "_get", lambda params: (0, None))
+    # and every song's word timing would ask api.betterlyrics.org
+    monkeypatch.setattr(lyrics_betterlyrics, "_get", lambda params: (0, None, {}))

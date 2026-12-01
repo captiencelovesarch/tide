@@ -155,6 +155,9 @@ class Settings:
     # Unison's terms want its credit shown next to the lyrics, linked, and
     # tide only shows it in the lyrics menu so far.
     lyrics_unison: bool = False
+    # Ask Better Lyrics' public API for word-synced lyrics (sends the
+    # title, artist, album, length and video id).
+    lyrics_betterlyrics: bool = True
     # Ask NetEase Cloud Music for word-synced lyrics (sends title + artist).
     lyrics_netease: bool = True
     # (precise timing, against the track's own audio, is the lyric timing
