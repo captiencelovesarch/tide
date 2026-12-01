@@ -57,7 +57,50 @@ Filename: "{app}\tide.exe"; Description: "Open tide now"; Flags: nowait postinst
 Filename: "{app}\tide.exe"; Flags: nowait; Check: Relaunch
 
 [Code]
+const
+  // tide's sign-in window runs on Microsoft Edge WebView2. Windows 11 has
+  // it built in; Windows 10 usually has it too, but not always. This is
+  // where Microsoft says to look for it, and its small online installer.
+  WebView2Key = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  WebView2Url = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703';
+
 function Relaunch: Boolean;
 begin
   Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;
+
+function HasVersion(RootKey: Integer; const Key: String): Boolean;
+var
+  Version: String;
+begin
+  Result := RegQueryStringValue(RootKey, Key, 'pv', Version)
+    and (Version <> '') and (Version <> '0.0.0.0');
+end;
+
+function WebView2Installed: Boolean;
+begin
+  Result := HasVersion(HKLM32, WebView2Key) or HasVersion(HKCU, WebView2Key);
+end;
+
+procedure InstallWebView2;
+var
+  ResultCode: Integer;
+begin
+  try
+    DownloadTemporaryFile(WebView2Url, 'MicrosoftEdgeWebview2Setup.exe', '', nil);
+    Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebview2Setup.exe'), '/silent /install',
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    Log('WebView2: ' + GetExceptionMessage);
+  end;
+  if (not WebView2Installed) and (not WizardSilent) then
+    MsgBox('tide is installed, but its sign-in window needs Microsoft Edge WebView2, '
+      + 'which could not be added just now. Search microsoft.com for "WebView2 Runtime", '
+      + 'install it, then open tide.', mbInformation, MB_OK);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and (not WebView2Installed) then
+    InstallWebView2;
 end;

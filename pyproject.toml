@@ -29,6 +29,9 @@ dependencies = [
     "mutagen>=1.46",
     "spotipy>=2.23",
     "numpy>=1.26",
+    # the sign-in window (tide.signin_window). On Linux it also needs
+    # WebKitGTK and PyGObject from the system's packages.
+    "pywebview>=6.2",
 ]
 
 [project.optional-dependencies]

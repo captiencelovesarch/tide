@@ -11,6 +11,8 @@ tide.browser_import.
 """
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import QObject, QThread, QUrl, Qt, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
@@ -24,7 +26,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from .. import auth, browser_import as bi, config, qthreads
+from .. import auth, browser_import as bi, config, qthreads, signin_window
 
 
 YT_MUSIC_URL = "https://music.youtube.com/"
@@ -54,22 +56,18 @@ class _ImportWorker(QObject):
 
 
 class _WindowWorker(QObject):
-    """Opens the sign-in window and waits for the user to sign in there."""
+    """Opens the sign-in window (its own process, see signin_window) and
+    waits for the user to sign in there."""
     done = Signal(object)   # ImportResult
     failed = Signal(str)
-    note = Signal(str)      # a status line while it waits
 
-    def __init__(self, browser: bi.SignInBrowser) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self.browser = browser
-        self.stop = False
-        self.finish = False     # "i'm signed in": close the window for them
+        self.stop = False       # the dialog closed: close the window too
 
     def run(self) -> None:
         try:
-            self.done.emit(bi.sign_in_with_window(
-                self.browser, lambda: self.stop,
-                should_finish=lambda: self.finish, notify=self.note.emit))
+            self.done.emit(signin_window.sign_in(lambda: self.stop))
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -161,7 +159,7 @@ class SignInDialog(QDialog):
         self._import_worker: _ImportWorker | None = None
 
         self._profiles = bi.available_profiles()
-        self._window_browsers = bi.signin_browsers()
+        self._has_window = signin_window.available()
         self._window_worker: _WindowWorker | None = None
 
         self._headline = QLabel(
@@ -207,15 +205,11 @@ class SignInDialog(QDialog):
         self._cancel = QPushButton("cancel")
         self._cancel.clicked.connect(self.reject)
 
-        # Windows: the browsers there won't share their cookie files, so the
-        # easy way is a sign-in window tide opens itself (see browser_import).
+        # The same on every system: a sign-in window tide opens itself (see
+        # signin_window). The browser import stays underneath it.
         self._window_btn = QPushButton("sign in")
         self._window_btn.setDefault(True)
         self._window_btn.clicked.connect(self._on_window)
-        # while the window is open: tide closes it and reads the session
-        self._finish_btn = QPushButton("done, i'm signed in")
-        self._finish_btn.clicked.connect(self._on_finish)
-        self._finish_btn.hide()
 
         row1 = QHBoxLayout()
         row1.addWidget(self._step1, stretch=1)
@@ -237,21 +231,22 @@ class SignInDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 22, 22, 16)
         layout.setSpacing(14)
-        if self._window_browsers:
-            browser = self._window_browsers[0].label
+        if self._has_window:
             self._headline.setText(
-                f"click sign in. a {browser} window opens on youtube music. "
-                "sign in there, then close that window and tide picks up the "
-                "rest."
+                "click sign in. a window opens on google's sign-in page. sign "
+                "in to your account there. the window closes itself when "
+                "you're in, and tide picks up the rest."
             )
             row0 = QHBoxLayout()
             row0.addStretch(1)
-            row0.addWidget(self._finish_btn)
             row0.addWidget(self._window_btn)
             layout.addWidget(self._headline)
             layout.addLayout(row0)
             if self._profiles:
-                other = QLabel("or import from firefox, if you're signed in there:")
+                # windows: chrome and edge keep their cookies to themselves
+                other = QLabel("or import from firefox, if you're signed in there:"
+                               if sys.platform == "win32" else
+                               "or import from a browser you're already signed in with:")
                 other.setStyleSheet("color: palette(mid);")
                 layout.addSpacing(8)
                 layout.addWidget(other)
@@ -261,7 +256,7 @@ class SignInDialog(QDialog):
             layout.addSpacing(4)
         # with the sign-in window there, an import row with nothing to
         # import from is only a greyed-out button to wonder about
-        if self._profiles or not self._window_browsers:
+        if self._profiles or not self._has_window:
             layout.addLayout(row1)
             layout.addLayout(row2)
             layout.addLayout(row3)
@@ -274,7 +269,7 @@ class SignInDialog(QDialog):
         layout.addStretch(1)
         layout.addLayout(bottom)
 
-        if not self._profiles and not self._window_browsers:
+        if not self._profiles and not self._has_window:
             self._status.setText(
                 "no supported browser profile found. sign in to music.youtube.com "
                 "in chromium, chrome, brave, vivaldi, edge, opera or firefox, "
@@ -309,23 +304,18 @@ class SignInDialog(QDialog):
         thread.start()
 
     def _on_window(self) -> None:
-        browser = self._window_browsers[0]
         self._window_btn.setEnabled(False)
         self._import_btn.setEnabled(False)
         self._status.setText(
-            f"opening {browser.label}… sign in to youtube music there, then "
-            "click \"done, i'm signed in\" here (or close that window)."
+            "opening the sign-in window… sign in to your google account "
+            "there. it closes itself when you're in."
         )
-        self._finish_btn.show()
-        self._finish_btn.setEnabled(True)
-        self._finish_btn.setDefault(True)
         thread = QThread()   # unparented: must be able to outlive the dialog
-        worker = _WindowWorker(browser)
+        worker = _WindowWorker()
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.done.connect(self._on_done)
         worker.failed.connect(self._on_window_failed)
-        worker.note.connect(self._status.setText)
         worker.done.connect(thread.quit)
         worker.failed.connect(thread.quit)
         thread.finished.connect(thread.deleteLater)
@@ -333,27 +323,19 @@ class SignInDialog(QDialog):
         self._window_worker = worker
         thread.start()
 
-    def _on_finish(self) -> None:
-        if self._window_worker is None:
-            return
-        self._window_worker.finish = True
-        self._finish_btn.setEnabled(False)
-        self._status.setText("closing the window and reading your session…")
-
     def _on_window_failed(self, msg: str) -> None:
+        self._window_worker = None
         self._status.setText(f"{msg} click sign in to try again.")
-        self._finish_btn.hide()
         self._window_btn.setEnabled(True)
         self._import_btn.setEnabled(bool(self._profiles))
 
     def done(self, code: int) -> None:
-        # cancel (or any close) stops the wait; the window is the user's to close
+        # cancel (or any close) stops the wait and closes the sign-in window
         if self._window_worker is not None:
             self._window_worker.stop = True
         super().done(code)
 
     def _on_done(self, result: bi.ImportResult) -> None:
-        self._finish_btn.hide()
         if not result.looks_signed_in:
             if result.note:
                 # Not a sign-in problem: the cookies were there and tide
@@ -369,10 +351,14 @@ class SignInDialog(QDialog):
             self._import_btn.setEnabled(True)
             return
         try:
-            auth.save_browser_auth(result.cookies, expires_at=result.expires_at)
+            # only the sign-in window's session is tide's alone (owned), and
+            # only it knows the user agent the session was made with
+            auth.save_browser_auth(result.cookies, user_agent=result.user_agent,
+                                   expires_at=result.expires_at, owned=result.owned)
         except Exception as exc:
             self._status.setText(f"couldn't save session: {exc}")
             self._import_btn.setEnabled(True)
+            self._window_btn.setEnabled(True)
             return
         self._status.setText("signed in. opening tide…")
         self.accept()

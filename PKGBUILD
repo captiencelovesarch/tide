@@ -17,6 +17,10 @@ depends=(
   'python-numpy'
   'python-mutagen'
   'python-spotipy'
+  # the sign-in window: pywebview on WebKitGTK
+  'python-pywebview'
+  'python-gobject'
+  'webkit2gtk-4.1'
 )
 optdepends=(
   'python-secretstorage: GNOME/libsecret backend for cookie import'
