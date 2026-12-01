@@ -56,6 +56,11 @@ class PlaybackBackend(QObject):
     def set_pitch_correction(self, enabled: bool) -> None:
         return None
 
+    # Pause / resume volume fade. Only MpvBackend ramps; the others keep
+    # cutting, so the no-op default is the right behaviour for them.
+    def set_fade_on_pause(self, enabled: bool) -> None:
+        return None
+
     # Audio FX filter chain — backends that own their own audio path
     # (librespot streams pre-rendered to its sink, MusicKit ditto) just
     # ignore the chain string. Only MpvBackend actually applies it.

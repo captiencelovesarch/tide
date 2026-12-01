@@ -751,6 +751,14 @@ REGISTRY: tuple[OptionDesc, ...] = (
                 "default off — the tide aesthetic is the slowed / "
                 "sped-with-pitch one.",
     ),
+    # ---- playback · pause ----
+    OptionDesc(
+        key="fade_on_pause", label="fade on pause and resume", kind="bool",
+        tab="playback", section="pause",
+        live="apply_fade_setting",
+        tooltip="a quarter-second fade out on pause, back in on resume. "
+                "off cuts straight to silence. motion off skips the fade.",
+    ),
 
     # ---- sources · spotify ----
     OptionDesc(

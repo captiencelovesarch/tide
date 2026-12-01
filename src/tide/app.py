@@ -862,6 +862,7 @@ def run(argv: list[str] | None = None) -> int:
         player.set_pitch_correction(bool(user_settings.preserve_pitch))
         player.set_speed(float(user_settings.playback_speed or 1.0))
         window.speed_btn.set_speed(float(user_settings.playback_speed or 1.0), emit=False)
+        player.set_fade_on_pause(bool(user_settings.fade_on_pause))
     except Exception:
         pass
 

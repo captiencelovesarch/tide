@@ -44,6 +44,9 @@ class MpvBackend(PlaybackBackend):
     def set_volume(self, percent: int) -> None:
         self._player.set_volume(percent)
 
+    def set_fade_on_pause(self, enabled: bool) -> None:
+        self._player.set_fade_on_pause(enabled)
+
     def set_speed(self, value: float) -> None:
         self._player.set_speed(value)
 
