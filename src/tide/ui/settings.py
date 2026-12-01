@@ -83,6 +83,7 @@ _WIDGET_ATTRS: dict[str, str] = {
     "lyrics_netease": "lyrics_netease_toggle",
     "lyrics_offset_ms": "lyrics_offset_spin",
     "ui_sounds_enabled": "ui_sounds_toggle",
+    "output_device": "output_device_picker",
     "audio_device": "audio_device_picker",
     "visualizer_layout": "vis_layout_picker",
     "visualizer_tile_1": "vis_tile1_picker",
@@ -119,6 +120,45 @@ _WIDGET_ATTRS: dict[str, str] = {
     "fullscreen_backdrop_style": "fs_backdrop_picker",
     "fullscreen_pulse": "fs_pulse_toggle",
 }
+
+# Choice rows that change while the dialog is open (a headset plugged in):
+# the combo reads its rows again each time its list drops down.
+_REREAD_ON_OPEN: frozenset[str] = frozenset({"output_device"})
+
+
+class _RereadCombo(QComboBox):
+    """A combo whose rows come from a provider that is asked again every
+    time the list opens. The pick survives; a device that dropped off the
+    list stays as the current row until something else is chosen."""
+
+    def __init__(self, rows) -> None:
+        super().__init__()
+        self._rows = rows
+
+    def reread(self) -> None:
+        rows = list(self._rows())
+        current = self.currentData()
+        current_label = self.currentText()
+        have = [(self.itemData(i), self.itemText(i)) for i in range(self.count())]
+        if rows == have:
+            return
+        if current is not None and current not in {v for v, _l in rows}:
+            rows.append((current, current_label))
+        blocked = self.blockSignals(True)
+        try:
+            self.clear()
+            for value, label in rows:
+                self.addItem(label, value)
+            idx = self.findData(current)
+            if idx >= 0:
+                self.setCurrentIndex(idx)
+        finally:
+            self.blockSignals(blocked)
+
+    def showPopup(self) -> None:
+        self.reread()
+        super().showPopup()
+
 
 # Spin-box tuning for int descriptors (range / suffix / zero label).
 _INT_SPECS: dict[str, dict] = {
@@ -363,7 +403,10 @@ class SettingsDialog(QDialog):
             w.toggled.connect(
                 lambda _on=False, k=desc.key: self._on_option_changed(k))
         elif kind == "choice":
-            w = QComboBox()
+            if desc.key in _REREAD_ON_OPEN:
+                w = _RereadCombo(lambda d=desc: self._choice_rows(d))
+            else:
+                w = QComboBox()
             for value, label in self._choice_rows(desc):
                 w.addItem(label, value)
             w.currentIndexChanged.connect(

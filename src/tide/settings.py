@@ -53,6 +53,12 @@ class Settings:
     show_thumbnails: str = "theme"
     # Empty = auto-detect default sink monitor; otherwise PulseAudio source name.
     audio_device: str = ""
+    # Where music plays: an mpv `audio-device` name (pipewire/..., wasapi/...,
+    # coreaudio/...), empty = the system's default. NOT the visualizer's
+    # capture source above. The label is the device's readable name as of the
+    # last time it was seen, kept so "unplugged" can say which one.
+    output_device: str = ""
+    output_device_label: str = ""
     # ---- the visualizer tab (2.3 remaster, ui/vis_deck.py + vis_play.py) ----
     # Tile layout: "single" | "split" | "stack" | "trio" | "quad".
     visualizer_layout: str = "stack"

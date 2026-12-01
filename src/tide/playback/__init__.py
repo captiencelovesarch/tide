@@ -28,6 +28,7 @@ class PlaybackRouter(QObject):
     speed_changed = Signal(float)        # playback rate multiplier (1.0 = normal)
     ended = Signal()
     error = Signal(str)
+    output_device_missing = Signal(str)  # saved device name; see Player
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -45,6 +46,8 @@ class PlaybackRouter(QObject):
         # the rack is off / bypassed. Cached so a backend registered
         # mid-session picks up the user's current chain.
         self._audio_filter_chain: str = ""
+        # Where music plays ("" = system default); same late-registration rule.
+        self._output_device: str = ""
 
     def register(self, backend: PlaybackBackend) -> None:
         slug = backend.slug
@@ -56,6 +59,7 @@ class PlaybackRouter(QObject):
         backend.duration_changed.connect(self._on_duration)
         backend.ended.connect(self._on_ended)
         backend.error.connect(self._on_error)
+        backend.output_device_missing.connect(self.output_device_missing)
         try:
             backend.set_volume(self._volume)
         except Exception:
@@ -79,6 +83,11 @@ class PlaybackRouter(QObject):
             backend.set_audio_filter_chain(self._audio_filter_chain)
         except Exception:
             pass
+        if self._output_device:
+            try:
+                backend.set_output_device(self._output_device)
+            except Exception:
+                pass
         # First registered backend becomes the implicit default (mpv).
         if self._active is None:
             self._active = backend
@@ -195,6 +204,29 @@ class PlaybackRouter(QObject):
                 b.set_audio_filter_chain(self._audio_filter_chain)
             except Exception:
                 pass
+
+    def set_output_device(self, name: str) -> bool:
+        """Cache + fan out the output device. True when the wanted device
+        is in use (or none was asked for)."""
+        self._output_device = str(name or "")
+        ok = True
+        for b in self._backends.values():
+            try:
+                ok = bool(b.set_output_device(self._output_device)) and ok
+            except Exception:
+                pass
+        return ok
+
+    def list_output_devices(self) -> list[tuple[str, str]]:
+        """(name, description) rows from the first backend that has any."""
+        for b in self._backends.values():
+            try:
+                rows = list(b.list_output_devices())
+            except Exception:
+                continue
+            if rows:
+                return rows
+        return []
 
     def shutdown(self) -> None:
         for b in self._backends.values():

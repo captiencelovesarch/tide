@@ -854,6 +854,7 @@ def run(argv: list[str] | None = None) -> int:
     except Exception:
         pass
     window.apply_initial_volume(user_settings.volume)
+    window.apply_output_device_setting()
     # Push persisted playback speed + pitch policy. set_pitch_correction
     # MUST come first so the speed change applies under the right filter
     # (toggling pitch-correction while speed != 1.0 can otherwise cause a

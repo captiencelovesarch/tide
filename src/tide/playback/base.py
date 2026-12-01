@@ -21,6 +21,9 @@ class PlaybackBackend(QObject):
     duration_changed = Signal(float)      # seconds
     ended = Signal()
     error = Signal(str)
+    # The chosen output device isn't there; playing on the default (the
+    # saved device name). Only MpvBackend ever raises it.
+    output_device_missing = Signal(str)
 
     slug: str = ""
 
@@ -66,6 +69,14 @@ class PlaybackBackend(QObject):
     # ignore the chain string. Only MpvBackend actually applies it.
     def set_audio_filter_chain(self, chain: str) -> None:
         return None
+
+    # Output device — backends that pick their own sink (librespot has its
+    # own setting) ignore it.
+    def set_output_device(self, name: str) -> bool:
+        return True
+
+    def list_output_devices(self) -> list[tuple[str, str]]:
+        return []
 
     def capture_suspect_window(self) -> float:
         """Wall seconds of just-captured audio that may belong to the NEXT
