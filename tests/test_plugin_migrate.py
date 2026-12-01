@@ -1,7 +1,8 @@
-"""Discord presence left core for the store in 3.0. Someone who had it set
-up gets their settings carried into the plugin's file and an install
-queued, once; a fresh config queues nothing; and uninstalling later
-sticks. listenbrainz was dropped, not moved: its token queues nothing.
+"""Features that left core for the store: someone who had one set up gets
+their settings carried into the plugin's file and an install queued, once;
+a fresh config queues nothing; and uninstalling later sticks. listenbrainz
+was dropped, not moved: its token queues nothing. Discord presence is core
+again (tide 4), so its old keys queue nothing either.
 
 Run offscreen:  QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/test_plugin_migrate.py
 """
@@ -21,6 +22,11 @@ discord_hidden = true
 discord_activity_type = "playing"
 listenbrainz_enabled = true
 listenbrainz_token = "tok"
+local_music_dir = "/home/me/Music"
+local_auto_index = false
+
+[sources_enabled]
+local = true
 """
 
 
@@ -38,20 +44,26 @@ class MigrateTests(unittest.TestCase):
         with open(self.sdir / f"{slug}.toml", "rb") as f:
             return tomllib.load(f)
 
-    def test_a_discord_user_keeps_their_setup(self):
+    def test_a_user_keeps_their_setup(self):
         self.settings.write_text(OLD)
-        self.assertEqual(self.collect(), ["discord"])
-        self.assertEqual(self.plugin_settings("discord"), {
-            "app_id": "123456", "lyrics": True, "hidden": True, "activity_type": "playing"})
+        self.assertEqual(self.collect(), ["local-files"])
+        self.assertEqual(self.plugin_settings("local-files"),
+                         {"folder": "/home/me/Music", "watch": False})
         p = plugin_migrate.pending(self.pending)
-        self.assertEqual((p.install, p.moved), (["discord"], ["discord"]))
+        self.assertEqual((p.install, p.moved), (["local-files"], ["local-files"]))
         # listenbrainz is gone for good, not a plugin: nothing to install
         self.assertFalse((self.sdir / "listenbrainz.toml").exists())
+
+    def test_discord_stays_in_core(self):
+        self.settings.write_text('discord_enabled = true\ndiscord_app_id = "123456"\n')
+        self.assertEqual(self.collect(), [])
+        self.assertEqual(plugin_migrate.pending(self.pending).install, [])
+        self.assertFalse((self.sdir / "discord.toml").exists())
 
     def test_only_once(self):
         self.settings.write_text(OLD)
         self.collect()
-        plugin_migrate.finished("discord", self.pending)
+        plugin_migrate.finished("local-files", self.pending)
         # still in settings.toml (nothing saved it yet), but it's done
         self.assertEqual(self.collect(), [])
         self.assertEqual(plugin_migrate.pending(self.pending).install, [])
@@ -64,16 +76,16 @@ class MigrateTests(unittest.TestCase):
     def test_existing_plugin_settings_win(self):
         self.settings.write_text(OLD)
         self.sdir.mkdir()
-        (self.sdir / "discord.toml").write_text('app_id = "newer"\n')
+        (self.sdir / "local-files.toml").write_text('folder = "newer"\n')
         self.collect()
-        self.assertEqual(self.plugin_settings("discord"), {"app_id": "newer"})
+        self.assertEqual(self.plugin_settings("local-files"), {"folder": "newer"})
 
     def test_onboarding_queues_an_install(self):
-        plugin_migrate.queue_install("discord", {"app_id": "123"},
+        plugin_migrate.queue_install("local-files", {"folder": "/x"},
                                      settings_dir=self.sdir, pending_file=self.pending)
         p = plugin_migrate.pending(self.pending)
-        self.assertEqual((p.install, p.moved), (["discord"], []))
-        self.assertEqual(self.plugin_settings("discord"), {"app_id": "123"})
+        self.assertEqual((p.install, p.moved), (["local-files"], []))
+        self.assertEqual(self.plugin_settings("local-files"), {"folder": "/x"})
 
     def test_sources_that_moved(self):
         self.settings.write_text('''
@@ -141,10 +153,10 @@ visualizer_tile_4 = "halo"
                          "nothing here plays napster songs")
 
     def test_toasts(self):
-        self.assertEqual(plugin_migrate.toast_for("discord", True, "discord presence"),
-                         "discord presence is a plugin now. we installed it for you.")
-        self.assertEqual(plugin_migrate.toast_for("discord", False, "discord presence"),
-                         "installed discord presence")
+        self.assertEqual(plugin_migrate.toast_for("local-files", True, "local files"),
+                         "local files is a plugin now. we installed it for you.")
+        self.assertEqual(plugin_migrate.toast_for("local-files", False, "local files"),
+                         "installed local files")
 
 
 if __name__ == "__main__":

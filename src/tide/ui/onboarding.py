@@ -15,7 +15,7 @@ Steps:
      optional extras: the extra-sources and local-files store plugins and
      a subsonic server
   5. Feel — adaptive accent toggle + motion intensity + ui scale
-  6. Integrations — discord presence (a store plugin), optional
+  6. Integrations — discord presence, optional
   7. All set — summary + launch button
 
 The wizard only runs on a config-less first launch. Settings →
@@ -29,8 +29,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPixmap
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -40,7 +40,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QPushButton,
     QRadioButton,
     QScrollArea,
@@ -89,11 +88,8 @@ class OnboardingResult:
     adaptive_background: bool = True
     motion: str = "lite"
     ui_scale: str = "normal"
-    # Optional integrations step. Enabled only when the matching credential
-    # was actually provided — a checked box with an empty field is not a
-    # working integration.
+    # Optional integrations step (discord presence needs no credential).
     discord_enabled: bool = False
-    discord_app_id: str = ""
     # v1.5 play reporting — a privacy decision, so the wizard step has no
     # pre-checked answer and [next] holds until the user picks one.
     # ``answered`` False means the user cancelled before reaching the step;
@@ -911,14 +907,10 @@ class _FeelStep(_Step):
 
 
 class _IntegrationsStep(_Step):
-    """Optional discord presence. It needs an app id the user has to go
-    fetch in a browser, so it defaults off and the step is skippable.
-    Discord gets no bundled app ID on purpose (presences show the app
-    OWNER's name + assets, so a shared ID is a trust problem). It's a
-    store plugin since 3.0: a pick here queues the install, app id
-    included (plugin_migrate.queue_install)."""
-
-    DISCORD_HELP_URL = "https://discord.com/developers/applications"
+    """Optional discord presence. Off unless ticked: it shows what you play
+    to everyone who can see your profile. tide has its own discord
+    application built in, so there is nothing to fetch or paste. your own
+    application id is an option in settings."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -930,8 +922,8 @@ class _IntegrationsStep(_Step):
         prompt.setFont(f)
         prompt.setAlignment(Qt.AlignCenter)
 
-        sub = QLabel("optional. tide installs it from the plugin store, "
-                     "and it's there later too. skip if you just want music.")
+        sub = QLabel("optional, and it's in settings later too. "
+                     "skip if you just want music.")
         sub.setProperty("class", "dim")
         sub.setAlignment(Qt.AlignCenter)
         sub.setWordWrap(True)
@@ -943,25 +935,10 @@ class _IntegrationsStep(_Step):
         self._discord_check.setFont(fb)
         self._discord_check.toggled.connect(self._on_changed)
 
-        self._discord_id = QLineEdit()
-        self._discord_id.setPlaceholderText("paste discord application id")
-        self._discord_id.setEnabled(False)
-        self._discord_id.textChanged.connect(self._on_changed)
-        self._discord_check.toggled.connect(self._discord_id.setEnabled)
-
-        discord_help = BracketButton("get an app id")
-        discord_help.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl(self.DISCORD_HELP_URL))
-        )
-        discord_row = QHBoxLayout()
-        discord_row.addWidget(self._discord_id, stretch=1)
-        discord_row.addWidget(discord_help)
-
         discord_blurb = QLabel(
-            "shows what you're listening to on your discord profile. make an "
-            "application at discord's developer portal (about 30 seconds) and "
-            "paste its application id here. discord shows the name and picture "
-            "you give that app."
+            "your discord profile shows the song, artist and cover while "
+            "tide plays. needs the discord app running. you can hide parts "
+            "of it or turn it off in settings."
         )
         discord_blurb.setWordWrap(True)
         discord_blurb.setProperty("class", "dim")
@@ -972,25 +949,14 @@ class _IntegrationsStep(_Step):
         col.addWidget(sub)
         col.addSpacing(10)
         col.addWidget(self._discord_check)
-        col.addLayout(discord_row)
         col.addWidget(discord_blurb)
         col.addStretch(1)
 
     def _on_changed(self, *_a) -> None:
         self.state_changed.emit()
 
-    def can_advance(self) -> bool:
-        # A checked integration with an empty credential can't work — hold
-        # [next] until the field is filled or the box is unchecked again.
-        if self._discord_check.isChecked() and not self._discord_id.text().strip():
-            return False
-        return True
-
     def apply_to(self, result: OnboardingResult) -> None:
-        result.discord_app_id = self._discord_id.text().strip()
-        result.discord_enabled = (
-            self._discord_check.isChecked() and bool(result.discord_app_id)
-        )
+        result.discord_enabled = self._discord_check.isChecked()
 
 
 class _PlayReportingStep(_Step):

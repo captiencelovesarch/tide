@@ -265,6 +265,37 @@ class Settings:
     # toggle) has been answered — so upgraders get a one-time settings
     # pointer instead of silently never learning the feature exists.
     report_plays_answered: bool = False
+    # Discord presence (tide.discord_presence). Off until chosen: it shows
+    # what you play to everyone who can see your profile. tide has its own
+    # Discord application built in; ``discord_app_id`` is only for someone
+    # who wants their own name and pictures there.
+    discord_enabled: bool = False
+    discord_app_id: str = ""
+    # The live synced-lyric line in the presence's second line. Off: lyrics
+    # get broadcast to everyone who can see the profile.
+    discord_lyrics_enabled: bool = False
+    # Mask swear words in that lyric line.
+    discord_censor: bool = True
+    # Format-style strings with {title} {artists} {album} {source}; empty =
+    # "{title}" / "{artists} · {album}". A live lyric still takes over the
+    # second line while one plays.
+    discord_details_template: str = ""
+    discord_state_template: str = ""
+    # Keep a "paused" presence up instead of clearing it entirely.
+    discord_show_paused: bool = False
+    # Include the elapsed/total progress-bar timestamps.
+    discord_show_progress: bool = True
+    # The verb: "listening" | "playing" | "watching".
+    discord_activity_type: str = "listening"
+    # What the member list shows after the verb: "song" (line 1) | "app".
+    discord_status_display: str = "song"
+    # Link title / artist / cover to the track's page, with a listen button.
+    discord_links: bool = True
+    # The tray's "hide from discord" switch. Kept across restarts, so a
+    # hidden presence doesn't come back on its own.
+    discord_hidden: bool = False
+    # Never share a local file.
+    discord_hide_local: bool = False
     # v1.5 home engine. "patterns" = the block/pattern home (hero, grids,
     # mosaics, charts, moods); "shelves" = the v1.4 plain shelf rows.
     home_layout: str = "patterns"

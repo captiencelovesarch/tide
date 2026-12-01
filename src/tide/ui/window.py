@@ -5331,6 +5331,7 @@ class MainWindow(QMainWindow):
         "apply_fullscreen_setting",
         "apply_prefetch_setting",
         "apply_audio_device_setting",
+        "apply_discord_setting",
         "apply_visualizer_setting",
         "apply_pitch_setting",
     )
@@ -5614,6 +5615,12 @@ class MainWindow(QMainWindow):
         """Hover/press prefetch is checked at fire time, so flipping the
         attr is the whole live apply. warm_results is read per-search."""
         self._prefetch.hover_enabled = bool(self._settings.prefetch_hover)
+
+    def apply_discord_setting(self) -> None:
+        """Discord presence on/off, the id, the hide switches (tide.discord_presence)."""
+        svc = getattr(self, "_discord", None)
+        if svc is not None:
+            svc.apply(self._settings)
 
     def apply_audio_device_setting(self) -> None:
         """Audio device override for the visualizer feed (restarts the

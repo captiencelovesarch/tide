@@ -1410,6 +1410,16 @@ def _toml_stamp(m: Manifest) -> float:
         return 0.0
 
 
+# Plugins whose job tide does itself now. The plugin stays listed, but never
+# starts, so the two can't both do it. discord presence: tide.discord_presence
+# (tide 4) is core, and two clients publishing under one Discord would trade
+# the profile back and forth. Core wins; the plugin goes from the store at
+# release time.
+CORE_OWNED: dict[str, str] = {
+    "discord": "off: tide does discord presence itself now. you can remove this plugin",
+}
+
+
 class PluginHost(QObject):
     notice = Signal(str)        # a line for a toast
     changed = Signal(str)       # a plugin's status or switch changed
@@ -1758,7 +1768,7 @@ class PluginHost(QObject):
             rec.status = "off for this run (tide --no-plugins)"
             self.changed.emit(m.slug)
             return False
-        why = rec.blocked()
+        why = CORE_OWNED.get(m.slug) or rec.blocked()
         if why:
             rec.status = why
             self.changed.emit(m.slug)

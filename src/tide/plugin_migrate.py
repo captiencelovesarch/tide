@@ -1,7 +1,9 @@
 """Features that left tide's core for the plugin store, and the people
-who had them set up (design/plugin-store.md, "discord and listenbrainz
-moving out"; listenbrainz was dropped instead, 2026-10-21, so a token
-left in settings.toml just goes with the next save).
+who had them set up (design/plugin-store.md; listenbrainz was dropped
+instead, 2026-10-21, so a token left in settings.toml just goes with the
+next save). Discord presence moved out in 3.0 and came back into core in
+tide 4, so it is no longer listed: its old settings keys are core settings
+again and a user's setup carries over as it is.
 
 At launch, before anything saves settings.toml (Settings drops keys it
 no longer has), ``collect()`` copies a moved feature's old keys into that
@@ -34,10 +36,6 @@ class Moved:
     used: Callable[[dict], bool]
     # old settings key -> the plugin's setting key
     keys: dict[str, str]
-
-
-def _on_with(flag: str, value: str) -> Callable[[dict], bool]:
-    return lambda raw: raw.get(flag) is True and bool(str(raw.get(value, "") or "").strip())
 
 
 def _customised(raw: dict) -> bool:
@@ -79,19 +77,6 @@ def _source_on(*slugs: str, needs: str = "") -> Callable[[dict], bool]:
 
 
 MOVED: tuple[Moved, ...] = (
-    Moved("discord", "discord presence", _on_with("discord_enabled", "discord_app_id"), {
-        "discord_app_id": "app_id",
-        "discord_lyrics_enabled": "lyrics",
-        "discord_details_template": "details_template",
-        "discord_state_template": "state_template",
-        "discord_show_paused": "show_paused",
-        "discord_show_progress": "show_progress",
-        "discord_activity_type": "activity_type",
-        "discord_status_display": "status_display",
-        "discord_links": "links",
-        "discord_hidden": "hidden",
-        "discord_hide_local": "hide_local",
-    }),
     Moved("extra-sources", "extra sources", _source_on("soundcloud", "bandcamp", "mixcloud"), {}),
     Moved("powertools", "tide powertools", _customised, {}),
     Moved("lyric-timing", "precise lyric timing", lambda raw: raw.get("lyrics_precise") is True, {}),
@@ -234,3 +219,57 @@ def toast_for(slug: str, moved: bool, name: str) -> str:
     if moved and slug in _BY_SLUG:
         return f"{_BY_SLUG[slug].name} is a plugin now. we installed it for you."
     return f"installed {name}"
+
+
+# the discord plugin's settings -> the core settings that replaced them
+_DISCORD_KEYS = {
+    "app_id": "discord_app_id",
+    "lyrics": "discord_lyrics_enabled",
+    "censor": "discord_censor",
+    "details_template": "discord_details_template",
+    "state_template": "discord_state_template",
+    "show_paused": "discord_show_paused",
+    "show_progress": "discord_show_progress",
+    "activity_type": "discord_activity_type",
+    "status_display": "discord_status_display",
+    "links": "discord_links",
+    "hidden": "discord_hidden",
+    "hide_local": "discord_hide_local",
+}
+
+
+def adopt_discord_plugin(s, settings_dir: Path | None = None, stamp: Path | None = None) -> list[str]:
+    """Discord presence is core again and the store plugin no longer
+    starts (plugin_host.CORE_OWNED). Someone who had set the plugin up
+    keeps what they had: its settings file becomes core settings, once,
+    and presence is on if it was working (an id was set). Changes ``s`` and
+    returns the field names it set, for the caller to save. Does nothing
+    when the core settings already say something about discord."""
+    settings_dir = settings_dir or config.PLUGIN_SETTINGS_DIR
+    stamp = stamp or (config.CONFIG_DIR / "discord-adopted")
+    if stamp.exists():
+        return []
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text("the discord plugin's settings were looked at once\n", encoding="utf-8")
+    except OSError:
+        return []
+    if s.discord_enabled or s.discord_app_id:
+        return []
+    try:
+        with open(settings_dir / "discord.toml", "rb") as f:
+            raw = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return []
+    app_id = str(raw.get("app_id", "") or "").strip()
+    if not app_id:
+        return []
+    changed = []
+    for old, new in _DISCORD_KEYS.items():
+        if old in raw and isinstance(raw[old], type(getattr(s, new))):
+            setattr(s, new, raw[old])
+            changed.append(new)
+    s.discord_enabled = True
+    changed.append("discord_enabled")
+    log.info("the discord plugin's setup became tide's own discord settings")
+    return changed
