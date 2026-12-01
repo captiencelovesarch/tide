@@ -3629,18 +3629,36 @@ class MainWindow(QMainWindow):
             # Wayland surface was created without an alpha channel, and a
             # plain hide/show reuses it: the compositor renders "alpha" as
             # black and the backing store never clears (the text-ghosting
-            # bug). setWindowFlags(self.windowFlags()) is the canonical
-            # destroy+recreate; it hides the window, so re-show after.
-            # Deferred out of theme_changed's emission (a top-level remap
-            # inside an emission is the PySide6 + py3.14 crash pattern).
-            def _remap() -> None:
-                if not self.isVisible():
-                    return
-                geo = self.saveGeometry()
-                self.setWindowFlags(self.windowFlags())
-                self.restoreGeometry(geo)
-                self.show()
-            QTimer.singleShot(0, _remap)
+            # bug). Deferred out of theme_changed's emission (a top-level
+            # remap inside an emission is the PySide6 + py3.14 crash
+            # pattern).
+            QTimer.singleShot(0, self._rebuild_native_window)
+
+    def _rebuild_native_window(self) -> None:
+        """Throw the native window away and show a new one, so it is made
+        with (or without) the alpha channel WA_TranslucentBackground now
+        asks for. This used to be setWindowFlags(self.windowFlags()), but
+        Qt returns early when the flags are the ones it already has, so
+        nothing was rebuilt: a look switched live to halo or rounded
+        corners kept its opaque surface, which is the black margin with
+        old frames and a piled-up glow in it."""
+        if not self.isVisible():
+            return
+        # The plain rect, set by hand: saveGeometry / restoreGeometry
+        # came back at the minimum size across a rebuild.
+        maximized, full = self.isMaximized(), self.isFullScreen()
+        rect = self.normalGeometry() if (maximized or full) else self.geometry()
+        self.hide()
+        handle = self.windowHandle()
+        if handle is not None:
+            handle.destroy()
+        self.setGeometry(rect)
+        if full:
+            self.showFullScreen()
+        elif maximized:
+            self.showMaximized()
+        else:
+            self.show()
 
     def _halo_wanted(self) -> bool:
         """The halo backdrop needs tide's own titlebar: under a system
