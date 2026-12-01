@@ -466,7 +466,22 @@ ACTIONS: tuple[ShortcutAction, ...] = (
     # taken by repeat.
     ShortcutAction("refresh_session", "refresh yt session", "Ctrl+Shift+R",
                    "session", lambda w: w.refresh_session_manual()),
+    # -- lyrics: live only while the lyrics tab is up (_sync_lyrics_keys),
+    # so the bare keys don't swallow typing or other views' keys. ","
+    # and "." because [ and ] are the speed keys.
+    ShortcutAction("lyrics_karaoke", "karaoke mode", "K", "lyrics",
+                   lambda w: w.lyrics_view.toggle_karaoke()),
+    ShortcutAction("lyrics_earlier", "this song's lyrics earlier", ",", "lyrics",
+                   lambda w: w.lyrics_view.nudge_timing(-1)),
+    ShortcutAction("lyrics_later", "this song's lyrics later", ".", "lyrics",
+                   lambda w: w.lyrics_view.nudge_timing(1)),
+    ShortcutAction("lyrics_timing_reset", "reset this song's timing", "", "lyrics",
+                   lambda w: w.lyrics_view.reset_timing()),
+    ShortcutAction("lyrics_copy", "copy the lyric line", "Ctrl+C", "lyrics",
+                   lambda w: w.lyrics_view.copy_line()),
 )
+
+LYRICS_ACTION_IDS = frozenset(a.id for a in ACTIONS if a.group == "lyrics")
 
 
 def default_keymap() -> dict[str, str]:
@@ -599,9 +614,14 @@ class MainWindow(QMainWindow):
         # current track's tail crosses this, we request prefetch for the
         # next queued track. Tuned to comfortably exceed a slow yt-dlp call.
         self._prefetch_lead_secs = 15.0
-        # Track-scoped guard: a single video_id we've already requested for
-        # the current playback. Reset when the playing track changes.
-        self._prefetch_armed_for: str | None = None
+        # Seconds a song plays before its successor is resolved. Skips
+        # rarely come sooner, and tapping through a run of songs shouldn't
+        # fetch lyrics for the neighbour of each one passed over.
+        self._prefetch_settle_secs = 3.0
+        # Track-scoped guard: the (video_id, pass) we've already requested
+        # for the current playback. Reset when the playing track changes.
+        self._prefetch_armed_for: tuple[str, str] | None = None
+        self._prefetch_checked_sec = -1
 
         # Sleep timer state
         self._sleep_mode = None              # SleepMode or None
@@ -632,7 +652,7 @@ class MainWindow(QMainWindow):
 
         self._art_for_video_id: str | None = None
 
-        self._theme = theming.manager().current()
+        self._theme = theming.manager().current_effective()
         theming.manager().theme_changed.connect(self._on_theme_changed)
 
         self._build_ui()
@@ -892,8 +912,13 @@ class MainWindow(QMainWindow):
         from .. import lyric_timing
         lyric_timing.service().set_settings_provider(lambda: self._settings)
         lyric_timing.service().set_stream_provider(self._stream_ref_for)
-        self.lyrics_view = LyricsView(self.api)
+        self.lyrics_view = LyricsView(self.api, tab=True)
         self.lyrics_view.list_sweep_toggled.connect(self._on_lyrics_list_sweep)
+        # Click a lyric line (tab, mini, fullscreen, visualizer tile) to
+        # play from it.
+        from . import lyrics as lyrics_ui
+        lyrics_ui.set_seeker(self.player.seek)
+        lyrics_ui.set_romanized_saver(self._on_lyrics_romanized)
         # Used by ctx.music.play_at (the instrumental finder's swap) + by
         # any future feature that needs to load a track and snap to a
         # non-zero start point on first PLAYING (e.g. session-restore
@@ -1043,6 +1068,7 @@ class MainWindow(QMainWindow):
         # there (click, digit shortcut, back). Detail pages keep the root
         # they were reached from.
         self.stack.currentChanged.connect(self._mark_nav_current)
+        self.stack.currentChanged.connect(self._sync_lyrics_keys)
         # Named so the adaptive-background QSS can transparentize content
         # containers and QScrollArea viewports. See theming._CONTENT_BACKDROP_QSS.
         self.stack.setObjectName("contentStack")
@@ -2519,6 +2545,10 @@ class MainWindow(QMainWindow):
         if can_like and self._current is not None:
             self._lookup_like(cur_source, self._current.video_id)
         self._refresh_nav_buttons()
+        # The song's own lyric timing nudge, for every lyric reader (the
+        # views, discord's line, plugins), open lyrics view or not.
+        from . import lyrics as lyrics_ui
+        lyrics_ui.song_changed(self._current)
         # If lyrics is the active view, refresh it for the new track.
         if self.stack.currentIndex() == 3:
             self.lyrics_view.show_for(self._current)
@@ -3201,12 +3231,13 @@ class MainWindow(QMainWindow):
         crossfade something to fade from. Only when the new track has no
         thumbnail at all do we wipe to the empty state.
         """
-        from .art_cache import _is_fetchable_art_url, cache as art_cache
+        from .art_cache import is_loadable, cache as art_cache
 
         # Same guard as the shared art cache: a remote-supplied thumbnail
-        # URL is untrusted, so reject non-http(s) (file:// / data:) before it
-        # reaches QNAM, and treat a bad URL as "no art".
-        if not track.thumbnail or not _is_fetchable_art_url(track.thumbnail):
+        # URL is untrusted, so reject anything but http(s) and tide's own
+        # cover names (file:// / data:) before it reaches QNAM, and treat a
+        # bad URL as "no art".
+        if not track.thumbnail or not is_loadable(track.thumbnail):
             self.art.setImage(None)
             self._art_for_video_id = None
             return
@@ -3341,19 +3372,50 @@ class MainWindow(QMainWindow):
         self._report_pending_for = None
         self._spawn_play_started_worker(cur, report=True, insights=False)
 
+    def _next_prefetch_pass(self, position_secs: float, duration: float) -> str:
+        """Which pass at warming the next song the current one is in, given
+        how far into it we are (seconds, duration > 0): "" before any,
+        "early" once it has played a few seconds, "tail" in its last
+        stretch. Each pass asks once per next song.
+
+        The warm-up on a queue change (_arm_neighborhood_prefetch) only
+        sees the queue as it stood when this song started. A radio's songs
+        land a moment later, and so does anything added, moved or shuffled
+        since, so a skip a few seconds in waited 4-8 s on a cold resolve.
+        The early pass covers those. The tail pass is the second try, for
+        an early resolve that failed or went stale over a long pause."""
+        if duration - position_secs <= self._prefetch_lead_secs:
+            return "tail"
+        if position_secs >= self._prefetch_settle_secs:
+            return "early"
+        return ""
+
     def _maybe_arm_prefetch(self, position_secs: float) -> None:
         duration = float(self.player.duration or 0.0)
         if duration <= 0.0:
             return
-        if duration - position_secs > self._prefetch_lead_secs:
+        phase = self._next_prefetch_pass(position_secs, duration)
+        if not phase:
             return
+        # Positions arrive at mpv's ~60 Hz and what's next can change at
+        # any point in the song; asking the queue once a second is plenty
+        # (under shuffle the answer scans every row).
+        sec = int(position_secs)
+        if sec == self._prefetch_checked_sec:
+            return
+        self._prefetch_checked_sec = sec
         nxt = self.queue.peek_next()
         if nxt is None or not nxt.video_id:
             return
-        if self._prefetch_armed_for == nxt.video_id:
+        armed = self._prefetch_armed_for
+        if armed == (nxt.video_id, phase):
             return
-        self._prefetch_armed_for = nxt.video_id
+        self._prefetch_armed_for = (nxt.video_id, phase)
         self._prefetch.request(nxt)
+        if armed is None or armed[0] != nxt.video_id:
+            # and its lyrics, so they're up the moment it starts
+            from . import lyrics as lyrics_ui
+            lyrics_ui.prefetch(self.api, nxt)
 
     def _on_duration(self, secs: float) -> None:
         self.progress.setDuration(secs)
@@ -3700,6 +3762,8 @@ class MainWindow(QMainWindow):
         text_fx.set_style(getattr(s, "text_transition", "") or "scramble")
         art_fx.set_style(getattr(s, "art_transition", "") or "flip")
         lyrics.set_size(getattr(s, "lyrics_size", "") or "large")
+        lyrics.set_layout_pref(getattr(s, "lyrics_layout", "") or "theme")
+        lyrics.set_romanized(bool(getattr(s, "lyrics_romanized", False)), save=False)
         self.apply_lyrics_timing_setting()
         self.apply_app_icon_setting()
         # Thumbnails are preset-owned (brutalist keeps them ON).
@@ -3867,7 +3931,17 @@ class MainWindow(QMainWindow):
             sc = QShortcut(QKeySequence(km.get(action.id, action.default)),
                            self, lambda a=action: a.run(self))
             self._shortcuts[action.id] = sc
+        self._sync_lyrics_keys()
         self._refresh_shortcut_tooltips()
+
+    def _sync_lyrics_keys(self, *_args) -> None:
+        """The lyrics keys work on the lyrics tab and nowhere else."""
+        stack = getattr(self, "stack", None)
+        on = stack is not None and stack.currentIndex() == 3
+        for action_id in LYRICS_ACTION_IDS:
+            sc = getattr(self, "_shortcuts", {}).get(action_id)
+            if sc is not None:
+                sc.setEnabled(on)
 
     def rebind_shortcuts(self) -> None:
         """Apply settings.keymap to the live QShortcuts — no restart.
@@ -5136,6 +5210,7 @@ class MainWindow(QMainWindow):
         "apply_text_transition_setting",
         "apply_art_transition_setting",
         "apply_lyrics_size_setting",
+        "apply_lyrics_layout_setting",
         "apply_lyrics_timing_setting",
         "apply_loading_setting",
         "apply_ui_sounds_setting",
@@ -5249,7 +5324,7 @@ class MainWindow(QMainWindow):
         delegates repaint with the new mode."""
         from .track_row import set_thumbnail_override
         set_thumbnail_override(self._settings.show_thumbnails or "theme")
-        current = theming.manager().current()
+        current = theming.manager().current_effective()
         if current is not None:
             theming.manager().theme_changed.emit(current)
 
@@ -5360,6 +5435,22 @@ class MainWindow(QMainWindow):
     def apply_lyrics_size_setting(self) -> None:
         from . import lyrics
         lyrics.set_size(getattr(self._settings, "lyrics_size", "") or "large")
+
+    def _on_lyrics_romanized(self, on: bool) -> None:
+        """The lyrics menu's [show romanized]: keep it."""
+        s = getattr(self, "_settings", None)
+        if s is None:
+            return
+        s.lyrics_romanized = bool(on)
+        try:
+            from .. import settings as settings_module
+            settings_module.save_fields(s, "lyrics_romanized")
+        except Exception:
+            pass
+
+    def apply_lyrics_layout_setting(self) -> None:
+        from . import lyrics
+        lyrics.set_layout_pref(getattr(self._settings, "lyrics_layout", "") or "theme")
 
     def _on_lyrics_list_sweep(self, on: bool) -> None:
         """The lyrics tab's [sweep words] checkbox: persist + apply."""

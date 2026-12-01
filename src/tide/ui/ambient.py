@@ -336,10 +336,12 @@ class AmbientController(QObject):
         if ref is None:
             ref = self._stream_ref()
         payload = headers = None
+        private = False
         if ref is not None and getattr(ref, "backend", "mpv") == "mpv":
             payload = getattr(ref, "payload", None)
             headers = getattr(ref, "headers", None)
-        self._beats.request(key, payload, headers, urgent=urgent)
+            private = bool(getattr(ref, "private", False))
+        self._beats.request(key, payload, headers, urgent=urgent, private=private)
 
     def prefetch_beats(self, track, ref) -> None:
         """analyze an upcoming track now, so its map is ready when it

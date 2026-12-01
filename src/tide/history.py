@@ -19,6 +19,7 @@ from pathlib import Path
 
 from . import config
 from .api import Track
+from .sources.subsonic import scrub_art_url
 
 if sys.platform == "win32":
     import msvcrt
@@ -183,7 +184,9 @@ def read_recent(limit: int = DEFAULT_TAIL) -> list[HistoryEntry]:
             album=d.get("album", ""),
             duration=d.get("duration", ""),
             duration_seconds=int(d.get("duration_seconds") or 0),
-            thumbnail=d.get("thumbnail", ""),
+            # a file from an older tide can hold a subsonic cover url with the
+            # sign-in in its query; it comes back as a plain name
+            thumbnail=scrub_art_url(d.get("thumbnail", "")),
             source=d.get("source") or "ytmusic",
             played_at=float(d.get("played_at") or 0.0),
         ))

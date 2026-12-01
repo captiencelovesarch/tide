@@ -254,10 +254,16 @@ class StreamRef:
     - mpv backend: payload is a URL or absolute file path.
     - librespot backend (v1.2.1): payload is a ``spotify:track:<id>`` URI.
     - musickit backend (v1.2.2): payload is an Apple Music catalog id.
+
+    ``private`` is for a payload or headers that carry a sign-in (a token
+    or password in the query string, a cookie). tide then keeps them off
+    other programs' command lines, where any user on the machine could
+    read them.
     """
     backend: str
     payload: str
     headers: dict | None = None
+    private: bool = False
 
 
 # ---------- MusicSource ABC ----------

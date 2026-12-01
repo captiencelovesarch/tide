@@ -48,8 +48,8 @@ class ServerNameTest(unittest.TestCase):
         self.assertEqual(instance._server_name(), before)
 
     def test_name_is_a_safe_flat_token(self):
-        # The name becomes a filename in a shared temp dir: no path
-        # separators, no raw home-dir path leaking through.
+        # The name becomes a filename: no path separators, no raw
+        # home-dir path leaking through.
         name = instance._server_name()
         self.assertNotIn("/", name)
         self.assertNotIn(str(config.CONFIG_DIR), name)
@@ -75,7 +75,7 @@ class AcquireTest(unittest.TestCase):
     def test_first_acquire_wins(self):
         guard = self._acquire()
         self.assertIsNotNone(guard)
-        self.assertEqual(guard.name, instance._server_name())
+        self.assertEqual(guard.name, instance._socket_name())
 
     def test_second_acquire_yields_to_live_instance(self):
         first = self._acquire()
@@ -118,7 +118,7 @@ class AcquireTest(unittest.TestCase):
         guard = self._acquire(got.append)
         self.assertIsNotNone(guard)
         client = QLocalSocket()
-        client.connectToServer(instance._server_name())
+        client.connectToServer(instance._socket_name())
         self.assertTrue(client.waitForConnected(800))
         client.write(b"raise")
         client.waitForBytesWritten(800)
@@ -138,7 +138,7 @@ class AcquireTest(unittest.TestCase):
         guard = self._acquire(got.append)
         self.assertIsNotNone(guard)
         client = QLocalSocket()
-        client.connectToServer(instance._server_name())
+        client.connectToServer(instance._socket_name())
         self.assertTrue(client.waitForConnected(800))
         client.write(b"half a li")
         client.waitForBytesWritten(800)

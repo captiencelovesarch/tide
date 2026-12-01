@@ -600,7 +600,11 @@ class CentralBg(QWidget):
             changed = True
         if self.on_frame is not None:
             self.on_frame(self._pulse_shown)
-        if changed:
+        # halo is flat inside (_render_fx): bass and the palette only move
+        # the glow around the window, which repaints itself off on_frame.
+        # marking the frame stale here redrew the whole window, every
+        # button and label on it, 60 times a second for the same picture.
+        if changed and self._style != "halo":
             handle = self.window().windowHandle()
             if handle is not None and not handle.isExposed():
                 # Minimized or otherwise off screen: nothing would paint.

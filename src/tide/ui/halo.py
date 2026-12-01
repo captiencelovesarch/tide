@@ -180,7 +180,22 @@ class HaloGlow(QWidget):
 
     def _on_fade(self, v) -> None:
         self._blend = float(v)
-        self.update()
+        self.update(self._ring())
+
+    def _ring(self) -> QRegion:
+        """Where the glow can show: the margin around the card, plus the
+        squares its rounded corners leave see-through. Animation frames
+        repaint this and nothing else. A full update() would repaint the
+        whole app with it, since everything above the glow is see-through
+        as far as Qt knows."""
+        card = self._card()
+        ring = QRegion(self.rect()).subtracted(QRegion(card))
+        r = int(getattr(self._bg, "_radius", 0) or 0)
+        if r > 0:
+            for x in (card.left(), card.right() + 1 - r):
+                for y in (card.top(), card.bottom() + 1 - r):
+                    ring = ring.united(QRegion(x, y, r, r))
+        return ring
 
     def _shown(self) -> QColor:
         t = self._blend
@@ -192,7 +207,7 @@ class HaloGlow(QWidget):
     def _on_bg_frame(self, pulse: float) -> None:
         if self._margin > 0 and abs(pulse - self._pulse) > 0.01:
             self._pulse = pulse
-            self.update()
+            self.update(self._ring())
 
     # ------------------------------------------------------------ paint
 
@@ -220,7 +235,9 @@ class HaloGlow(QWidget):
         e = m + k                         # corner tile size
         mid = e                           # the stretchable row/column
         p = QPainter(self)
-        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        # No smooth-scaling hint: corners go down 1:1 and an edge is one
+        # pixel row stretched, so nearest gives the same picture (off by
+        # at most 1/255, measured) at about a quarter of the paint time.
         p.setOpacity(min(1.0, _REST + _BASS * pulse))
         x0, y0 = card.left() - m, card.top() - m
         x1, y1 = card.right() + 1 + m, card.bottom() + 1 + m

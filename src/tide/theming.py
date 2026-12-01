@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Iterable
 
 from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtGui import QFont, QFontDatabase
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication
 
 from . import config, contrast, material
@@ -190,6 +190,97 @@ def discover_themes() -> dict[str, Theme]:
 _TOKEN_RE = re.compile(r"@([a-z_][a-z0-9_]*)", re.IGNORECASE)
 
 
+# ---------- live colours ----------
+#
+# The colours a cover moves on every track change. Written into the app
+# stylesheet as hex, a new cover meant a new sheet, and
+# QApplication.setStyleSheet re-polishes every widget in the app: about
+# 0.4 ms each, 300 ms with an empty window and over a second with a full
+# one, on every song. The app sheet names a palette role for each instead
+# ("color: palette(accent)"), so its text stays the same from song to
+# song. Qt reads the role when it polishes a widget and keeps the colour,
+# so a change is: set the roles on the app palette, then re-polish the
+# widgets those rules can reach (ThemeManager._repolish_live).
+#
+# The roles are ones unstyled Fusion never draws with (checked across its
+# widgets), so borrowing them moves no colour tide doesn't style. Accent
+# came in with Qt 6.6; without it accent stays hex and restyles the old
+# way.
+_LIVE_ROLES: dict[str, tuple[str, "QPalette.ColorRole"]] = {
+    "sel_bg": ("link-visited", QPalette.ColorRole.LinkVisited),
+    "sel_fg": ("bright-text", QPalette.ColorRole.BrightText),
+}
+if hasattr(QPalette.ColorRole, "Accent"):
+    _LIVE_ROLES["accent"] = ("accent", QPalette.ColorRole.Accent)
+
+# Where a role can stand in for a colour: these properties, outside any
+# function call. Anywhere else (a gradient stop, a property not listed)
+# the token stays hex, and a sheet that has one restyles the old way
+# when that colour moves. Slow, never wrong.
+_LIVE_PROPS = frozenset({
+    "color", "background", "background-color", "alternate-background-color",
+    "selection-color", "selection-background-color",
+    "border", "border-color", "outline", "outline-color",
+    "border-top", "border-right", "border-bottom", "border-left",
+    "border-top-color", "border-right-color", "border-bottom-color",
+    "border-left-color",
+})
+_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+_RULE_RE = re.compile(r"([^{}]+)\{([^{}]*)\}")
+_LIVE_REF_RE = re.compile(
+    r"palette\((?:%s)\)" % "|".join(re.escape(n) for n, _ in _LIVE_ROLES.values()))
+_ATTR_RE = re.compile(r"\[[^\]]*\]")
+_SUBJECT_RE = re.compile(r"^(\*|[A-Za-z_][\w-]*)?((?:[#.][\w-]+)*)$")
+# how long one turn of the event loop may spend on widgets nobody can see
+_LIVE_SLICE_S = 0.004
+
+
+def _live_ok(text: str, pos: int) -> bool:
+    """Whether the token at ``pos`` sits where QSS takes a palette role."""
+    start = max(text.rfind("{", 0, pos), text.rfind(";", 0, pos),
+                text.rfind("}", 0, pos)) + 1
+    prop, colon, value = _COMMENT_RE.sub("", text[start:pos]).partition(":")
+    if not colon or prop.strip().lower() not in _LIVE_PROPS:
+        return False
+    return value.count("(") == value.count(")")
+
+
+def _live_colors(theme: "Theme") -> dict[str, str]:
+    """The live tokens' colours in ``theme``, for the app palette."""
+    out: dict[str, str] = {}
+    for token in _LIVE_ROLES:
+        value = str(theme.tokens.get(token, ""))
+        if value and QColor(value).isValid():
+            out[token] = value
+    return out
+
+
+def _live_subjects(qss: str) -> list[tuple[str, str, str]] | None:
+    """Who the rules that use a live colour style: (type, object name,
+    class) of each selector's last part, ``"*"`` for any type and ``""``
+    for no name or class. Attributes and states are left out, which only
+    widens the net. None if a selector couldn't be read, meaning every
+    widget."""
+    found: set[tuple[str, str, str]] = set()
+    for selectors, body in _RULE_RE.findall(_COMMENT_RE.sub("", qss)):
+        if not _LIVE_REF_RE.search(body):
+            continue
+        for selector in selectors.split(","):
+            selector = _ATTR_RE.sub("", selector).strip()
+            if not selector:
+                continue
+            last = re.split(r"[\s>]+", selector)[-1].split(":", 1)[0]
+            match = _SUBJECT_RE.match(last)
+            if match is None:
+                return None
+            names = match.group(2) or ""
+            ids = re.findall(r"#([\w-]+)", names)
+            classes = re.findall(r"\.([\w-]+)", names)
+            found.add((match.group(1) or "*", ids[0] if ids else "",
+                       classes[0] if classes else ""))
+    return sorted(found)
+
+
 # Appended to every theme's stylesheet so the adaptive backdrop (painted
 # behind the app shell) shows through the *structural container* widgets,
 # while real controls stay opaque.
@@ -268,7 +359,11 @@ _STATUS_FALLBACKS_DARK = {"ok": "#5aaf6a", "warn": "#d4b95e", "error": "#a05a5a"
 _STATUS_FALLBACKS_LIGHT = {"ok": "#3c7d4a", "warn": "#8a6d1e", "error": "#8f4a4a"}
 
 
-def _substitute(qss: str, theme: Theme) -> str:
+def _substitute(qss: str, theme: Theme, live: dict | None = None) -> str:
+    """``qss`` with its @tokens filled in from ``theme``. With ``live``
+    (_LIVE_ROLES, for the app's own sheet) those tokens become palette
+    roles wherever QSS takes one; see "live colours" above. Without it
+    every token is its value, as previews of other themes need."""
     # tokens come from the [tokens] table plus a couple synthetic ones from
     # [layout] (border, radius, spacing) so QSS can reference them uniformly.
     lookups: dict[str, str] = dict(theme.tokens)
@@ -309,6 +404,10 @@ def _substitute(qss: str, theme: Theme) -> str:
 
     def repl(match: re.Match) -> str:
         name = match.group(1)
+        if (live and name in live and name in lookups
+                and QColor(lookups[name]).isValid()
+                and _live_ok(match.string, match.start())):
+            return f"palette({live[name][0]})"
         return lookups.get(name, match.group(0))
 
     # Titlebar defaults go FIRST (theme rules can override); the backdrop
@@ -466,6 +565,14 @@ class ThemeManager(QObject):
         self._pending_font: QFont | None = None
         self._restyle_scheduled: bool = False
         self._applied_qss: str | None = None
+        # Live colours (see _LIVE_ROLES): what is waiting to go on the app
+        # palette, who the applied sheet's live rules can style, and the
+        # hidden widgets still holding the last colours.
+        self._pending_live: dict[str, str] | None = None
+        self._live_subjects_for: str | None = None
+        self._live_subjects: list[tuple[str, str, str]] | None = None
+        self._live_stale: list = []
+        self._live_timer: QTimer | None = None
 
     def refresh(self) -> None:
         self._themes = discover_themes()
@@ -509,7 +616,7 @@ class ThemeManager(QObject):
 
         # Compose the stylesheet with substituted tokens (overrides win).
         effective_theme = self._with_overrides(theme)
-        qss = _substitute(theme.qss, effective_theme)
+        qss = _substitute(theme.qss, effective_theme, _LIVE_ROLES)
 
         app = QApplication.instance()
         if app is not None:
@@ -532,7 +639,7 @@ class ThemeManager(QObject):
             # The body role's weight + tracking (ui/typefaces.py).
             from .ui import typefaces as _typefaces
             font = _typefaces.apply_to_app_font(font)
-            self._queue_restyle(qss, font)
+            self._queue_restyle(qss, font, _live_colors(effective_theme))
 
         self._current = theme
         self.theme_changed.emit(effective_theme)
@@ -578,7 +685,17 @@ class ThemeManager(QObject):
 
     # ---------- deferred full-app restyle ----------
 
-    def _queue_restyle(self, qss: str, font: QFont | None = None) -> None:
+    def _queue_live_restyle(self, effective: Theme) -> None:
+        """Queue the current theme's sheet and live colours as they stand
+        in ``effective``. A change that only moved a live colour leaves
+        the sheet's text alone, and the flush then skips the app-wide
+        restyle."""
+        self._queue_restyle(
+            _substitute(self._current.qss, effective, _LIVE_ROLES),
+            None, _live_colors(effective))
+
+    def _queue_restyle(self, qss: str, font: QFont | None = None,
+                       live: dict[str, str] | None = None) -> None:
         """Schedule the app-wide stylesheet (and optionally font) for the next
         event-loop turn.
 
@@ -591,6 +708,8 @@ class ThemeManager(QObject):
         self._pending_qss = qss
         if font is not None:
             self._pending_font = font
+        if live is not None:
+            self._pending_live = live
         if self._restyle_scheduled:
             return
         self._restyle_scheduled = True
@@ -600,14 +719,89 @@ class ThemeManager(QObject):
         self._restyle_scheduled = False
         qss, self._pending_qss = self._pending_qss, None
         font, self._pending_font = self._pending_font, None
+        live, self._pending_live = self._pending_live, None
         app = QApplication.instance()
         if app is None:
             return
         if font is not None:
             app.setFont(font)
+        # Palette before sheet: a restyle reads the roles as it polishes.
+        moved = self._push_live(app, live)
         if qss is not None and qss != self._applied_qss:
             app.setStyleSheet(qss)
             self._applied_qss = qss
+            # every widget was just polished against the new palette
+            self._live_stale.clear()
+        elif moved:
+            self._repolish_live(app)
+
+    # ---------- live colours ----------
+
+    def _push_live(self, app, live: dict[str, str] | None) -> bool:
+        """Put the live colours on the app palette. True if any moved.
+        Judged against the palette itself, which every manager shares."""
+        if not live:
+            return False
+        groups = (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive,
+                  QPalette.ColorGroup.Disabled)
+        palette = QPalette(app.palette())
+        moved = False
+        for token, (_name, role) in _LIVE_ROLES.items():
+            color = QColor(live.get(token, ""))
+            if not color.isValid():
+                continue
+            for group in groups:
+                if palette.color(group, role) != color:
+                    palette.setColor(group, role, color)
+                    moved = True
+        if moved:
+            app.setPalette(palette)
+        return moved
+
+    def _repolish_live(self, app) -> None:
+        """Re-polish the widgets a live rule can style, so they drop the
+        colours they kept from the last palette. The ones on screen go
+        now; the rest (other pages, closed dialogs) go a few
+        milliseconds at a time over the next turns of the event loop, so
+        a full window never stalls on widgets nobody can see."""
+        if self._live_subjects_for != self._applied_qss:
+            self._live_subjects_for = self._applied_qss
+            self._live_subjects = _live_subjects(self._applied_qss or "")
+        subjects = self._live_subjects
+        by_type: dict[type, list[tuple[str, str]] | None] = {}
+        hidden: list = []
+        for widget in app.allWidgets():
+            if subjects is not None:
+                names = by_type.get(type(widget), ())
+                if names == ():
+                    names = by_type[type(widget)] = [
+                        (name, cls) for kind, name, cls in subjects
+                        if kind == "*" or widget.inherits(kind)] or None
+                if names is None or not _live_named(widget, names):
+                    continue
+            if widget.isVisible():
+                _live_polish(widget)
+            else:
+                hidden.append(widget)
+        self._live_stale = hidden
+        if hidden:
+            if self._live_timer is None:
+                self._live_timer = QTimer(self)
+                self._live_timer.setInterval(0)
+                self._live_timer.timeout.connect(self._drain_live)
+            self._live_timer.start()
+
+    def _drain_live(self) -> None:
+        import time as _t
+        from shiboken6 import isValid
+        deadline = _t.monotonic() + _LIVE_SLICE_S
+        stale = self._live_stale
+        while stale and _t.monotonic() < deadline:
+            widget = stale.pop()
+            if isValid(widget):
+                _live_polish(widget)
+        if not stale and self._live_timer is not None:
+            self._live_timer.stop()
 
     def _readable_layer(self, theme: Theme) -> dict[str, str]:
         """Cached fg/dim contrast corrections for the composed palette.
@@ -686,8 +880,7 @@ class ThemeManager(QObject):
         if self._current is None:
             return
         effective = self._with_overrides(self._current)
-        qss = _substitute(self._current.qss, effective)
-        self._queue_restyle(qss)
+        self._queue_live_restyle(effective)
         self.theme_changed.emit(effective)
 
     def text_contrast(self) -> bool:
@@ -734,8 +927,7 @@ class ThemeManager(QObject):
         if self._current is None:
             return
         effective = self._with_overrides(self._current)
-        qss = _substitute(self._current.qss, effective)
-        self._queue_restyle(qss)
+        self._queue_live_restyle(effective)
         self.theme_changed.emit(effective)
 
     def override_tokens(self, overrides: dict[str, str]) -> None:
@@ -752,8 +944,7 @@ class ThemeManager(QObject):
         if self._current is None:
             return
         effective = self._with_overrides(self._current)
-        qss = _substitute(self._current.qss, effective)
-        self._queue_restyle(qss)
+        self._queue_live_restyle(effective)
         # Throttle: emit at most ~10Hz during a burst of overrides.
         import time as _t
         now = _t.monotonic()
@@ -790,8 +981,7 @@ class ThemeManager(QObject):
         if self._current is None:
             return
         effective = self._with_overrides(self._current)
-        qss = _substitute(self._current.qss, effective)
-        self._queue_restyle(qss)
+        self._queue_live_restyle(effective)
         self.theme_changed.emit(effective)
 
     def clear_accent_override(self) -> None:
@@ -802,11 +992,36 @@ class ThemeManager(QObject):
         self._dynamic_overrides.clear()
         if had and self._current is not None:
             effective = self._with_overrides(self._current)
-            qss = _substitute(self._current.qss, effective)
-            self._queue_restyle(qss)
+            self._queue_live_restyle(effective)
             # Emit with the effective theme (which may still contain user
             # overrides) so subscribers see the actual tokens in play.
             self.theme_changed.emit(effective)
+
+
+def _live_named(widget, names: list[tuple[str, str]]) -> bool:
+    """Whether ``widget`` answers to one of the (object name, class) pairs
+    left after its type matched; an empty string asks for nothing."""
+    for name, cls in names:
+        if name and widget.objectName() != name:
+            continue
+        if cls:
+            # QSS: ".x" reads the "class" property, else the class's own name
+            declared = widget.property("class")
+            if declared:
+                if cls not in str(declared).split():
+                    continue
+            elif widget.metaObject().className() != cls:
+                continue
+        return True
+    return False
+
+
+def _live_polish(widget) -> None:
+    try:
+        widget.style().polish(widget)
+        widget.update()
+    except RuntimeError:            # deleted under us
+        pass
 
 
 # Process-global theme manager. UI code uses `manager()` to subscribe to

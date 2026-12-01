@@ -29,7 +29,7 @@ from PySide6.QtCore import QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
-from .. import config
+from .. import art_refs, config
 
 
 MEM_LRU_LIMIT = 256
@@ -69,12 +69,27 @@ def _is_fetchable_art_url(url: str) -> bool:
     return qurl.scheme().lower() in _ALLOWED_ART_SCHEMES and bool(qurl.host())
 
 
+def is_loadable(url: str) -> bool:
+    """True for art this cache can produce: an http(s) url, or a
+    ``tide-art:`` name (a stored local cover, or one a source resolves)."""
+    return art_refs.is_ref(url) or _is_fetchable_art_url(url)
+
+
+def disk_file(url: str) -> Path | None:
+    """where ``url``'s image sits on disk, once it's been stored or
+    downloaded. None until then."""
+    if not url:
+        return None
+    path = _disk_path(url)
+    return path if path.is_file() else None
+
+
 def store_local(key: str, raw: bytes) -> str:
     """keep ``raw`` (a cover read from a file on this computer) in the
     disk cache under ``tide-art:<key>`` and return that url. ``request``
     finds it on disk; it's never fetched, since only http(s) ever is. any
     thread may call this."""
-    url = f"tide-art:{key}"
+    url = f"{art_refs.SCHEME}{key}"
     if raw and len(raw) <= MAX_ART_BYTES and not _disk_path(url).is_file():
         _write_disk(url, raw)
     return url
@@ -245,11 +260,17 @@ class _ArtCache(QObject):
         # Reject non-http(s) before touching the network stack — a
         # file:///… or data: "thumbnail" from a hostile source must never
         # reach QNAM. Report a miss so callers drop the placeholder.
-        if not _is_fetchable_art_url(url):
+        # A ``tide-art:`` name is downloaded from wherever its source says
+        # (a url that may carry a sign-in), but the image is kept, announced
+        # and looked up under the name. ``target`` goes to QNAM and nowhere
+        # else. The same scheme guard covers it: a source can only point us
+        # at http(s).
+        target = art_refs.resolve(url) if art_refs.is_ref(url) else url
+        if not _is_fetchable_art_url(target):
             self._fire_callbacks(url, None)
             return
         self._inflight.add(url)
-        req = QNetworkRequest(QUrl(url))
+        req = QNetworkRequest(QUrl(target))
         req.setTransferTimeout(ART_TRANSFER_TIMEOUT_MS)
         reply = self._net.get(req)
 
