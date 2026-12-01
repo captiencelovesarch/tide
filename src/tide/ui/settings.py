@@ -109,6 +109,19 @@ _WIDGET_ATTRS: dict[str, str] = {
     "spotify_connect_enabled": "spotify_connect_toggle",
     "check_updates": "check_updates_toggle",
     "report_plays": "report_plays_toggle",
+    "discord_enabled": "discord_enabled_toggle",
+    "discord_lyrics_enabled": "discord_lyrics_toggle",
+    "discord_censor": "discord_censor_toggle",
+    "discord_show_paused": "discord_paused_toggle",
+    "discord_show_progress": "discord_progress_toggle",
+    "discord_status_display": "discord_status_picker",
+    "discord_links": "discord_links_toggle",
+    "discord_hide_local": "discord_hide_local_toggle",
+    "discord_hidden": "discord_hidden_toggle",
+    "discord_activity_type": "discord_activity_picker",
+    "discord_details_template": "discord_line1_edit",
+    "discord_state_template": "discord_line2_edit",
+    "discord_app_id": "discord_app_id_edit",
     "mini_mode_default": "mini_default_toggle",
     "mini_backdrop_style": "mini_backdrop_picker",
     "mini_progress_style": "mini_progress_picker",
@@ -173,6 +186,9 @@ _INT_SPECS: dict[str, dict] = {
 # Line-edit tuning for str descriptors (placeholder / secret echo).
 _STR_SPECS: dict[str, dict] = {
     "spotify_audio_device": {"placeholder": "default sink"},
+    "discord_app_id": {"placeholder": "tide's own"},
+    "discord_details_template": {"placeholder": "{title}"},
+    "discord_state_template": {"placeholder": "{artists} · {album}"},
 }
 
 # Controller key → dependent keys enabled only while the controller

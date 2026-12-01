@@ -5335,6 +5335,7 @@ class MainWindow(QMainWindow):
         "apply_prefetch_setting",
         "apply_output_device_setting",
         "apply_audio_device_setting",
+        "apply_discord_setting",
         "apply_visualizer_setting",
         "apply_fade_setting",
         "apply_pitch_setting",
@@ -5652,6 +5653,12 @@ class MainWindow(QMainWindow):
             self.toast_host(),
             f"{label} is not connected, playing on the system default",
         )
+
+    def apply_discord_setting(self) -> None:
+        """Discord presence on/off, the id, the hide switches (tide.discord_presence)."""
+        svc = getattr(self, "_discord", None)
+        if svc is not None:
+            svc.apply(self._settings)
 
     def apply_audio_device_setting(self) -> None:
         """Audio device override for the visualizer feed (restarts the

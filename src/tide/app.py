@@ -120,11 +120,9 @@ def run_onboarding_if_needed(user_settings):
         user_settings.subsonic_user = r.subsonic_user
         user_settings.subsonic_pass = r.subsonic_pass
         user_settings.subsonic_auth_style = r.subsonic_auth_style or "salt"
-    # Optional integrations step. Discord presence is a store plugin since
-    # 3.0: a pick here queues the install (it runs once the store answers)
-    # with the app id already in its settings.
-    if r.discord_enabled and r.discord_app_id:
-        plugin_migrate.queue_install("discord", {"app_id": r.discord_app_id})
+    # Optional integrations step: discord presence is part of tide again,
+    # so the pick is just the setting.
+    user_settings.discord_enabled = bool(r.discord_enabled)
     # Play reporting: only persisted when the step was actually answered —
     # a cancelled wizard must not count as a privacy decision.
     if getattr(r, "report_plays_answered", False):
@@ -912,6 +910,18 @@ def run(argv: list[str] | None = None) -> int:
     except Exception:
         pass
 
+    # Discord presence is core. It starts before the plugins so it wins if
+    # the old store plugin is also installed (see plugin_host.CORE_OWNED).
+    from . import discord_presence, plugin_migrate as _migrate
+    try:
+        # someone who had the old store plugin set up keeps it, as core settings
+        adopted = _migrate.adopt_discord_plugin(user_settings)
+        if adopted:
+            settings_module.save_fields(user_settings, *adopted)
+    except Exception:
+        pass
+    window._discord = discord_presence.attach(window, player, window.queue, user_settings)
+
     # Plugins last: everything a ctx reaches for (window controls, queue,
     # volume, toasts) exists by now. A plugin that fails to start is
     # switched off with a toast; one that crashed tide on its last start
@@ -963,6 +973,10 @@ def run(argv: list[str] | None = None) -> int:
         pass
     try:
         plugins.shutdown()
+    except Exception:
+        pass
+    try:
+        window._discord.shutdown()
     except Exception:
         pass
     if mpris is not None:

@@ -218,22 +218,33 @@ class PendingTests(ViewBase):
 
     def test_moved_plugin_is_installed_with_a_toast(self):
         from tide import plugin_migrate
+        self.publish(self.plugin_zip("local-files"), slug="local-files")
+        self.pending("local-files", moved=["local-files"])
+        c = self.ctl()
+        self.fetched(c)
+        self.assertTrue(_wait(lambda: c.state("local-files")[0] == "installed"))
+        self.assertEqual(self.toasts[-1][0],
+                         "local files is a plugin now. we installed it for you.")
+        self.assertEqual(plugin_migrate.pending(c.pending_file).install, [])
+
+    def test_discord_is_core_so_a_queued_install_is_dropped(self):
+        # a list written before discord presence came back into tide
+        from tide import plugin_migrate
         self.publish(self.plugin_zip("discord"), slug="discord")
         self.pending("discord", moved=["discord"])
         c = self.ctl()
         self.fetched(c)
-        self.assertTrue(_wait(lambda: c.state("discord")[0] == "installed"))
-        self.assertEqual(self.toasts[-1][0],
-                         "discord presence is a plugin now. we installed it for you.")
         self.assertEqual(plugin_migrate.pending(c.pending_file).install, [])
+        self.assertNotEqual(c.state("discord")[0], "installed")
+        self.assertEqual(self.toasts, [])
 
     def test_offline_keeps_it_pending(self):
         from tide import plugin_migrate
-        self.pending("discord", moved=["discord"])
+        self.pending("local-files", moved=["local-files"])
         os.environ[store.INDEX_ENV] = (self.web / "gone" / "index.json").as_uri()
         c = self.ctl()
         self.fetched(c)
-        self.assertEqual(plugin_migrate.pending(c.pending_file).install, ["discord"])
+        self.assertEqual(plugin_migrate.pending(c.pending_file).install, ["local-files"])
         self.assertEqual(self.toasts, [])
 
 

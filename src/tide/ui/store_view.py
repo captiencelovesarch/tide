@@ -222,8 +222,11 @@ class StoreController(QObject):
         that can't go in now stays on the list for next launch."""
         from .. import plugin_migrate
         p = plugin_migrate.pending(self.pending_file)
+        from ..plugin_host import CORE_OWNED
         for slug in list(p.install):
-            if self.host.record(slug) is not None:
+            # installed already, or a plugin tide does itself now (an old
+            # list from before discord presence came back into core)
+            if self.host.record(slug) is not None or slug in CORE_OWNED:
                 plugin_migrate.finished(slug, self.pending_file)
                 continue
             entry = self.entry(slug)

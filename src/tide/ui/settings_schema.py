@@ -853,6 +853,113 @@ REGISTRY: tuple[OptionDesc, ...] = (
                 "stamp report_plays_answered when this is touched.)",
     ),
 
+    # ---- integrations · discord presence ----
+    OptionDesc(
+        key="discord_enabled", label="show what i'm playing on discord", kind="bool",
+        tab="integrations", section="discord",
+        live="apply_discord_setting",
+        tooltip="on: your discord profile shows the song, artist and cover "
+                "while tide plays. off: tide sends discord nothing. only "
+                "works while the discord app is running.",
+    ),
+    OptionDesc(
+        key="discord_lyrics_enabled", label="show the live lyric", kind="bool",
+        tab="integrations", section="discord",
+        live="apply_discord_setting",
+        tooltip="the current synced line replaces artist · album on your "
+                "profile. fast lines show two at a time so none get "
+                "skipped, and a long instrumental break shows three dots. "
+                "everyone can see it, and lyrics can be explicit.",
+    ),
+    OptionDesc(
+        key="discord_censor", label="censor explicit words", kind="bool",
+        tab="integrations", section="discord",
+        live="apply_discord_setting",
+        tooltip="swear words in the live lyric show as f***, first letter "
+                "kept. only matters with the live lyric on. the word list "
+                "is short, so some will slip through.",
+    ),
+    OptionDesc(
+        key="discord_show_paused", label="keep a '⏸ paused' presence instead of clearing it", kind="bool",
+        tab="integrations", section="discord",
+        live="apply_discord_setting",
+    ),
+    OptionDesc(
+        key="discord_show_progress", label="show the elapsed / total progress bar", kind="bool",
+        tab="integrations", section="discord",
+        live="apply_discord_setting",
+    ),
+    OptionDesc(
+        key="discord_status_display", label="member list shows", kind="choice",
+        tab="integrations", section="discord",
+        live="apply_discord_setting",
+        choices=(
+            ("song", "the song"),
+            ("app", "the app name"),
+        ),
+        tooltip="what people see next to your name in a server: "
+                "\"listening to <song>\" or \"listening to <application "
+                "name>\".",
+    ),
+    OptionDesc(
+        key="discord_links", label="link the song and add a listen button", kind="bool",
+        tab="integrations", section="discord",
+        live="apply_discord_setting",
+        tooltip="title, artist and cover open the track on its service. "
+                "the button shows for everyone else, not on your own "
+                "profile. local files never get links.",
+    ),
+    OptionDesc(
+        key="discord_hide_local", label="don't share local files", kind="bool",
+        tab="integrations", section="discord",
+        live="apply_discord_setting",
+    ),
+    OptionDesc(
+        key="discord_hidden", label="hide from discord for now", kind="bool",
+        tab="integrations", section="discord",
+        live="apply_discord_setting",
+        tooltip="clears your presence until you switch it back. the tray "
+                "menu has the same switch.",
+    ),
+    OptionDesc(
+        key="discord_activity_type", label="activity verb", kind="choice",
+        tab="integrations", section="discord",
+        live="apply_discord_setting",
+        choices=(
+            ("listening", "listening to …"),
+            ("playing", "playing …"),
+            ("watching", "watching …"),
+        ),
+        advanced=True,
+    ),
+    OptionDesc(
+        key="discord_details_template", label="line 1", kind="str",
+        tab="integrations", section="discord",
+        live="apply_discord_setting",
+        advanced=True,
+        tooltip="takes {title} {artists} {album} {source}. empty is "
+                "{title}.",
+    ),
+    OptionDesc(
+        key="discord_state_template", label="line 2", kind="str",
+        tab="integrations", section="discord",
+        live="apply_discord_setting",
+        advanced=True,
+        tooltip="takes {title} {artists} {album} {source}. empty is "
+                "{artists} · {album}. a live lyric still takes over while "
+                "one plays.",
+    ),
+    OptionDesc(
+        key="discord_app_id", label="use my own application id", kind="str",
+        tab="integrations", section="discord",
+        live="apply_discord_setting",
+        advanced=True,
+        tooltip="optional. tide has its own discord application, so you "
+                "don't need one. paste the id of an application you made "
+                "(discord.com/developers/applications) and discord shows "
+                "its name and pictures instead. empty uses tide's.",
+    ),
+
     # ---- integrations · updates ----
     OptionDesc(
         key="check_updates", label="tell me when a new tide is out",
