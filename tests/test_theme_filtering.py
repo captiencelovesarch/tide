@@ -83,7 +83,7 @@ class SchemaFilterTests(unittest.TestCase):
         self.assertEqual(
             rows, schema.resolve_choices(schema.by_key()["theme"]))
 
-    def test_bundled_catalog_is_five_brutalist_and_eleven_modern(self) -> None:
+    def test_bundled_catalog_is_five_brutalist_and_twelve_modern(self) -> None:
         # the shipped split, pinned; scoped to the bundled dir so a local
         # user theme can't flake it
         bundled = [
@@ -96,8 +96,8 @@ class SchemaFilterTests(unittest.TestCase):
             self.assertTrue(
                 t.aesthetic_declared,
                 f"bundled theme {t.slug} doesn't declare [meta] aesthetic")
-        self.assertEqual(counts, {"brutalist": 5, "modern": 11})
-        self.assertEqual(len(bundled), 16)
+        self.assertEqual(counts, {"brutalist": 5, "modern": 12})
+        self.assertEqual(len(bundled), 17)
 
     def test_filtered_list_matches_the_aesthetic(self) -> None:
         for preset_id in ("brutalist", "modern"):

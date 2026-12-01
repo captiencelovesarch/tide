@@ -1,9 +1,10 @@
 """The QSS structural/palette split must not change a single byte.
 
 ``tests/fixtures/qss_parity.json`` records ``_substitute(theme.qss,
-theme)``'s full output for all 16 bundled themes, captured at 3e04a70 —
-before themes/_base.qss existed. The composed output must reproduce it
-byte-for-byte. To change bundled styling on purpose, recapture and say
+theme)``'s full output for the 16 bundled themes of the time, captured
+at 3e04a70 — before themes/_base.qss existed. The composed output must
+reproduce it byte-for-byte. (captience, added later, was captured when
+it was added.) To change bundled styling on purpose, recapture and say
 so in the commit:
 
     for each dir in theming.BUNDLED_THEMES_DIR:
@@ -71,7 +72,7 @@ class ParityTest(unittest.TestCase):
             "bundled theme set drifted from the parity fixture — a new or "
             "removed theme needs a deliberate fixture update",
         )
-        self.assertEqual(len(self.themes), 16)
+        self.assertEqual(len(self.themes), 17)
 
     def test_composed_output_is_byte_identical(self) -> None:
         for slug, want in sorted(self.fixture.items()):

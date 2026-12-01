@@ -3761,13 +3761,23 @@ class MainWindow(QMainWindow):
         keeps every remembered tweak — only its theme updates."""
         stashed = settings.preset_state.get(target)
         if stashed is None:
-            settings.preset_state[target] = {
+            stashed = settings.preset_state[target] = {
                 "theme": new_slug,
                 "layout_overrides": dict(
                     getattr(new_theme, "slots", None) or {}),
             }
         else:
             stashed["theme"] = new_slug
+        # A theme that brings a look ([look], presets.apply_look) lands
+        # wearing it: into the stash for what the flip restores, straight
+        # onto the settings for the fields a flip leaves alone.
+        import copy as _copy
+        from .. import presets
+        for name, value in (getattr(new_theme, "look", None) or {}).items():
+            if name in presets.STASH_FIELDS:
+                stashed[name] = _copy.deepcopy(value)
+            else:
+                setattr(settings, name, _copy.deepcopy(value))
 
     # ---------- personality flip (v2.0) ----------
 
@@ -3990,6 +4000,12 @@ class MainWindow(QMainWindow):
             if before is not None:
                 new.theme = before.theme
             self.switch_preset(target)
+            return
+        look = getattr(picked, "look", None) if picked is not None else None
+        if look and before is not None and new.theme != before.theme:
+            # the pick is a theme that brings its whole look: put it on
+            # (this stashes and saves too)
+            presets.apply_look(new, look, window=self)
             return
         presets.stash(new)
         try:

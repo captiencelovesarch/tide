@@ -106,6 +106,11 @@ class Theme:
     aesthetic_declared: bool = False
     qss: str = ""
     dark: bool = True
+    # [look] table: the rest of the appearance a theme can bring with it
+    # (corners, backdrop, motion, type roles, the bar...). Checked on read
+    # (presets.clean_look) and applied when the theme is picked
+    # (presets.apply_look), never on a preview.
+    look: dict = field(default_factory=dict)
 
     def token(self, name: str, default: str = "") -> str:
         value = self.tokens.get(name)
@@ -167,7 +172,18 @@ def _read_theme(path: Path) -> Theme | None:
         aesthetic_declared=declared,
         qss=qss_text,
         dark=bool(meta.get("dark", True)),
+        look=_read_look(data.get("look")),
     )
+
+
+def _read_look(raw) -> dict:
+    if not raw:
+        return {}
+    try:
+        from . import presets
+        return presets.clean_look(raw)
+    except Exception:
+        return {}
 
 
 def discover_themes() -> dict[str, Theme]:
@@ -860,7 +876,7 @@ class ThemeManager(QObject):
             tokens=merged, typography=typography, layout=theme.layout,
             slots=theme.slots, aesthetic=theme.aesthetic,
             aesthetic_declared=theme.aesthetic_declared,
-            qss=theme.qss, dark=theme.dark,
+            qss=theme.qss, dark=theme.dark, look=theme.look,
         )
 
     def set_text_contrast(self, on: bool) -> None:

@@ -310,7 +310,9 @@ REGISTRY: tuple[OptionDesc, ...] = (
         choices="theme_choices", per_preset=True,
         live="apply_theme_bundle_setting", preview=True,
         tooltip="themes hot-swap while you browse. cancel puts the old "
-                "one back.",
+                "one back. some themes bring a whole look with them "
+                "(corners, backdrop, type, the bar). saving on one of "
+                "those puts it all on.",
     ),
     OptionDesc(
         key="theme_picker_show_all",

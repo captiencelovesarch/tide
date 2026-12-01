@@ -122,6 +122,18 @@ STASH_FIELDS: tuple[str, ...] = (
 )
 
 
+# What a theme's [look] table may set (see apply_look): everything a
+# personality owns except the theme itself, plus the two transitions,
+# which apply_preset_visuals pushes with the rest.
+LOOK_FIELDS: tuple[str, ...] = tuple(n for n in STASH_FIELDS if n != "theme") + (
+    "text_transition",
+    "art_transition",
+)
+_LOOK_MAX_TEXT = 200
+_LOOK_MAX_ITEMS = 64
+_LOOK_MAX_DEPTH = 4
+
+
 # What a FIRST answer to "choose your tide" keeps; the rest resets to
 # the chosen builtin (see claim_builtin). These are the look a 1.x
 # upgrader chose on purpose — the migration invariant forbids wiping them.
@@ -207,6 +219,90 @@ def restore(settings: Settings, preset_id: str) -> None:
     settings.preset = preset_id
 
 
+def _plain(value, depth: int = 0):
+    """``value`` if it is plain data of a sane size (what a settings field
+    can hold and TOML can say), else None. A theme file is someone else's
+    text: nothing from it reaches Settings unchecked."""
+    if isinstance(value, bool) or isinstance(value, (int, float)):
+        return value
+    if isinstance(value, str):
+        return value if len(value) <= _LOOK_MAX_TEXT else None
+    if depth >= _LOOK_MAX_DEPTH:
+        return None
+    if isinstance(value, (list, tuple)):
+        if len(value) > _LOOK_MAX_ITEMS:
+            return None
+        out = [_plain(v, depth + 1) for v in value]
+        return None if any(v is None for v in out) else out
+    if isinstance(value, dict):
+        if len(value) > _LOOK_MAX_ITEMS:
+            return None
+        clean = {}
+        for key, v in value.items():
+            v = _plain(v, depth + 1)
+            if not isinstance(key, str) or len(key) > _LOOK_MAX_TEXT or v is None:
+                return None
+            clean[key] = v
+        return clean
+    return None
+
+
+def clean_look(raw) -> dict:
+    """A theme's ``[look]`` table reduced to what apply_look will take:
+    known fields only, each of the type its setting has. Anything else is
+    dropped, so a theme can restyle tide and do nothing more."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict = {}
+    for name in LOOK_FIELDS:
+        if name not in raw:
+            continue
+        want = _settings_default(name)
+        value = _plain(raw[name])
+        if value is None:
+            continue
+        if isinstance(want, bool):
+            ok = isinstance(value, bool)
+        elif isinstance(want, int):
+            ok = isinstance(value, int) and not isinstance(value, bool)
+        elif isinstance(want, str):
+            ok = isinstance(value, str)
+        elif isinstance(want, dict):
+            ok = isinstance(value, dict)
+        else:
+            ok = False
+        if ok:
+            out[name] = value
+    return out
+
+
+def look_of(settings: Settings) -> dict:
+    """The look ``settings`` wears now, as a theme's ``[look]`` table."""
+    return {name: copy.deepcopy(getattr(settings, name)) for name in LOOK_FIELDS}
+
+
+def apply_look(settings: Settings, look: dict, window=None,
+               persist: bool = True) -> None:
+    """Put a theme's ``[look]`` on: corners, backdrop, motion, type, the
+    bar and the rest of LOOK_FIELDS, on top of the active personality.
+    The theme itself (``settings.theme``) is the caller's to set first.
+    Fields the look doesn't name stay as they are. Ends like a preset
+    flip: live managers pushed, the active stash refreshed, saved."""
+    look = clean_look(look)
+    if not look:
+        return
+    for name, value in look.items():
+        setattr(settings, name, copy.deepcopy(value))
+    _push_live(settings, settings.preset, window)
+    stash(settings)
+    if persist:
+        from . import settings as settings_module
+        try:
+            settings_module.save_fields(settings, "theme", "preset_state", *LOOK_FIELDS)
+        except Exception:
+            pass
+
+
 def push_chrome_state(settings: Settings) -> None:
     """The process-wide registries a personality's 2.3 chrome lives in:
     typography roles, modern's icon set, brutalist's glyph pack. Pure
@@ -238,6 +334,23 @@ def apply_preset(settings: Settings, preset_id: str, window=None,
     else:
         stash(settings)
 
+    _push_live(settings, preset_id, window)
+
+    if persist:
+        from . import settings as settings_module
+        try:
+            settings_module.save_fields(
+                settings, "preset", "preset_chosen", "preset_state",
+                *STASH_FIELDS,
+            )
+        except Exception:
+            # best-effort — the flip happened; the next full save retries
+            pass
+
+
+def _push_live(settings: Settings, preset_id: str, window=None) -> None:
+    """Settings onto the live managers, in contract order (theme bundle,
+    layout, motion, sticky corner override, then the window)."""
     # 2.3 chrome state (type roles, icon set, glyph pack) BEFORE the
     # restyle below, so its stylesheet already carries the role rules
     push_chrome_state(settings)
@@ -267,17 +380,6 @@ def apply_preset(settings: Settings, preset_id: str, window=None,
     )
     if window is not None:
         window.apply_preset_visuals()
-
-    if persist:
-        from . import settings as settings_module
-        try:
-            settings_module.save_fields(
-                settings, "preset", "preset_chosen", "preset_state",
-                *STASH_FIELDS,
-            )
-        except Exception:
-            # best-effort — the flip happened; the next full save retries
-            pass
 
 
 def adopt_current(settings: Settings) -> str:

@@ -1,0 +1,124 @@
+# captience's own setup, as a theme: blackwater's true-black colours with
+# the whole look around them. Picking it in settings puts all of it on
+# (the [look] table below); after that every piece is yours to change.
+#
+# The type is Ubuntu, with PT Serif Caption for titles and numbers.
+# Neither ships with tide. Without them installed, tide falls back to
+# the system's fonts.
+
+[meta]
+name     = "captience"
+slug     = "captience"
+author   = "captience"
+version  = 1
+dark     = true
+aesthetic= "modern"
+uses_base= true
+
+[tokens]
+banner    = "captience (modern · true black, halo)"
+bg        = "#000000"
+bg_alt    = "#0a0c0d"
+fg        = "#e6edf0"
+dim       = "#525c61"
+accent    = "#9fdcec"
+accent_alt= "#e0e8ea"
+sel_bg    = "#9fdcec"
+sel_fg    = "#000000"
+hover_bg  = "#101416"
+hover_fg  = "#ffffff"
+border_col= "#1b2124"
+border_dim= "#0e1214"
+
+[typography]
+family  = "Ubuntu"
+size_pt = 10
+weight  = 400
+case    = "normal"
+mono    = false
+
+[layout]
+radius_px     = 0
+border_px     = 1
+spacing_px    = 8
+ambient_art   = false
+show_thumbnails= true
+control_style = "glyph"
+list_marker   = "  "
+visualizer    = "dot-matrix"
+
+[slots]
+progress = "bar"
+volume   = "spring"
+album_art= "square"
+controls = "icons"
+now_label= "headline"
+
+# Everything else the look is made of. Each key is the setting of the
+# same name; a theme may set any of them and leave the rest alone.
+[look]
+layout                    = "classic"
+motion                    = "full"
+corner_style              = "rounded"
+nav_icon_set              = "svg"
+icon_set                  = "duotone"
+glyph_pack                = "default"
+text_case_override        = "normal"
+font_family_override      = "Ubuntu"
+font_size_override_pt     = 0
+show_thumbnails           = "on"
+adaptive_accent           = true
+adaptive_background       = true
+adaptive_background_style = "halo"
+adaptive_pulse            = true
+adaptive_text_contrast    = true
+mini_backdrop_style       = "halo"
+mini_pulse                = false
+fullscreen_backdrop_style = "band"
+fullscreen_pulse          = true
+ui_sounds_enabled         = true
+text_transition           = "rise"
+art_transition            = "pop"
+
+[look.layout_overrides]
+controls  = "icons"
+now_label = "headline"
+progress  = "bar"
+volume    = "spring"
+
+[look.glyph_overrides]
+
+[look.font_roles.ui]
+family = "Inter"
+weight = 400
+
+[look.font_roles.title]
+family = "PT Serif Caption"
+weight = 700
+size   = 115
+
+[look.font_roles.numbers]
+family = "PT Serif Caption"
+weight = 700
+
+[look.bar_layout]
+order    = ["shuffle", "prev", "play", "next", "repeat", "like", "|", "fx", "speed", "sleep", "fullscreen", "volume"]
+hidden   = ["sleep", "fx"]
+line1    = ["title"]
+line2    = ["artist", "album", "plays", "likes", "year"]
+next     = "off"
+art      = "l"
+time     = "remaining"
+density  = "roomy"
+waveform = "on"
+
+[look.bar_layout.sizes]
+fullscreen = "l"
+like       = "l"
+next       = "l"
+play       = "l"
+prev       = "l"
+repeat     = "l"
+shuffle    = "l"
+sleep      = "l"
+volume     = "l"
