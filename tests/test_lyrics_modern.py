@@ -17,6 +17,19 @@ from tide import contrast, theming
 from tide.ui import motion as motion_module
 
 
+def setUpModule() -> None:
+    # These are the label list's tests: what the mini player, fullscreen
+    # and the visualizer tile show, and the tab in brutalist. The tab's
+    # painted list in modern has its own (test_lyric_stage.py).
+    from tide.ui import lyrics
+    lyrics.set_stage_enabled(False)
+
+
+def tearDownModule() -> None:
+    from tide.ui import lyrics
+    lyrics.set_stage_enabled(True)
+
+
 def _app() -> QApplication:
     return QApplication.instance() or QApplication(sys.argv[:1])
 

@@ -388,11 +388,12 @@ REGISTRY: tuple[OptionDesc, ...] = (
                 "edge, brutalist a letter at a time.",
     ),
     OptionDesc(
-        key="lyrics_list_sweep", label="sweep the live lyrics word by word",
+        key="lyrics_list_sweep", label="sweep lines that have no word timing",
         kind="bool", tab="playback", section="lyrics",
         live="apply_lyrics_timing_setting",
-        tooltip="the line being sung in the lyrics list lights up word by "
-                "word, like karaoke. off lights the whole line at once.",
+        tooltip="songs with word timing always light up word by word. the "
+                "rest can spread each line's words by length (on) or light "
+                "the line whole (off).",
     ),
     OptionDesc(
         key="lyrics_word_timing", label="word timing", kind="choice",

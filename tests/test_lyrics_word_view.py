@@ -50,13 +50,15 @@ class ViewTest(unittest.TestCase):
         self.view._current_key = lyric_timing.track_key(self.track)
         self.view._on_done("v1", LyricsResult(timed_lines=list(LINES)))
 
-    def test_without_word_view_its_plain_synced_lines(self) -> None:
+    def test_word_view_is_part_of_tide(self) -> None:
+        # it used to need a plugin (precise lyric timing) to show at all;
+        # a plugin going away no longer takes karaoke and the sweep with it
         self.view.karaoke_check.setChecked(True)
-        self.lyrics.set_word_view(False)     # the plugin goes
+        self.lyrics.set_word_view(False)
         try:
-            self.assertTrue(self.view.word_toggles.isHidden())
-            self.assertFalse(self.view.karaoke_check.isChecked(), "karaoke left on")
-            self.assertEqual(self.view._sweep_at, -1, "the list still sweeps")
+            self.assertTrue(self.lyrics.word_view())
+            self.assertFalse(self.view.word_toggles.isHidden())
+            self.assertTrue(self.view.karaoke_check.isChecked())
         finally:
             self.lyrics.set_word_view(True)
 

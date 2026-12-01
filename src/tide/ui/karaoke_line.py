@@ -175,6 +175,19 @@ class SweepLine(QWidget):
         self._layout_key = None
         self.updateGeometry()
 
+    def _f(self) -> QFont:
+        """The font the line is measured and painted in: the widget's own
+        family (the theme's, through the app stylesheet) at this line's
+        size and weight. Not font() as it stands: under a stylesheet with
+        a font-size rule that comes back at the sheet's size after the
+        next polish, whatever setFont said, and the sung line drew at
+        body size (brutalist)."""
+        f = QFont(self.font())
+        f.setPointSizeF(max(1.0, float(self._pt)))
+        f.setWeight(QFont.Bold)
+        f.setLetterSpacing(QFont.PercentageSpacing, 102)
+        return f
+
     def set_line(self, line: WordLine | None) -> None:
         if line == self._line:
             return
@@ -203,11 +216,11 @@ class SweepLine(QWidget):
         return lyric_words.split_words(self._line.text)
 
     def _relayout(self, width: float) -> None:
-        key = (id(self._line), self._line.text if self._line else "", round(width), self.font().key())
+        key = (id(self._line), self._line.text if self._line else "", round(width), self._f().key())
         if key == self._layout_key:
             return
         self._layout_key = key
-        fm = QFontMetricsF(self.font())
+        fm = QFontMetricsF(self._f())
         space = fm.horizontalAdvance(" ")
         self._row_h = fm.height() * 1.12
         rows: list[list[tuple[int, float, float]]] = []
@@ -238,7 +251,7 @@ class SweepLine(QWidget):
 
     def heightForWidth(self, width: int) -> int:
         self._relayout(float(width))
-        fm = QFontMetricsF(self.font())
+        fm = QFontMetricsF(self._f())
         rows = max(1, len(self._rows))
         m = self.contentsMargins()
         air = 0.0 if (self._left or self._snug) else fm.height() * 0.5
@@ -310,8 +323,8 @@ class SweepLine(QWidget):
         self._relayout(float(self.width()))
         p = QPainter(self)
         p.setRenderHint(QPainter.TextAntialiasing, True)
-        p.setFont(self.font())
-        fm = QFontMetricsF(self.font())
+        p.setFont(self._f())
+        fm = QFontMetricsF(self._f())
         total_h = len(self._rows) * self._row_h
         m = self.contentsMargins()
         inner_h = self.height() - m.top() - m.bottom()

@@ -240,6 +240,7 @@ def set_list_sweep(on: bool) -> None:
             view._restyle_lines()
             view._place_sweep()
             view._list_sweep.report_position(view._last_position)
+            view._sync_stage()
         except RuntimeError:
             pass
 
@@ -248,14 +249,26 @@ def list_sweep() -> bool:
     return _list_sweep_on
 
 
-# Karaoke mode and the word sweep show only while a plugin offers word
-# view (precise lyric timing does, ctx.lyrics.enable_word_view). Without
-# it the lyrics are plain synced lines: no toggles, no karaoke, no sweep.
+# Karaoke mode and the word sweep are part of tide (4.0). Before that
+# they showed only while a plugin offered word view (precise lyric timing,
+# ctx.lyrics.enable_word_view); the count is kept so that call still
+# balances, but nothing waits on it any more.
 _word_view = 0
 
 
 def word_view() -> bool:
-    return _word_view > 0
+    return True
+
+
+# The lyrics tab's painted list in modern (ui/lyric_stage.py). Off, the
+# tab keeps the label list every other surface uses; the label list's own
+# tests switch it off.
+_stage_enabled = True
+
+
+def set_stage_enabled(on: bool) -> None:
+    global _stage_enabled
+    _stage_enabled = bool(on)
 
 
 def set_word_view(on: bool) -> None:
@@ -434,6 +447,10 @@ def line_tones(theme) -> tuple[QColor, QColor, QColor]:
 
 def _pt_css(pt: float) -> str:
     return f"{round(float(pt), 2):g}pt"
+
+
+# The painted list's type, against the label list's sung-line size.
+STAGE_TYPE = 1.15
 
 
 # A list line's look: (point size, colour, vertical padding px, weight).
@@ -1217,10 +1234,11 @@ class LyricsView(QWidget):
         # Part of the tab's chrome: it follows karaoke_check's visibility,
         # so embeds that hide the chrome (mini, fullscreen, the visualizer
         # tile) hide this too.
-        self.sweep_check = QCheckBox(theming.styled_case("sweep words"))
+        self.sweep_check = QCheckBox(theming.styled_case("sweep estimated lines"))
         self.sweep_check.setChecked(_list_sweep_on)
         self.sweep_check.setToolTip(theming.styled_case(
-            "light the line being sung word by word. off lights the whole line."))
+            "songs with word timing always light up word by word. the rest "
+            "can spread each line's words by length, or light the line whole."))
         self.sweep_check.toggled.connect(self.list_sweep_toggled.emit)
         # plugins' toggles (rebuilt as plugins come and go) and their status
         self.plugin_row = QWidget()
@@ -1372,6 +1390,15 @@ class LyricsView(QWidget):
         self._art_url: str | None = None
         if self._tab:
             self._build_side()
+        # The tab's painted list (modern). It stands in for the scroll
+        # area while timed lines are up; everything else stays there.
+        self._stage = None
+        if self._tab and _stage_enabled:
+            from .lyric_stage import LyricStage
+            self._stage = LyricStage()
+            self._stage.line_clicked.connect(self._seek_line)
+            self._stage.user_scrolled.connect(self._on_stage_scroll)
+            self._stage.hide()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*_scale.margins(16, 14, 16, 8))
@@ -1385,6 +1412,8 @@ class LyricsView(QWidget):
         if self._side is not None:
             body.addWidget(self._side)
         body.addWidget(self._scroll, stretch=1)
+        if self._stage is not None:
+            body.addWidget(self._stage, stretch=1)
         layout.addLayout(body, stretch=1)
         self._sync_plugin_toggles()
         self.refresh_type()
@@ -1466,6 +1495,7 @@ class LyricsView(QWidget):
             self._place_sweep()
             self._list_sweep.report_position(self._last_position)
         self._sync_side()
+        self._sync_stage()
         self._queue_fades()
 
     def _sync_side(self) -> None:
@@ -1583,6 +1613,13 @@ class LyricsView(QWidget):
         lit, gap = self._visual(idx, seconds)
         if gap is not None and self._gap is not None and gap[0] == self._gap[0]:
             gap = self._gap         # the same break: its dots keep their start
+        if self._stage_on():
+            # the painted list draws all of it: the line, the sweep, the
+            # break's dots, the glide
+            self._active_line_index, self._lit_index, self._gap = idx, lit, gap
+            self._stage.set_state(idx, lit, gap)
+            self._stage.set_position(seconds)
+            return
         if self._marker_at >= 0:
             self._marker.report_position(seconds)
         if (idx == self._active_line_index and lit == self._lit_index
@@ -1706,6 +1743,7 @@ class LyricsView(QWidget):
             self._show_timed(lines)
             self._karaoke_widget.set_sheet(sheet)
         self._ends = real_line_ends(sheet, self._result)
+        self._sync_stage()
         tag = TIMING_TAGS[timing_of(sheet)]
         self.karaoke_check.setText(theming.styled_case(f"karaoke mode · {tag}"))
         self._resync()
@@ -1765,6 +1803,7 @@ class LyricsView(QWidget):
         self._unplace_sweep()
         self._place_sweep()
         self._list_sweep.report_position(self._last_position)
+        self._sync_stage()
         self._queue_fades()
 
     def has_roman(self) -> bool:
@@ -1786,7 +1825,44 @@ class LyricsView(QWidget):
     def _set_scroll_widget(self, widget: QWidget) -> None:
         self._scroll.takeWidget()
         self._scroll.setWidget(widget)
+        self._sync_stage()
         self._queue_fades()
+
+    # ---------- the painted list (the tab, modern) ----------
+
+    def _stage_on(self) -> bool:
+        """Whether the painted list is what shows the lines right now."""
+        return (self._stage is not None and self._modern() and not self._karaoke_mode
+                and bool(self._timed_lines)
+                and self._scroll.widget() is self._timed_host)
+
+    def _sync_stage(self) -> None:
+        """Show the painted list or the scroll area, and hand the list
+        its look, lines and romanized lines."""
+        stage = self._stage
+        if stage is None:
+            return
+        on = self._stage_on()
+        if on:
+            sung, coming, past = self._tones
+            stage.set_look(sung=sung, coming=coming, past=past,
+                           pt=type_pt("active", self._font_scale) * STAGE_TYPE,
+                           centered=self._centered)
+            stage.set_sweep_estimates(_list_sweep_on)
+            stage.set_sheet(self._sheet)
+            stage.set_roman(self._roman if _roman_on else [])
+            stage.set_following(self._following)
+        if on != (not stage.isHidden()):
+            stage.setVisible(on)
+            self._scroll.setVisible(not on)
+            # whichever list just took over hasn't seen the playhead lately
+            if on or (self._timed_lines and not self._karaoke_mode):
+                self._resync()
+
+    def _on_stage_scroll(self) -> None:
+        if self._following:
+            self._set_following(False)
+        self._follow_timer.start()
 
     def _show_plain(self, text: str) -> None:
         self._drop_sheet()
@@ -1883,7 +1959,8 @@ class LyricsView(QWidget):
         idx = self._lit_index
         line = self._sheet[idx] if 0 <= idx < len(self._sheet) else None
         shows_roman = _roman_on and 0 <= idx < len(self._roman) and bool(self._roman[idx])
-        ok = (_list_sweep_on and word_view() and line is not None and bool(line.words)
+        ok = ((_list_sweep_on or (line is not None and line.timing in ("source", "aligned")))
+              and word_view() and line is not None and bool(line.words)
               and not shows_roman
               and idx < len(self._line_widgets)
               and line.text == self._timed_lines[idx][1] and bool(line.text.strip()))
@@ -2385,6 +2462,8 @@ class LyricsView(QWidget):
         self._following = bool(on)
         if self._following:
             self._follow_timer.stop()
+        if self._stage is not None:
+            self._stage.set_following(self._following)
         self._back_btn.setVisible(not self._following)
         if not self._following:
             self._place_back_btn()
@@ -2405,7 +2484,7 @@ class LyricsView(QWidget):
         if btn.isHidden():
             return
         btn.resize(btn.sizeHint())
-        g = self._scroll.geometry()
+        g = (self._stage if self._stage_on() else self._scroll).geometry()
         btn.move(g.x() + (g.width() - btn.width()) // 2,
                  g.y() + g.height() - btn.height() - _scale.px(12))
         btn.raise_()
@@ -2434,6 +2513,8 @@ class LyricsView(QWidget):
 
     def _line_at(self, global_pos) -> int | None:
         from PySide6.QtWidgets import QApplication
+        if self._stage_on():
+            return self._stage.line_at(self._stage.mapFromGlobal(global_pos))
         w = QApplication.widgetAt(global_pos)
         while w is not None and w is not self:
             i = self._line_index(w)
@@ -2883,4 +2964,5 @@ class LyricsView(QWidget):
         self._apply_sweep_look()
         self._apply_marker_look()
         self._karaoke_widget.set_theme(self._theme)
+        self._sync_stage()
         self._queue_fades()         # the plate follows the new sizes
