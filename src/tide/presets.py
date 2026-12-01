@@ -303,6 +303,80 @@ def apply_look(settings: Settings, look: dict, window=None,
             pass
 
 
+def _theme_named(slug: str):
+    """The discovered theme called ``slug`` (the folder list is read
+    again, so a theme that was just installed is found), or None."""
+    from . import theming
+    manager = theming.manager()
+    manager.refresh()
+    return next((t for t in manager.list_themes() if t.slug == slug), None)
+
+
+def use_theme(settings: Settings, slug: str, window=None) -> bool:
+    """Pick theme ``slug`` the way the settings dialog's accept does, look
+    included. A theme of the other personality flips to it (the window
+    owns that flip); one of this personality is put on and its ``[look]``,
+    if it has one, applied. False when no such theme exists."""
+    theme = _theme_named(slug)
+    if theme is None:
+        return False
+    target = str(getattr(theme, "aesthetic", "") or "")
+    cross = (target in BUILTINS and settings.preset in BUILTINS
+             and target != settings.preset)
+    if cross and window is not None:
+        window._seed_cross_pick(settings, target, slug, theme)
+        window.switch_preset(target)
+        from . import settings as settings_module
+        try:
+            # the transitions aren't stash fields, so the flip doesn't save them
+            settings_module.save_fields(settings, "text_transition", "art_transition")
+        except Exception:
+            pass
+        return True
+    settings.theme = slug
+    if theme.look:
+        apply_look(settings, theme.look, window=window)
+        return True
+    from . import theming
+    theming.manager().apply(slug)
+    stash(settings)
+    from . import settings as settings_module
+    try:
+        settings_module.save_fields(settings, "theme", "preset_state")
+    except Exception:
+        pass
+    return True
+
+
+def drop_theme(settings: Settings, slug: str) -> str:
+    """Move everything that points at theme ``slug`` onto its personality's
+    bundled theme, ahead of the theme being removed: the one in use, and the
+    one the other personality remembers. Returns the slug the live theme
+    fell back to, or "" when it wasn't the one in use. The look it brought
+    stays as it is: that is settings now, and the user's to change."""
+    changed = False
+    for preset_id, state in (settings.preset_state or {}).items():
+        if (preset_id in BUILTINS and isinstance(state, dict)
+                and state.get("theme") == slug):
+            state["theme"] = BUILTINS[preset_id].theme
+            changed = True
+    fallback = ""
+    if settings.theme == slug:
+        fallback = BUILTINS.get(settings.preset or "modern", BUILTINS["modern"]).theme
+        settings.theme = fallback
+        from . import theming
+        theming.manager().apply(fallback)
+        stash(settings)
+        changed = True
+    if changed:
+        from . import settings as settings_module
+        try:
+            settings_module.save_fields(settings, "theme", "preset_state")
+        except Exception:
+            pass
+    return fallback
+
+
 def push_chrome_state(settings: Settings) -> None:
     """The process-wide registries a personality's 2.3 chrome lives in:
     typography roles, modern's icon set, brutalist's glyph pack. Pure

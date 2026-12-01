@@ -482,3 +482,139 @@ plasma's tools), plus `program:<name>`, `process:<name>` and
   and the store page says so.
 - fixed: a plugin of yours with a store plugin's slug says it's the one in
   use, on its page.
+
+---
+
+## themes in the store (built 2026-12-01)
+
+the store's second kind of entry. a theme is someone's colours and styling,
+never code: a zip with one theme folder. it shows under the `themes` chip on
+the store page, each card a swatch drawn from the theme's own colours, the
+author, install, and once it's here **use it** and **remove**.
+
+### the index
+
+a `themes` list next to `plugins`, in the same signed `index.json`.
+`format` stays 1: a tide from before themes reads the same file and sees
+no themes.
+
+```json
+{
+  "format": 1,
+  "generated": "2026-12-01T18:00:00Z",
+  "plugins": [ ... ],
+  "themes": [
+    {
+      "slug": "midnight",
+      "name": "midnight",
+      "blurb": "a dark one with a halo and warm accents.",
+      "about": "optional, longer",
+      "version": "1.0",
+      "min_tide": "4.0.0",
+      "size": 5120,
+      "sha256": "...",
+      "url": "https://github.com/captiencelovesarch/tide-plugins/releases/download/theme-midnight-1.0/midnight.zip",
+      "colors": ["#111122", "#222244", "#eeeeff", "#ff8800"],
+      "aesthetic": "modern",
+      "author": "someone",
+      "official": false,
+      "repo": "https://github.com/someone/tide-theme-midnight",
+      "added": "2026-12-01"
+    }
+  ]
+}
+```
+
+| field | needed | notes |
+|---|---|---|
+| `slug` | yes | `a-z`, `0-9`, `-`. the folder name it installs under. can't be a theme tide ships (`nord`, `adaptive`, ...), checked at install |
+| `name`, `blurb`, `version`, `repo` | yes | `repo` is https, so anyone can read what they install. `version` is letters, digits and `. _ + -`, 32 characters at most (it ends up in a file name) |
+| `size`, `sha256`, `url` | yes | the zip. `size` is at most 16 mb. checked like a plugin's: size, then sha256, from the signed index |
+| `colors` | yes | 3 to 6 `#rrggbb`. the card's swatch, drawn before anything is downloaded. in order: background, panel, text, accent, then any extras (shown as dots). take them from the theme's `[tokens]`: `bg`, `bg_alt`, `fg`, `accent`. once the theme is installed the card uses its real tokens instead |
+| `aesthetic` | no | `modern` or `brutalist`, copied from the theme's `[meta]` |
+| `author`, `official`, `about`, `min_tide`, `added` | no | same meaning as for plugins |
+
+there is no `api`, no banner and no previews. a bad entry is skipped (listed
+in `Index.skipped`), the rest of the store loads.
+
+the slug may match a plugin's: themes and plugins are separate lists.
+
+### the zip
+
+one top-level folder, and in it only:
+
+- `theme.toml` (required) and `theme.qss`, at the top of the folder
+- pictures: `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, whose first bytes must
+  say they are one. up to three folders deep.
+
+nothing else: no scripts, fonts, svg, nested archives, a second folder, a
+file loose at the top. file names are plain (`a-z A-Z 0-9 . _ -`, no leading
+dot, no spaces or colons, none windows reserves). caps: 64 files, 128 kb
+for the toml, 512 kb for the qss, 8 mb a picture, 24 mb unpacked.
+
+`theme.toml` must parse, and if `[meta] slug` is there it must be the
+entry's slug. a `[look]` table works as on any theme (cleaned when read).
+tide refuses the theme if any string in it, other than in `[meta]`, could
+break out of a stylesheet: `{ } ; \`, `url(`, `://`, `@import`,
+`qproperty`, a `..` path step. `theme.qss` may only use `url(...)` to name
+one of the theme's own pictures, written plainly (`url(bg.png)` or
+`url("images/bg.png")`). no absolute path, `..`, drive letter, `:/`
+resource, `file:` or network address, no `@import`, no `qproperty-`, no
+backslash. a relative url becomes the picture's full path when tide reads
+the theme, so it works wherever the themes dir is.
+
+one refused file refuses the whole theme, with a line in the install
+button's place ("that theme's styling reaches outside the theme. not
+installed"). nothing of it is left in the themes folder.
+
+### what it does on the user's side
+
+- install unpacks into a staging folder inside the themes dir (a dot name
+  with no `theme.toml`, so a theme list read meanwhile doesn't see half a
+  theme), then moves it to `<themes dir>/<slug>/` in one step, with a
+  `.tide-store.json` marker (slug, version, sha256) that tide writes, never
+  the zip. the marker is how tide knows a folder is its own to update and
+  remove. a folder of the user's with the same slug, with no marker, is never
+  touched ("you have your own theme with that name").
+- it's in the settings theme picker straight away, like any theme.
+- **use it** is the same pick as in settings: the theme goes on, the
+  personality flips if the theme belongs to the other one, and its `[look]`
+  is applied (`presets.use_theme`).
+- **remove** deletes the folder. if the theme is in use (or is what the
+  other personality remembers), tide moves to that personality's bundled
+  theme first (`presets.drop_theme`: `adaptive` or `brutalist-mono`). the look
+  the theme brought stays, as it's the user's settings by then.
+- update replaces the folder whole once the new one has been checked; a
+  failed update leaves the old theme as it was. the update dot counts themes.
+- the `installed` and `updates` chips list themes too.
+
+### what the index builder needs (tide-plugins)
+
+nothing in tide-plugins has changed. to publish themes it needs:
+
+1. a place for theme sources, say `themes/<slug>/` holding `theme.toml`,
+   optionally `theme.qss` and pictures.
+2. in `tools/publish.py`: zip one theme folder with the folder as the zip's
+   only top-level entry (`midnight/theme.toml`, ...), upload it as a release
+   asset (`theme-<slug>-<version>`), and compute its `size` and `sha256`.
+3. `colors` from the theme's `[tokens]` (`bg`, `bg_alt`, `fg`, `accent`), and
+   `aesthetic` from `[meta]`.
+4. a `themes` array in `index.json`, built before it is signed, entries as
+   above. `format` stays 1.
+5. optional but wise: run tide's own check on the zip before uploading, so a
+   theme tide would refuse never gets published:
+   `from tide import store; files = store.read_theme_zip(Path(zip)); store.check_theme(files, slug)`
+   (raises `store.StoreError` with the line the user would see).
+
+no new key and no tide release is needed to add a theme: it's one more entry
+in the signed index.
+
+### left out on purpose
+
+- no theme page or previews. the swatch is the preview. a screenshot per
+  theme would be a banner in the index and a bigger card.
+- no plugin-of-the-week for themes.
+- removing a theme has no undo toast (it's a folder of small files, and the
+  store has it again).
+- themes of the user's own (not from the store) aren't listed on the
+  store page. the settings picker has them.

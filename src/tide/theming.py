@@ -158,6 +158,7 @@ def _read_theme(path: Path) -> Theme | None:
     if not declared:
         typography = data.get("typography", {}) or {}
         aesthetic = "brutalist" if bool(typography.get("mono", False)) else "modern"
+    qss_text = _anchor_urls(qss_text, path)
     if bool(meta.get("uses_base", False)):
         qss_text = _compose_with_base(qss_text, aesthetic)
     return Theme(
@@ -174,6 +175,30 @@ def _read_theme(path: Path) -> Theme | None:
         dark=bool(meta.get("dark", True)),
         look=_read_look(data.get("look")),
     )
+
+
+_URL_RE = re.compile(r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)""", re.IGNORECASE)
+
+
+def _anchor_urls(qss: str, folder: Path) -> str:
+    """A theme's ``url(pic.png)`` names a file in the theme's own folder, but
+    Qt would look for it next to wherever tide was started. Each relative
+    url that names a file inside ``folder`` becomes that file's full path;
+    anything else (absolute, ``..``, not there) is left as written."""
+    if "url" not in qss.lower():
+        return qss
+    base = folder.resolve()
+
+    def anchor(m: re.Match) -> str:
+        target = next((g for g in m.groups() if g is not None), "")
+        if not target or target.startswith((":", "/", "\\")) or ".." in target:
+            return m.group(0)
+        path = (base / target).resolve()
+        if base not in path.parents or not path.is_file():
+            return m.group(0)
+        return f'url("{path.as_posix()}")'
+
+    return _URL_RE.sub(anchor, qss)
 
 
 def _read_look(raw) -> dict:
