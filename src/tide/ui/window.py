@@ -5332,6 +5332,7 @@ class MainWindow(QMainWindow):
         "apply_prefetch_setting",
         "apply_audio_device_setting",
         "apply_visualizer_setting",
+        "apply_fade_setting",
         "apply_pitch_setting",
     )
 
@@ -5630,6 +5631,14 @@ class MainWindow(QMainWindow):
         visualizer tab. Repaints in place; capture is untouched."""
         try:
             self.visualizer_view.apply_settings(self._settings)
+        except Exception:
+            pass
+
+    def apply_fade_setting(self) -> None:
+        """Pause / resume fade. The player reads the flag on each press, so
+        the change lands on the next pause or resume."""
+        try:
+            self.player.set_fade_on_pause(bool(self._settings.fade_on_pause))
         except Exception:
             pass
 

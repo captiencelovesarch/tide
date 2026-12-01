@@ -98,6 +98,9 @@ class Settings:
     # If True, mpv's scaletempo filter keeps pitch steady when speed changes.
     # Default off so the tide aesthetic is the slowed/sped-with-pitch one.
     preserve_pitch: bool = False
+    # Pause / resume ramp the volume over a quarter second instead of cutting.
+    # Skipped when motion is off (see Player._fade_allowed).
+    fade_on_pause: bool = True
     # When True, the main app surface paints an album-palette backdrop (see
     # ui/central_bg.py).
     adaptive_background: bool = False

@@ -10,9 +10,15 @@ import re
 from enum import Enum
 
 import mpv
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from . import speed_law
+
+# Pause / resume fade: the mpv volume ramps over _FADE_MS in steps of
+# _FADE_TICK_MS, on the GUI thread (see Player._fade_tick).
+_FADE_MS = 250
+_FADE_TICK_MS = 16
+_FADE_STEPS = round(_FADE_MS / _FADE_TICK_MS)
 
 
 # Schemes we hand to libmpv. Legit inputs are remote CDN streams (http/https)
@@ -64,6 +70,18 @@ class Player(QObject):
         self._state = PlayState.IDLE
         self._duration = 0.0
         self._speed = 1.0
+        # Volume is held in two parts. `_volume` is the user's number (settings
+        # and the slider) and the fade never writes it. `_fade_level` is the
+        # fade's own 0..1 multiplier; mpv gets volume * level.
+        self._volume = 100
+        self._fade_level = 1.0
+        self._fade_dir = 0          # 0 idle, -1 ramping down, +1 ramping up
+        self._fade_from = 1.0
+        self._fade_step = 0
+        self._fade_on_pause = True
+        self._fade_timer = QTimer(self)
+        self._fade_timer.setInterval(_FADE_TICK_MS)
+        self._fade_timer.timeout.connect(self._fade_tick)
         # Cache + readahead tuned for "tide stays smooth when you skip
         # mid-song". mpv plays as soon as the demuxer has its first
         # packet, so the perceived latency is dominated by network round
@@ -146,6 +164,8 @@ class Player(QObject):
             self._set_state(PlayState.IDLE)
             self.error.emit("unsupported stream url")
             return
+        if self._fade_dir:
+            self._settle_fade(pause=False)
         self._duration = 0.0
         self._set_state(PlayState.LOADING)
         # Use the high-level helper — mpv >=0.38 needs 4 positional args
@@ -156,12 +176,34 @@ class Player(QObject):
     @Slot()
     def play(self) -> None:
         if self._state == PlayState.PAUSED:
-            self._mpv["pause"] = False
+            if self._fade_dir < 0:
+                # Still audible: turn the fade-out round from where it is.
+                self._set_state(PlayState.PLAYING)
+                self._start_fade(1)
+            elif not self._fade_allowed():
+                self._mpv["pause"] = False
+            else:
+                # Silence first, then unpause, then ramp up.
+                self._fade_level = 0.0
+                self._apply_volume()
+                self._mpv["pause"] = False
+                self._set_state(PlayState.PLAYING)
+                self._start_fade(1)
 
     @Slot()
     def pause(self) -> None:
         if self._state == PlayState.PLAYING:
-            self._mpv["pause"] = True
+            if not self._fade_allowed():
+                # A fade-in still running (motion was switched off under it)
+                # is dropped first, so the ramp can't fight the pause.
+                if self._fade_dir:
+                    self._settle_fade(pause=False)
+                self._mpv["pause"] = True
+            else:
+                # PAUSED now, so the transport and toggle agree with the
+                # request; mpv pauses once the ramp reaches silence.
+                self._set_state(PlayState.PAUSED)
+                self._start_fade(-1)
 
     @Slot()
     def toggle(self) -> None:
@@ -172,11 +214,15 @@ class Player(QObject):
 
     @Slot()
     def stop(self) -> None:
+        if self._fade_dir:
+            self._settle_fade(pause=False)
         self._mpv.command("stop")
         self._set_state(PlayState.IDLE)
 
     @Slot(float)
     def seek(self, seconds: float) -> None:
+        if self._fade_dir:
+            self._settle_fade(pause=True)
         try:
             self._mpv.command("seek", str(seconds), "absolute")
         except Exception:
@@ -184,7 +230,17 @@ class Player(QObject):
 
     @Slot(int)
     def set_volume(self, percent: int) -> None:
-        self._mpv["volume"] = max(0, min(100, percent))
+        self._volume = max(0, min(100, percent))
+        if self._fade_dir:
+            # The slider wins over a running fade; a fade-out still pauses.
+            self._settle_fade(pause=True)
+        else:
+            self._apply_volume()
+
+    @Slot(bool)
+    def set_fade_on_pause(self, enabled: bool) -> None:
+        """Whether pause / resume ramp the volume instead of cutting."""
+        self._fade_on_pause = bool(enabled)
 
     @Slot(float)
     def set_speed(self, value: float) -> None:
@@ -238,6 +294,11 @@ class Player(QObject):
             return False
 
     def shutdown(self) -> None:
+        if self._fade_dir:
+            try:
+                self._settle_fade(pause=False)
+            except Exception:
+                pass
         try:
             self._mpv.terminate()
         except Exception:
@@ -261,3 +322,52 @@ class Player(QObject):
         if s != self._state:
             self._state = s
             self.state_changed.emit(s)
+
+    # ---------- pause / resume fade ----------
+
+    def _fade_allowed(self) -> bool:
+        if not self._fade_on_pause:
+            return False
+        try:
+            from .ui import motion
+            return motion.intensity() != motion.Intensity.OFF
+        except Exception:
+            return True
+
+    def _apply_volume(self) -> None:
+        self._mpv["volume"] = int(round(self._volume * self._fade_level))
+
+    def _start_fade(self, direction: int) -> None:
+        self._fade_dir = direction
+        self._fade_from = self._fade_level
+        self._fade_step = 0
+        self._fade_timer.start()
+
+    def _fade_tick(self) -> None:
+        if self._state not in (PlayState.PLAYING, PlayState.PAUSED):
+            # The track ended or was torn down under the ramp.
+            self._settle_fade(pause=False)
+            return
+        self._fade_step += 1
+        if self._fade_step >= _FADE_STEPS:
+            self._settle_fade(pause=True)
+            return
+        t = self._fade_step / _FADE_STEPS
+        eased = t * t * (3 - 2 * t)
+        target = 0.0 if self._fade_dir < 0 else 1.0
+        self._fade_level = self._fade_from + (target - self._fade_from) * eased
+        self._apply_volume()
+
+    def _settle_fade(self, pause: bool) -> None:
+        """Stop any running ramp and put mpv back on the user's number. A
+        fade-out that is cut short still pauses when `pause` is set, since
+        the user asked for that; a fade-in just stays playing."""
+        self._fade_timer.stop()
+        was_out = self._fade_dir < 0
+        self._fade_dir = 0
+        if was_out and pause:
+            self._fade_level = 0.0
+            self._apply_volume()
+            self._mpv["pause"] = True
+        self._fade_level = 1.0
+        self._apply_volume()

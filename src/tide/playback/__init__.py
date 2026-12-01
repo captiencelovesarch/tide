@@ -39,6 +39,8 @@ class PlaybackRouter(QObject):
         # the persisted values from Settings after construction.
         self._speed: float = 1.0
         self._pitch_correction: bool = False
+        # Pause / resume volume fade (mpv only; see Player.set_fade_on_pause).
+        self._fade_on_pause: bool = True
         # Audio FX chain — the mpv `af` filter graph string. Empty means
         # the rack is off / bypassed. Cached so a backend registered
         # mid-session picks up the user's current chain.
@@ -67,6 +69,10 @@ class PlaybackRouter(QObject):
             pass
         try:
             backend.set_pitch_correction(self._pitch_correction)
+        except Exception:
+            pass
+        try:
+            backend.set_fade_on_pause(self._fade_on_pause)
         except Exception:
             pass
         try:
@@ -166,6 +172,15 @@ class PlaybackRouter(QObject):
         for b in self._backends.values():
             try:
                 b.set_pitch_correction(self._pitch_correction)
+            except Exception:
+                pass
+
+    @Slot(bool)
+    def set_fade_on_pause(self, enabled: bool) -> None:
+        self._fade_on_pause = bool(enabled)
+        for b in self._backends.values():
+            try:
+                b.set_fade_on_pause(self._fade_on_pause)
             except Exception:
                 pass
 
