@@ -43,6 +43,10 @@ def _force_c_numeric_locale() -> None:
         pass
 
 
+# mpv's name for "whatever the system default is".
+_AUTO_DEVICE = "auto"
+
+
 class PlayState(str, Enum):
     IDLE = "idle"
     LOADING = "loading"
@@ -57,6 +61,11 @@ class Player(QObject):
     speed_changed = Signal(float)        # playback rate multiplier (1.0 = normal)
     ended = Signal()
     error = Signal(str)
+    # The saved output device isn't there (unplugged); music plays on the
+    # system default until it comes back. Fires once per disappearance.
+    output_device_missing = Signal(str)
+    # mpv's own thread tells us the device list changed; handled on ours.
+    _devices_changed = Signal()
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -64,6 +73,11 @@ class Player(QObject):
         self._state = PlayState.IDLE
         self._duration = 0.0
         self._speed = 1.0
+        # The wanted output device ("" = system default) and what mpv was
+        # last told, so a re-check only touches mpv when something moved.
+        self._output_device = ""
+        self._applied_device: str | None = None
+        self._device_missing_told = False
         # Cache + readahead tuned for "tide stays smooth when you skip
         # mid-song". mpv plays as soon as the demuxer has its first
         # packet, so the perceived latency is dominated by network round
@@ -115,6 +129,14 @@ class Player(QObject):
             if self._state == PlayState.LOADING and value is False:
                 self._set_state(PlayState.PLAYING)
 
+        @self._mpv.property_observer("audio-device-list")
+        def _on_devices(_name, _value):
+            # a headset (un)plugged; only matters while one is chosen
+            if self._output_device:
+                self._devices_changed.emit()
+
+        self._devices_changed.connect(self._reconcile_output_device)
+
         # MpvEventEndFile reasons: EOF=0, RESTARTED=1, ABORTED=2, QUIT=3, ERROR=4, REDIRECT=5
         _END_EOF = mpv.MpvEventEndFile.EOF
         _END_ERROR = mpv.MpvEventEndFile.ERROR
@@ -147,6 +169,9 @@ class Player(QObject):
             self.error.emit("unsupported stream url")
             return
         self._duration = 0.0
+        if self._output_device:
+            # the chosen device may have come or gone since the last song
+            self._reconcile_output_device()
         self._set_state(PlayState.LOADING)
         # Use the high-level helper — mpv >=0.38 needs 4 positional args
         # (filename, mode, index, options) which python-mpv handles internally.
@@ -236,6 +261,63 @@ class Player(QObject):
             except Exception:
                 pass
             return False
+
+    def audio_devices(self) -> list[tuple[str, str]]:
+        """Output devices mpv can open right now, as (name, description).
+        The names are mpv's own and go back to it untouched on every
+        platform; "auto" (mpv's pick) is left out, the caller offers the
+        system default itself. Empty when mpv can't enumerate."""
+        try:
+            rows = list(self._mpv.audio_device_list or [])
+        except Exception:
+            return []
+        out: list[tuple[str, str]] = []
+        for row in rows:
+            try:
+                name = str(row.get("name") or "")
+                desc = str(row.get("description") or "") or name
+            except Exception:
+                continue
+            if name and name != _AUTO_DEVICE:
+                out.append((name, desc))
+        return out
+
+    @Slot(str)
+    def set_output_device(self, name: str) -> bool:
+        """Play on ``name`` (an mpv device name), or on the system default
+        for "". Takes effect on the running stream without restarting the
+        song. A device that isn't there falls back to the default, and the
+        choice is kept so it comes back with the device. Returns whether
+        the wanted device is in use."""
+        self._output_device = str(name or "").strip()
+        self._device_missing_told = False
+        return self._reconcile_output_device()
+
+    @Slot()
+    def _reconcile_output_device(self) -> bool:
+        want = self._output_device
+        present = True
+        target = _AUTO_DEVICE
+        if want:
+            target = want
+            devices = self.audio_devices()
+            # an empty list means mpv couldn't enumerate, not that every
+            # device is gone: try the wanted one and say nothing
+            if devices and want not in {n for n, _d in devices}:
+                present = False
+                target = _AUTO_DEVICE
+        if target != self._applied_device:
+            try:
+                self._mpv["audio-device"] = target
+                self._applied_device = target
+            except Exception:
+                pass
+        if present:
+            self._device_missing_told = False
+        elif not self._device_missing_told:
+            self._device_missing_told = True
+            self.output_device_missing.emit(want)
+        return present
 
     def shutdown(self) -> None:
         try:

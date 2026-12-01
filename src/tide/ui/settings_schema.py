@@ -146,6 +146,50 @@ def audio_device_choices() -> tuple[tuple[str, str], ...]:
     return tuple(rows)
 
 
+def output_device_rows(
+    devices: list[tuple[str, str]], saved: str = "", saved_label: str = "",
+) -> tuple[tuple[str, str], ...]:
+    """The output picker's rows: the system default, then every device by
+    its readable name. Names are mpv's and pass through untouched. Two
+    devices that read the same (the same card behind pipewire and pulse,
+    say) get their backend tacked on so they can be told apart. A saved
+    device that isn't connected stays pickable, so opening the dialog
+    never drops the choice."""
+    rows: list[tuple[str, str]] = [("", "system default")]
+    seen = {name for name, _d in devices}
+    counts: dict[str, int] = {}
+    for _name, desc in devices:
+        counts[desc] = counts.get(desc, 0) + 1
+    for name, desc in devices:
+        label = desc
+        if counts[desc] > 1:
+            label = f"{desc} · {name.split('/', 1)[0]}"
+        rows.append((name, label))
+    labels = [label for _n, label in rows]
+    rows = [
+        (name, f"{label} · {name}" if labels.count(label) > 1 else label)
+        for name, label in rows
+    ]
+    if saved and saved not in seen:
+        rows.append((saved, f"{saved_label or saved} (not connected)"))
+    return tuple(rows)
+
+
+def output_device_choices() -> tuple[tuple[str, str], ...]:
+    """Where music can play, read from mpv each time it's asked."""
+    devices: list[tuple[str, str]] = []
+    saved = label = ""
+    try:
+        from .. import plugin_host
+        window = getattr(plugin_host.host(), "window", None)
+        devices = list(window.player.list_output_devices())
+        saved = str(window._settings.output_device or "")
+        label = str(window._settings.output_device_label or "")
+    except Exception:
+        pass
+    return output_device_rows(devices, saved, label)
+
+
 def visualizer_layout_choices() -> tuple[tuple[str, str], ...]:
     from .vis_play import LAYOUT_LABELS
     return LAYOUT_LABELS
@@ -378,6 +422,16 @@ REGISTRY: tuple[OptionDesc, ...] = (
         tooltip="how the lyrics tab lays out. the theme's: whatever the "
                 "theme picks, the list unless it says otherwise. beside "
                 "the cover needs a wide window, narrower ones get the list.",
+    ),
+    # ---- playback · output ----
+    OptionDesc(
+        key="output_device", label="output device", kind="choice",
+        tab="playback", section="output",
+        choices="output_device_choices", live="apply_output_device_setting",
+        tooltip="where music plays. the list is read when you open it. if "
+                "the device is unplugged, music plays on the system "
+                "default and comes back when it does. spotify has its own "
+                "sink under sources.",
     ),
     # ---- playback · lyrics (2.3 word timing) ----
     OptionDesc(
@@ -896,6 +950,7 @@ INTERNAL_FIELDS: frozenset[str] = frozenset({
     "mini_pin",                 # the mini's own right-click menu owns pinning
     "fullscreen_pane",          # the fullscreen window's pane toggles own it
     "volume",                   # the player bar's volume control owns it
+    "output_device_label",      # the output picker's remembered name for its device
     "sleep_preset_minutes",     # the sleep popover remembers its last pick
     "playback_speed",           # the speed button owns it (debounced save)
     # owned by a dedicated tool / panel

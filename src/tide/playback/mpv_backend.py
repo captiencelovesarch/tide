@@ -22,6 +22,7 @@ class MpvBackend(PlaybackBackend):
         self._player.duration_changed.connect(self.duration_changed)
         self._player.ended.connect(self.ended)
         self._player.error.connect(self.error)
+        self._player.output_device_missing.connect(self.output_device_missing)
 
     def load(self, payload: str) -> None:
         self._player.load_url(payload)
@@ -52,6 +53,12 @@ class MpvBackend(PlaybackBackend):
 
     def set_audio_filter_chain(self, chain: str) -> None:
         self._player.set_audio_filter_chain(chain)
+
+    def set_output_device(self, name: str) -> bool:
+        return self._player.set_output_device(name)
+
+    def list_output_devices(self) -> list[tuple[str, str]]:
+        return self._player.audio_devices()
 
     def shutdown(self) -> None:
         self._player.shutdown()

@@ -3339,6 +3339,9 @@ class MainWindow(QMainWindow):
         self.player.duration_changed.connect(self._on_duration)
         self.player.ended.connect(self._on_track_ended)
         self.player.error.connect(self._on_player_error)
+        missing = getattr(self.player, "output_device_missing", None)
+        if missing is not None:
+            missing.connect(self._on_output_device_missing)
 
     def _on_state(self, s: PlayState) -> None:
         # First chance to apply a pending karaoke-swap seek — the player
@@ -5330,6 +5333,7 @@ class MainWindow(QMainWindow):
         "apply_mini_setting",
         "apply_fullscreen_setting",
         "apply_prefetch_setting",
+        "apply_output_device_setting",
         "apply_audio_device_setting",
         "apply_visualizer_setting",
         "apply_pitch_setting",
@@ -5614,6 +5618,39 @@ class MainWindow(QMainWindow):
         """Hover/press prefetch is checked at fire time, so flipping the
         attr is the whole live apply. warm_results is read per-search."""
         self._prefetch.hover_enabled = bool(self._settings.prefetch_hover)
+
+    def apply_output_device_setting(self) -> None:
+        """Where music plays: the chosen mpv device, or the system default.
+        Live, the song keeps going. Also remembers the device's readable
+        name for the day it's unplugged and the notice has to say which."""
+        name = str(self._settings.output_device or "")
+        try:
+            present = self.player.set_output_device(name)
+        except Exception:
+            return
+        if not name or not present:
+            return
+        label = ""
+        try:
+            label = dict(self.player.list_output_devices()).get(name, "")
+        except Exception:
+            pass
+        if label and label != self._settings.output_device_label:
+            self._settings.output_device_label = label
+            try:
+                from .. import settings as settings_module
+                settings_module.save_fields(self._settings, "output_device_label")
+            except Exception:
+                pass
+
+    def _on_output_device_missing(self, name: str) -> None:
+        """Once per unplug, not per song. The choice stays saved."""
+        label = self._settings.output_device_label or name
+        from .toast import show_toast
+        show_toast(
+            self.toast_host(),
+            f"{label} is not connected, playing on the system default",
+        )
 
     def apply_audio_device_setting(self) -> None:
         """Audio device override for the visualizer feed (restarts the
