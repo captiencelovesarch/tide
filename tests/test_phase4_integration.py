@@ -742,7 +742,7 @@ class AppearanceTabSeamTest(_Phase4Case):
         self.assertEqual(len(self._rows(dlg)), 5)
         self._flip_via_picker(dlg, "modern")
         rows = self._rows(dlg)
-        self.assertEqual(len(rows), 11)
+        self.assertEqual(len(rows), 12)
         self.assertNotIn("storm", rows)
         self.assertEqual(dlg.theme_picker.currentData(), s.theme)
         self.assertEqual(s.theme, presets.builtin("modern").theme)
@@ -752,11 +752,11 @@ class AppearanceTabSeamTest(_Phase4Case):
         w, dlg = self._dialog_for(s)
         dlg.theme_show_all_toggle.setChecked(True)
         QTest.qWait(10)
-        self.assertEqual(len(self._rows(dlg)), 16)
+        self.assertEqual(len(self._rows(dlg)), 17)
         self._flip_via_picker(dlg, "modern")
         self.assertTrue(dlg.theme_show_all_toggle.isChecked(),
                         "the flip ate the escape hatch")
-        self.assertEqual(len(self._rows(dlg)), 16,
+        self.assertEqual(len(self._rows(dlg)), 17,
                          "the rows narrowed behind a ticked show-all")
         dlg._on_save()
         QTest.qWait(20)
