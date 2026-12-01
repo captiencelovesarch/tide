@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Slot
@@ -41,6 +42,9 @@ SOUND_KEYS: dict[str, str] = {
 # the user is listening to. 0.20 gives an audible click at normal system
 # volumes without startling when speakers are loud.
 DEFAULT_VOLUME = 0.20
+
+# what ``_player`` holds on Windows, where no program is spawned
+_WINSOUND = "winsound"
 
 
 def _default_sounds_dir() -> Path:
@@ -79,6 +83,7 @@ class UiSoundPlayer(QObject):
         self._volume = DEFAULT_VOLUME
         self._pack = "default"
         self._sounds: dict[str, Path] = {}
+        self._quiet: dict[tuple[str, float], Path] = {}
         self._sounds_dir = Path(sounds_dir) if sounds_dir else _default_sounds_dir()
         self._player = self._find_player()
         self._load()
@@ -86,6 +91,14 @@ class UiSoundPlayer(QObject):
     # ---------- loading ----------
 
     def _find_player(self) -> str | None:
+        if sys.platform == "win32":
+            # Windows plays WAVs itself (winsound.PlaySound): no child
+            # process, so no console window and nothing to find on PATH.
+            try:
+                import winsound  # noqa: F401
+            except ImportError:
+                return None
+            return _WINSOUND
         for name in ("pw-play", "paplay", "aplay"):
             path = shutil.which(name)
             if path:
@@ -125,6 +138,53 @@ class UiSoundPlayer(QObject):
     def set_volume(self, volume: float) -> None:
         self._volume = max(0.0, min(1.0, float(volume)))
 
+    # ---------- windows ----------
+
+    def _quiet_copy(self, path: Path) -> Path:
+        """PlaySound has no volume, and a full-scale click over quiet
+        speakers is a jump scare. So the WAV is rewritten once, scaled to
+        the volume pw-play would have been given, and that copy is what
+        plays. Anything that goes wrong falls back to the file as it is."""
+        key = (str(path), round(self._volume, 3))
+        cached = self._quiet.get(key)
+        if cached is not None:
+            return cached
+        result = path
+        try:
+            import wave
+
+            import numpy as np
+
+            from . import config
+            folder = config.CACHE_DIR / "ui-sounds"
+            pack = path.parent.name if path.parent != self._sounds_dir else "default"
+            target = folder / f"{pack}-{path.stem}-{round(self._volume * 100):03d}.wav"
+            if not target.is_file() or target.stat().st_mtime < path.stat().st_mtime:
+                with wave.open(str(path), "rb") as src:
+                    params = src.getparams()
+                    frames = src.readframes(params.nframes)
+                if params.sampwidth != 2:
+                    raise ValueError("only 16-bit wavs are scaled")
+                scaled = (np.frombuffer(frames, dtype="<i2").astype(np.float32)
+                          * self._volume).astype("<i2")
+                folder.mkdir(parents=True, exist_ok=True)
+                part = target.with_suffix(".part")
+                with wave.open(str(part), "wb") as dst:
+                    dst.setparams(params)
+                    dst.writeframes(scaled.tobytes())
+                part.replace(target)
+            result = target
+        except Exception:
+            result = path
+        self._quiet[key] = result
+        return result
+
+    def _play_windows(self, path: Path) -> None:
+        import winsound
+        winsound.PlaySound(
+            str(self._quiet_copy(path)),
+            winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+
     @Slot(str)
     def set_pack(self, name: str) -> None:
         """Switch the active sound pack. Unknown pack names just fall
@@ -151,6 +211,12 @@ class UiSoundPlayer(QObject):
             return
         path = self._sounds.get(key)
         if path is None:
+            return
+        if self._player == _WINSOUND:
+            try:
+                self._play_windows(path)
+            except Exception:
+                pass
             return
         cmd = self._command(path)
         if cmd is None:

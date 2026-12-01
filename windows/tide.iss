@@ -47,8 +47,10 @@ Type: filesandordirs; Name: "{app}\_internal"
 Source: "..\build\windows\dist\tide\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\tide"; Filename: "{app}\tide.exe"
-Name: "{autodesktop}\tide"; Filename: "{app}\tide.exe"; Tasks: desktopicon
+; AppUserModelID matches what launch.py gives the running process, so the
+; taskbar, and the media overlay's "tide" with its icon, find this shortcut
+Name: "{autoprograms}\tide"; Filename: "{app}\tide.exe"; AppUserModelID: "tide.player"
+Name: "{autodesktop}\tide"; Filename: "{app}\tide.exe"; Tasks: desktopicon; AppUserModelID: "tide.player"
 
 [Run]
 Filename: "{app}\tide.exe"; Description: "Open tide now"; Flags: nowait postinstall skipifsilent

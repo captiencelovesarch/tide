@@ -25,6 +25,8 @@ compositor without the interface just means the usual screen timeout.
 """
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QAction, QColor, QFont, QFontMetrics, QGuiApplication, QKeySequence,
@@ -81,7 +83,15 @@ class _IdleInhibitor:
     it's missing (or QtDBus is), every call degrades to a silent no-op.
     Cookie-based like the spec wants: one Inhibit per hold, UnInhibit
     with the same cookie to release.
+
+    Windows has no such service. There the calling thread tells the
+    system it needs the display (SetThreadExecutionState), and takes
+    that back to release. It is per thread, so both calls have to come
+    from the GUI thread, which is where set_active is always called.
     """
+
+    _ES_CONTINUOUS = 0x80000000
+    _ES_DISPLAY_REQUIRED = 0x00000002
 
     def __init__(self) -> None:
         self._cookie: int | None = None
@@ -93,6 +103,9 @@ class _IdleInhibitor:
     def set_active(self, want: bool) -> None:
         want = bool(want)
         if want == self.active:
+            return
+        if sys.platform == "win32":
+            self._set_windows(want)
             return
         try:
             from PySide6.QtDBus import QDBusConnection, QDBusInterface
@@ -117,6 +130,18 @@ class _IdleInhibitor:
         except Exception:
             # Losing the inhibit is cosmetic; never let D-Bus trouble
             # reach playback. Drop the cookie so we don't wedge "active".
+            self._cookie = None
+
+    def _set_windows(self, want: bool) -> None:
+        try:
+            import ctypes
+            call = ctypes.windll.kernel32.SetThreadExecutionState
+            call.argtypes = [ctypes.c_uint32]
+            call.restype = ctypes.c_uint32
+            flags = self._ES_CONTINUOUS | (self._ES_DISPLAY_REQUIRED if want else 0)
+            ok = call(flags) != 0
+            self._cookie = 1 if (want and ok) else None
+        except Exception:
             self._cookie = None
 
 

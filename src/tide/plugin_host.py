@@ -846,9 +846,16 @@ class _Speech:
         if self._proc is not None:
             return
         self._buf = bytearray()
+        if sys.platform == "win32":
+            # the default microphone through tide's own capture child:
+            # the same raw 16-bit mono parec gives on linux
+            from . import wasapi_capture
+            argv = wasapi_capture.mic_command(self.RATE, "s16")
+        else:
+            argv = ["parec", "--raw", "--format=s16le", f"--rate={self.RATE}",
+                    "--channels=1", "--latency-msec=20"]
         self._proc = subprocess.Popen(
-            ["parec", "--raw", "--format=s16le", f"--rate={self.RATE}", "--channels=1",
-             "--latency-msec=20"],
+            argv, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         proc = self._proc
 

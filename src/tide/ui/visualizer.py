@@ -996,7 +996,7 @@ class VisualizerView(QWidget):
                 a_group.addAction(a)
                 amenu.addAction(a)
         else:
-            a = QAction("(no monitor sources found — check pactl)", amenu)
+            a = QAction(audio_capture.NO_SOURCES_TEXT, amenu)
             a.setEnabled(False)
             amenu.addAction(a)
         return menu

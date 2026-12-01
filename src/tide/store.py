@@ -638,7 +638,53 @@ def cant_install(entry: Entry, tide_version: str | None = None,
     return ""
 
 
+_WINDOWS = os.name == "nt"
+
+
+def _windows_process_names() -> set[str]:
+    """Lower-case names, without ".exe", of everything running: a
+    toolhelp snapshot walked through ctypes."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):          # PROCESSENTRY32W
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t),
+                    ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", ctypes.c_wchar * 260)]
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    kernel32.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(Entry)]
+    kernel32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(Entry)]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    snapshot = kernel32.CreateToolhelp32Snapshot(0x2, 0)       # TH32CS_SNAPPROCESS
+    if not snapshot or snapshot == ctypes.c_void_p(-1).value:
+        return set()
+    names: set[str] = set()
+    try:
+        entry = Entry()
+        entry.dwSize = ctypes.sizeof(Entry)
+        more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            name = entry.szExeFile.lower()
+            names.add(name[:-4] if name.endswith(".exe") else name)
+            more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snapshot)
+    return names
+
+
 def _process_running(name: str) -> bool:
+    if _WINDOWS:
+        try:
+            return name.lower() in _windows_process_names()
+        except Exception:
+            return False
     try:
         procs = os.listdir("/proc")
     except OSError:
@@ -657,6 +703,15 @@ def _process_running(name: str) -> bool:
 
 def _steamvr_installed() -> bool:
     home = Path.home()
+    if _WINDOWS:
+        # steamvr writes this file the first time it runs, wherever steam
+        # and its libraries are installed
+        local = os.environ.get("LOCALAPPDATA") or str(home / "AppData" / "Local")
+        if (Path(local) / "openvr" / "openvrpaths.vrpath").is_file():
+            return True
+        roots = [os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")]
+        return any((Path(root) / "Steam" / "steamapps" / "common" / "SteamVR").is_dir()
+                   for root in roots if root)
     for steam in (home / ".steam" / "steam", home / ".local" / "share" / "Steam",
                   home / ".var" / "app" / "com.valvesoftware.Steam" / ".local" / "share" / "Steam"):
         if (steam / "steamapps" / "common" / "SteamVR").is_dir():
@@ -669,9 +724,22 @@ def _plasma() -> bool:
     return "kde" in desktop.lower() and shutil.which("plasma-apply-colorscheme") is not None
 
 
+def _openrgb_installed() -> bool:
+    if shutil.which("openrgb") is not None:
+        return True
+    if not _WINDOWS:
+        return False
+    # its windows installer doesn't touch PATH
+    roots = [os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"),
+             os.environ.get("LOCALAPPDATA")]
+    if any((Path(root) / "OpenRGB" / "OpenRGB.exe").is_file() for root in roots if root):
+        return True
+    return _process_running("openrgb")
+
+
 _CHECKS: dict[str, Callable[[], bool]] = {
     "steamvr": _steamvr_installed,
-    "openrgb": lambda: shutil.which("openrgb") is not None,
+    "openrgb": _openrgb_installed,
     "plasma": _plasma,
 }
 

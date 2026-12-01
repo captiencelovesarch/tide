@@ -11,7 +11,10 @@ margin behave like it isn't there:
     see-through wherever the glow fades out;
   * the input region (``QWindow.setMask``) is the app's own rect, so a
     click on the glow lands on whatever is behind it. On Wayland the mask
-    is input only and the glow still renders;
+    is input only and the glow still renders. On Windows a mask is the
+    window's shape and would cut the glow off, so none is set there:
+    Windows passes clicks through pixels that are fully see-through by
+    itself, and a click on the visible part of the glow lands on tide;
   * edge resize (``titlebar._edges_at``) measures from the app's rect.
 
 Maximized and fullscreen windows have no room around them, so the margin
@@ -26,6 +29,8 @@ a hit reaches the full margin. The reach is quantised to a few steps,
 so a song's worth of hits reuses a handful of cached tiles.
 """
 from __future__ import annotations
+
+import sys
 
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QRect, QRectF, Qt
@@ -140,7 +145,7 @@ class HaloGlow(QWidget):
 
     def _set_input(self, rect: QRect | None) -> None:
         handle = self._host.windowHandle()
-        if handle is None:
+        if handle is None or sys.platform == "win32":
             return
         handle.setMask(QRegion(rect) if rect is not None else QRegion())
 

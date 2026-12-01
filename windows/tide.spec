@@ -4,7 +4,12 @@
 import os
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import (
+    collect_data_files,
+    collect_dynamic_libs,
+    collect_submodules,
+    copy_metadata,
+)
 
 ROOT = Path(SPECPATH).parent
 BIN = ROOT / "build" / "windows" / "bin"
@@ -34,6 +39,22 @@ hidden += [
     "PySide6.QtOpenGL",
 ]
 hidden += collect_submodules("mutagen")
+# The sign-in window (tide.signin_window) is pywebview on WebView2, run as
+# `tide.exe --signin`. pywebview's own PyInstaller hook brings its interop
+# dlls and pythonnet's runtime; these make sure the modules it picks at
+# run time are in too.
+hidden += ["webview", "webview.platforms.winforms", "webview.platforms.edgechromium", "clr"]
+# Media keys and the system media overlay (tide.smtc) go through PyWinRT.
+# Its own PyInstaller hook collects every installed winrt-* package with
+# its data table; these names make sure the hook runs at all.
+hidden += ["winrt.windows.media", "winrt.windows.media.playback",
+           "winrt.windows.storage.streams", "winrt.windows.foundation"]
+# ui sounds on Windows (tide.ui_sounds), imported inside a function
+hidden += ["winsound", "wave"]
+# Store plugins can't bring compiled modules of their own. Precise lyric
+# timing and voice search run on onnxruntime; steamvr talks through openvr,
+# whose dll sits next to its python files.
+hidden += ["onnxruntime", "openvr"]
 
 datas = collect_data_files("tide")
 datas += collect_data_files("ytmusicapi")
@@ -42,6 +63,7 @@ datas += copy_metadata("tide") + copy_metadata("yt-dlp") + copy_metadata("ytmusi
 datas += [(str(ROOT / "assets" / "icon-256.png"), "tide/assets")]
 
 binaries = [(str(p), "bin") for p in BIN.iterdir() if p.is_file()]
+binaries += collect_dynamic_libs("openvr")
 
 a = Analysis(
     [str(ROOT / "windows" / "launch.py")],
@@ -58,7 +80,10 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    [],
+    # utf-8 mode: without it open() reads and writes text in the system
+    # code page, and a song title with an accent in a settings or cache
+    # file breaks on a western pc and differently on a japanese one
+    [("X utf8", None, "OPTION")],
     exclude_binaries=True,
     name="tide",
     icon=str(ROOT / "windows" / "tide.ico"),

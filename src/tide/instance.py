@@ -238,6 +238,7 @@ def notify_running(command: str = "raise", timeout_ms: int = 800) -> bool:
     if not sock.waitForConnected(timeout_ms):
         sock.abort()
         return False
+    _allow_raise()
     payload = (command.rstrip("\n") + "\n").encode("utf-8")
     sock.write(payload)
     ok = sock.waitForBytesWritten(timeout_ms)
@@ -247,6 +248,20 @@ def notify_running(command: str = "raise", timeout_ms: int = 800) -> bool:
         sock.waitForDisconnected(timeout_ms)
     sock.abort()
     return bool(ok)
+
+
+def _allow_raise() -> None:
+    """Windows only lets the foreground process hand the foreground on.
+    This second launch has it (the user just started it), the running
+    tide doesn't, and without this its window would only flash in the
+    taskbar instead of coming to the front."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        ctypes.windll.user32.AllowSetForegroundWindow(-1)      # ASFW_ANY
+    except Exception:
+        pass
 
 
 def _probe_alive(name: str, timeout_ms: int = 400) -> bool:

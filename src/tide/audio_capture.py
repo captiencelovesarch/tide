@@ -33,12 +33,34 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
 
 import numpy as np
 from PySide6.QtCore import QObject, Signal
+
+from . import wasapi_capture
+
+# Windows has no parec. The same loop reads a child of our own instead
+# (tide.wasapi_capture): tide's process tree where Linux taps tide's sink
+# input, an output device where Linux taps a sink monitor.
+_WINDOWS = sys.platform == "win32"
+# Set once a tide-only capture child exits without ever sending audio
+# (an old Windows, a driver that refuses). Auto mode then stays on the
+# whole-device capture for the rest of the session.
+_scope_failed = False
+_win_device_names: dict[str, str] = {}
+# listing devices starts a child, about half a second: menus and the
+# settings dialog ask again and again, so the answer is kept for a while
+_win_devices_at = 0.0
+_win_devices: list[tuple[str, str]] = []
+_WIN_DEVICES_FRESH_S = 20.0
+
+# the picker's one disabled row when there's nothing to pick
+NO_SOURCES_TEXT = ("(no output devices found)" if _WINDOWS
+                   else "(no monitor sources found — check pactl)")
 
 
 SAMPLE_RATE = 44_100
@@ -794,7 +816,16 @@ def list_monitor_sources() -> list[tuple[str, str]]:
     """Return [(name, human_label), ...] for all available .monitor sources.
 
     Used by the settings dialog + viz cog so users can pick a non-default sink.
+    On Windows these are the output devices: (device id, its name).
     """
+    if _WINDOWS:
+        global _win_devices_at, _win_devices
+        now = time.monotonic()
+        if not _win_devices or now - _win_devices_at > _WIN_DEVICES_FRESH_S:
+            _win_devices = wasapi_capture.list_outputs()
+            _win_devices_at = now
+            _win_device_names.update(_win_devices)
+        return list(_win_devices)
     if shutil.which("pactl") is None:
         return []
     try:
@@ -911,7 +942,15 @@ def _pick_own_sink_input(entries: list, pids: set[str]) -> int | None:
 
 def _own_sink_input() -> int | None:
     """Resolve tide's playback sink input right now, or None (pactl
-    missing/failed, or tide simply has no open stream)."""
+    missing/failed, or tide simply has no open stream).
+
+    On Windows the "stream" is tide's process id: process loopback
+    records whatever this process and its children (librespot) play, so
+    there is nothing to look up and it never moves."""
+    if _WINDOWS:
+        if _scope_failed or not wasapi_capture.process_loopback_supported():
+            return None
+        return os.getpid()
     if shutil.which("pactl") is None:
         return None
     try:
@@ -928,7 +967,10 @@ def _own_sink_input() -> int | None:
 
 
 def _default_sink_monitor() -> str | None:
-    """Return ``<default_sink>.monitor`` or None if pactl is missing."""
+    """Return ``<default_sink>.monitor`` or None if pactl is missing.
+    On Windows, the name the capture child takes for the default output."""
+    if _WINDOWS:
+        return "default"
     if shutil.which("pactl") is None:
         return None
     try:
@@ -1006,6 +1048,28 @@ def _query_capture_latency(pid: int, stream_idx: int) -> float | None:
         return _capture_latency_from_info(json.loads(result.stdout), pid, stream_idx)
     except Exception:
         return None
+
+
+def _capture_tool_missing() -> bool:
+    """Linux needs parec on PATH. The Windows child is tide itself."""
+    return not _WINDOWS and shutil.which("parec") is None
+
+
+def _target_label(monitor: str | None, stream_idx: int | None) -> str:
+    """What the status line calls the thing being captured."""
+    if _WINDOWS:
+        if stream_idx is not None:
+            return "tide"
+        if not monitor or monitor == "default":
+            return "this pc's sound"
+        return _win_device_names.get(monitor, "the output you picked")
+    return f"tide (stream #{stream_idx})" if stream_idx is not None else str(monitor)
+
+
+def _trouble(linux: str, windows: str) -> str:
+    """An error for the status line. Windows users never meet parec or
+    pactl, so they get the plain version."""
+    return windows if _WINDOWS else linux
 
 
 # Consumers that only read the pulse, never the bands or the waveform.
@@ -1129,7 +1193,7 @@ class AudioVisualizerFeed(QObject):
     def start(self, source: str | None = None) -> bool:
         if self._running:
             return True
-        if shutil.which("parec") is None:
+        if _capture_tool_missing():
             self.error.emit("parec not found — install libpulse")
             return False
         self._explicit_source = source or None
@@ -1141,14 +1205,12 @@ class AudioVisualizerFeed(QObject):
         try:
             self._proc = self._spawn_parec(monitor, stream_idx)
         except Exception as exc:
-            self.error.emit(f"parec failed to start: {exc}")
+            self.error.emit(_trouble(f"parec failed to start: {exc}",
+                                     "can't listen to what's playing"))
             return False
 
         self._stream_idx = stream_idx
-        self._monitor = (
-            f"tide (stream #{stream_idx})" if stream_idx is not None
-            else str(monitor)
-        )
+        self._monitor = _target_label(monitor, stream_idx)
         self._next_upgrade = time.monotonic() + 2.0
         trace_path = os.environ.get(_TRACE_ENV)
         if trace_path:
@@ -1208,7 +1270,8 @@ class AudioVisualizerFeed(QObject):
     # ---------- worker ----------
 
     def _start_pulse_latency_probe(self, proc: subprocess.Popen) -> None:
-        if (self._pulse_latency_override is not None or self._stream_idx is None
+        # the probe reads pulseaudio's own numbers: nothing to ask on windows
+        if (_WINDOWS or self._pulse_latency_override is not None or self._stream_idx is None
                 or self._pulse_probe_proc is proc or type(getattr(proc, "pid", None)) is not int):
             return
         self._pulse_probe_proc = proc
@@ -1278,6 +1341,18 @@ class AudioVisualizerFeed(QObject):
 
     def _spawn_parec(self, monitor: str | None,
                      stream_idx: int | None = None) -> subprocess.Popen:
+        if _WINDOWS:
+            # same contract as parec below: raw mono float32 on stdout.
+            # stream_idx is a process id here (see _own_sink_input).
+            return subprocess.Popen(
+                wasapi_capture.loopback_command(
+                    SAMPLE_RATE, "f32", pid=stream_idx,
+                    device=None if stream_idx is not None else monitor),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                bufsize=0,
+            )
         argv = ["parec"]
         if stream_idx is not None:
             # Per-stream capture: the monitor of ONE sink input — tide's
@@ -1318,6 +1393,8 @@ class AudioVisualizerFeed(QObject):
             # the beat.
             pending = bytearray()
             died = False
+            kicked = False      # we ended this child ourselves, to move target
+            heard = False       # it sent audio at least once
             while not self._stop.is_set():
                 # Auto mode parked on the whole-sink fallback: watch for
                 # tide's own stream appearing (play pressed after capture
@@ -1347,6 +1424,7 @@ class AudioVisualizerFeed(QObject):
                         except Exception:
                             pass
                         died = True
+                        kicked = True
                         break
                 try:
                     data = stdout.read(chunk_bytes)
@@ -1372,6 +1450,7 @@ class AudioVisualizerFeed(QObject):
                         break
                     continue
                 respawns = 0   # healthy data — reset the give-up counter
+                heard = True
                 pending += data
                 if len(pending) < chunk_bytes:
                     continue
@@ -1438,10 +1517,19 @@ class AudioVisualizerFeed(QObject):
             # parec exited underneath us (sink unplugged, pipewire restart).
             # Respawn a few times so an audio-server hiccup doesn't
             # permanently kill the visualizer/ambient pulse mid-session.
+            if (_WINDOWS and self._stream_idx is not None
+                    and not heard and not kicked):
+                # the tide-only capture never produced a sample before it
+                # went: this Windows can't do it. Auto mode records the
+                # whole output device from here on.
+                global _scope_failed
+                _scope_failed = True
             respawns += 1
             if respawns > 3:
                 self._running = False
-                self.error.emit("audio capture stopped — parec keeps exiting")
+                self.error.emit(_trouble(
+                    "audio capture stopped — parec keeps exiting",
+                    "stopped listening to what's playing"))
                 return
             if self._stop.wait(0.5):
                 return
@@ -1458,13 +1546,12 @@ class AudioVisualizerFeed(QObject):
                 self._proc = self._spawn_parec(monitor, stream_idx)
             except Exception as exc:
                 self._running = False
-                self.error.emit(f"parec died and couldn't restart: {exc}")
+                self.error.emit(_trouble(
+                    f"parec died and couldn't restart: {exc}",
+                    "stopped listening to what's playing"))
                 return
             self._stream_idx = stream_idx
-            self._monitor = (
-                f"tide (stream #{stream_idx})" if stream_idx is not None
-                else str(monitor)
-            )
+            self._monitor = _target_label(monitor, stream_idx)
             self._next_upgrade = time.monotonic() + 2.0
             # New stream, new baseline: the first post-respawn chunk must
             # not compute onset flux against audio from before the gap —

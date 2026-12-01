@@ -639,6 +639,11 @@ def run(argv: list[str] | None = None) -> int:
         mpris = MprisService(player, window.queue, window)
         if not mpris.start():
             print("tide: MPRIS2 registration failed (no session bus?)", file=sys.stderr)
+    elif sys.platform == "win32":
+        # Windows' own media controls (media keys, the overlay by the
+        # volume flyout), or the bare media keys where those can't be had.
+        from .smtc import start_media_controls
+        mpris = start_media_controls(player, window.queue, window)
 
     # System tray (KDE/GNOME panel). Falls back silently if no tray host.
     from PySide6.QtWidgets import QSystemTrayIcon
