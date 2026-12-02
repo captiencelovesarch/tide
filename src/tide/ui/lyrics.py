@@ -1262,7 +1262,10 @@ class LyricsView(QWidget):
         word_row.setSpacing(12)
         word_row.addWidget(self.karaoke_check)
         word_row.addWidget(self.sweep_check)
-        self.word_toggles.setVisible(word_view())
+        # never shown since word timing came built in: real word timing
+        # always sweeps, and karaoke mode added nothing the list doesn't do.
+        # The checks stay as objects for the settings and shortcuts they back.
+        self.word_toggles.setVisible(False)
         toggles_row.addWidget(self.word_toggles)
         toggles_row.addWidget(self.plugin_row)
         toggles_row.addStretch(1)
@@ -2897,7 +2900,6 @@ class LyricsView(QWidget):
 
     def _sync_word_view(self) -> None:
         on = word_view()
-        self.word_toggles.setVisible(on)
         if not on and self.karaoke_check.isChecked():
             self.karaoke_check.setChecked(False)      # back to the list
         self._unplace_sweep()
