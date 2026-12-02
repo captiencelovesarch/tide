@@ -460,8 +460,7 @@ class LiveApplyRunTests(_WindowCase):
     def test_keys_without_appliers_run_nothing(self) -> None:
         w, calls = self._recorded_window()
         w.run_live_appliers(
-            {"home_layout", "prefetch_warm_results", "report_plays",
-             "spotify_bitrate", "spotify_connect_enabled"})
+            {"home_layout", "prefetch_warm_results", "report_plays"})
         self.assertEqual(calls, [])
 
     def test_empty_change_set_is_a_noop(self) -> None:

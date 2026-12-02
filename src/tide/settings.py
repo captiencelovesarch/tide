@@ -221,29 +221,10 @@ class Settings:
     # here too, under their own slug, once their plugin has added them.
     sources_enabled: dict = field(default_factory=lambda: {
         "ytmusic": True,
-        "subsonic": False,
-        "spotify": False,
     })
-    # v1.2.1 — Spotify (Librespot backend)
-    # (spotify_client_id lived here through v1.x, unread; deleted in 2.0
-    # — load()'s unknown-key filter drops the stale key from old files)
-    # Audio quality: 96 / 160 / 320 kbps (320 requires Premium tier).
-    spotify_bitrate: int = 320
-    # Pulse/Pipe sink name passed to librespot. Empty = default sink.
-    spotify_audio_device: str = ""
-    # Show tide as a Spotify Connect device on the user's account. Off =
-    # librespot launched with --disable-discovery so it's local-only.
-    spotify_connect_enabled: bool = True
-    # v1.2.1 — Subsonic / Navidrome (home music server)
-    # Empty url means no server is configured; SubsonicSource registers
-    # only when all three fields are populated.
-    subsonic_url: str = ""
-    subsonic_user: str = ""
-    subsonic_pass: str = ""
-    # API auth style: "salt" uses MD5(password + salt) per the Subsonic
-    # spec (the safe-over-HTTP default); "plain" sends the password
-    # directly via `p=` (HTTPS-only Navidrome installs).
-    subsonic_auth_style: str = "salt"
+    # (tide 4 moved spotify and subsonic / navidrome into the extra sources
+    # plugin: plugin_migrate.collect() hands their spotify_* / subsonic_*
+    # keys to it before load() drops them)
     # v1.2.2 — Audio FX rack (10-band EQ + reverb + loudness norm + more).
     # ``audio_fx_state`` is the AudioFxState dataclass round-tripped as
     # JSON. Stored as a string field because at the time the TOML
@@ -411,7 +392,7 @@ def _atomic_write(path: Path, data: str, *, fsync: bool = True) -> None:
     """Write ``data`` to ``path`` via a unique same-directory temp file so a
     crash/power-loss mid-write can never leave a truncated target. The temp
     is fsync'd (when asked) before the rename and always 0o600 — settings
-    can hold the subsonic password and the ListenBrainz token."""
+    can hold sign-ins (an old subsonic password, the ListenBrainz token)."""
     fd, tmp_name = tempfile.mkstemp(
         dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp"
     )

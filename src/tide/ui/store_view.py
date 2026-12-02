@@ -248,6 +248,29 @@ class StoreController(QObject):
                 continue
             self._pending_toasts[slug] = plugin_migrate.toast_for(slug, slug in p.moved, entry.name)
             self.install(slug)
+        for slug in list(p.offer):
+            self._offer(slug)
+
+    def _offer(self, slug: str) -> None:
+        """the one-time prompt for a feature that moved into a plugin and
+        waits for a yes (plugin_migrate.Moved.ask). it stays up until it's
+        answered or closed; a store that can't offer it yet (offline, an
+        older index) leaves it for next launch."""
+        from .. import plugin_migrate
+        entry = self.entry(slug)
+        need = plugin_migrate.OFFER_VERSION.get(slug, "")
+        rec = self.host.record(slug)
+        if rec is not None and not (need and store.newer(need, rec.manifest.version)):
+            plugin_migrate.offered(slug, self.pending_file)    # has it already
+            return
+        if entry is None or store.cant_install(entry) or slug in self._busy:
+            return
+        if need and store.newer(need, entry.version):
+            return
+        plugin_migrate.offered(slug, self.pending_file)
+        label = "update" if rec is not None else "install"
+        # a toast with a button stays up until it's answered or closed
+        self.toast(plugin_migrate.offer_line(slug), label, lambda: self.install(slug))
 
     def _fetch_failed(self, text: str) -> None:
         self._fetching = False

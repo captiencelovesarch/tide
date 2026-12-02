@@ -51,7 +51,7 @@ flathub treats warnings as errors, so all three should come back clean.
    ```sh
    flatpak run --command=cat org.flatpak.Builder /app/bin/flatpak-pip-generator > /tmp/flatpak-pip-generator
    python /tmp/flatpak-pip-generator --runtime org.kde.Sdk//6.11 --yaml --output python3-deps \
-     ytmusicapi yt-dlp python-mpv cryptography mutagen spotipy pypresence SecretStorage watchdog
+     ytmusicapi yt-dlp python-mpv cryptography mutagen pypresence SecretStorage watchdog
    python /tmp/flatpak-pip-generator --runtime org.kde.Sdk//6.11 --yaml --build-only --output python3-hatchling hatchling
    ```
 

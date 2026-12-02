@@ -238,6 +238,40 @@ class PendingTests(ViewBase):
         self.assertNotEqual(c.state("discord")[0], "installed")
         self.assertEqual(self.toasts, [])
 
+    def offer(self, slug="extra-sources"):
+        from tide import plugin_migrate
+        p = plugin_migrate.pending(self.tmp / "pending.toml")
+        p.offer = [slug]
+        plugin_migrate._write_pending(self.tmp / "pending.toml", p)
+
+    def test_spotify_and_subsonic_users_are_asked_once(self):
+        from tide import plugin_migrate
+        self.publish(self.plugin_zip("extra-sources", "2.0.0"), slug="extra-sources",
+                     version="2.0.0")
+        self.offer()
+        c = self.ctl()
+        self.fetched(c)
+        text, label, fn = self.toasts[-1]
+        self.assertEqual(text, plugin_migrate.offer_line("extra-sources"))
+        self.assertEqual(label, "install")
+        self.assertNotEqual(c.state("extra-sources")[0], "installed", "not without the click")
+        self.assertEqual(plugin_migrate.pending(c.pending_file).offer, [])
+        fn()
+        self.assertTrue(_wait(lambda: c.state("extra-sources")[0] == "installed"))
+        # a second launch says nothing
+        self.toasts.clear()
+        c.install_pending()
+        self.assertEqual(self.toasts, [])
+
+    def test_an_index_without_the_move_waits(self):
+        from tide import plugin_migrate
+        self.publish(self.plugin_zip("extra-sources"), slug="extra-sources")
+        self.offer()
+        c = self.ctl()
+        self.fetched(c)
+        self.assertEqual(self.toasts, [])
+        self.assertEqual(plugin_migrate.pending(c.pending_file).offer, ["extra-sources"])
+
     def test_offline_keeps_it_pending(self):
         from tide import plugin_migrate
         self.pending("local-files", moved=["local-files"])

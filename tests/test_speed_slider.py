@@ -312,10 +312,6 @@ class BackendSupportTests(unittest.TestCase):
     def test_base_class_defaults_to_supported(self) -> None:
         self.assertIs(PlaybackBackend.supports_speed, True)
 
-    def test_librespot_declares_no_speed(self) -> None:
-        from tide.playback.librespot_backend import LibrespotBackend
-        self.assertIs(LibrespotBackend.supports_speed, False)
-
     def test_router_follows_the_active_backend(self) -> None:
         router = PlaybackRouter()
         # nothing registered → optimistic default (mpv registers first

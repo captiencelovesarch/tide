@@ -27,7 +27,6 @@ dependencies = [
     "python-mpv>=1.0",
     "cryptography>=41",
     "mutagen>=1.46",
-    "spotipy>=2.23",
     "numpy>=1.26",
     # the sign-in window (tide.signin_window). On Linux it also needs
     # WebKitGTK and PyGObject from the system's packages.

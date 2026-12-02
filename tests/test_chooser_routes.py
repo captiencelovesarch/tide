@@ -725,12 +725,12 @@ class SettingsRepickTest(_RouteCase):
         w = self._window(s)
         QTest.qWait(20)
         dlg = self._dialog(s, w)
-        dlg.spotify_sink_edit.setText("half-typed-sink")
+        dlg.discord_line1_edit.setText("half-typed {title}")
         self._flip_to(dlg, "modern")
-        self.assertEqual(dlg.spotify_sink_edit.text(), "half-typed-sink",
+        self.assertEqual(dlg.discord_line1_edit.text(), "half-typed {title}",
                          "the flip ate an edit it had no business touching")
         dlg._on_save()
-        self.assertEqual(s.spotify_audio_device, "half-typed-sink")
+        self.assertEqual(s.discord_details_template, "half-typed {title}")
 
     def test_chooser_button_reopens_the_chooser_deferred(self) -> None:
         s = self._brutalist()

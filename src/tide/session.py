@@ -22,7 +22,7 @@ from pathlib import Path
 
 from . import config
 from .api import Track
-from .sources.subsonic import scrub_art_url
+from .art_refs import scrub_art_url
 
 
 SAVE_THROTTLE_SECONDS = 2.0
