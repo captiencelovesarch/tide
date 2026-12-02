@@ -1000,6 +1000,8 @@ class FullscreenPlayer(QWidget):
         self._set_visualizer(fs_vis.step(self._visualizer_slug(), -1))
 
     def _set_visualizer(self, slug: str) -> None:
+        print(f"[fullscreen] visualizer: {self._visualizer_slug()} -> "
+              f"{fs_vis.normalise(slug)}", file=sys.stderr)
         self._set_setting("fullscreen_visualizer", fs_vis.normalise(slug))
         self._announce_visualizer()
 
@@ -1155,7 +1157,7 @@ class FullscreenPlayer(QWidget):
         on screen, and run its frames only while music plays."""
         on = self._visualizer_on() and self.isVisible()
         feed = audio_capture.feed()
-        if on and not self._vis_feeding:
+        if on and not self._vis_feeding and audio_capture.CAN_CAPTURE:
             source = getattr(self._settings(), "audio_device", "") or None
             feed.add_consumer(_VIS_CONSUMER, source=source)
             self._vis_feeding = True
