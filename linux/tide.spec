@@ -91,13 +91,13 @@ a = Analysis(
 # systems (the AppImage project's excludelist is the reference).
 SYSTEM = re.compile(
     r"^(libGL|libEGL|libGLX|libGLdispatch|libOpenGL|libGLES|libgbm|libdrm|libvulkan|"
-    r"libwayland-|libX11|libX11-xcb|libxcb|libXau|libXdmcp|libXext|libXrender|libXfixes|"
-    r"libXi\.|libXrandr|libXcursor|libXinerama|libxkbcommon|libxshmfence|libSM\.|libICE\.|"
-    r"libfontconfig|libfreetype|libharfbuzz|libexpat|libz\.so|libasound|libjack|"
-    r"libglib-2|libgobject-2|libgio-2|libgmodule-2|libgthread-2|libdbus-1|libsystemd|"
-    r"libudev|libcom_err|libgpg-error|libuuid|libblkid|libmount|libselinux|libpcre|"
-    r"libgcc_s|libstdc\+\+|libnvidia|libcuda|"
-    r"libgtk-3|libgdk-3|libgdk_pixbuf|libatk|libatspi|libcairo|libpango|libepoxy)")
+    r"libwayland-|libX11\.|libX11-xcb|libxcb\.so|libXau|libXdmcp|libxkbcommon|libxshmfence|"
+    r"libfontconfig|libfreetype|libharfbuzz|libexpat|libz\.so|libasound|"
+    r"libglib-2|libgobject-2|libgio-2|libgmodule-2|libdbus-1|libsystemd|"
+    r"libgcc_s|libstdc\+\+|libnvidia|libcuda|libgtk-3|libgdk-3|libatk|libatspi)")
+# Everything else libmpv pulls in (cairo, pango, jack, the X11 extensions...)
+# rides along: a first try left those to the system too, and libmpv
+# wouldn't load on debian, ubuntu, arch or opensuse.
 
 
 def _drop_system(toc):

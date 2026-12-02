@@ -105,6 +105,8 @@ def _selftest() -> int:
         import traceback
         traceback.print_exc()
         problems.append(f"failed: {exc!r}")
+    if problems:
+        _missing_libraries()
     for p in problems:
         print("selftest:", p)
     print("selftest:", "FAILED" if problems else "ok")
@@ -144,6 +146,23 @@ def _play_check() -> list[str]:
             return [] if ok else ["libmpv didn't play the test tone"]
     except Exception as exc:
         return [f"playback: {exc!r}"]
+
+
+def _missing_libraries() -> None:
+    """What the bundle's libraries can't find on this system, so a failed
+    self test says which package is missing."""
+    import subprocess
+    missing = set()
+    for lib in _base().glob("*.so*"):
+        try:
+            out = subprocess.run(["ldd", str(lib)], capture_output=True, text=True,
+                                 timeout=20).stdout
+        except (OSError, subprocess.SubprocessError):
+            return
+        missing.update(line.split()[0] + f"  (wanted by {lib.name})"
+                       for line in out.splitlines() if "not found" in line)
+    for line in sorted(missing):
+        print("missing:", line)
 
 
 def main() -> int:
