@@ -466,8 +466,15 @@ plasma's tools), plus `program:<name>`, `process:<name>` and
 - a slot showing a store tile whose plugin is off keeps the pick and says
   where the tile comes from; a song from a source that's a plugin now says
   which plugin plays it, and a restored session waits for that source.
-- **still in core, on purpose:** spotify and subsonic (on hold: spotify's
-  playback is broken upstream, no subsonic server to test with), and voice
+- **tide 4:** spotify and subsonic moved into extra sources 2.0.0 (min tide
+  4.0.0). the plugin api gained `ctx.playback.add_backend`, the
+  `MusicSource.before_enable` gate and a few `plugin_api` helpers; spotipy
+  is gone (a small urllib client in the plugin; spotipy pulls in redis,
+  which the frozen builds don't carry). someone who had either set up gets
+  one [install] prompt (`plugin_migrate` `offer`), with their server,
+  spotify knobs, sign-in and librespot pairing waiting in the plugin's
+  folders.
+- **still in core, on purpose:** voice
   (`speech_whisper`, `ctx.speech`): steamvr 0.3.0 is published and calls it,
   so it moves into steamvr's zip with steamvr's next release.
 

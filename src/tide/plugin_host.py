@@ -363,12 +363,40 @@ class _Relay(QObject):
     lyric_break_changed = Signal(object)  # (begin, end) or None
     theme_changed = Signal()
     settings_changed = Signal(object)    # set of keys
+    source_switched = Signal(str, bool)  # a source panel switch: slug, on
     job_done = Signal(int, object, object)
 
 
 class _Playback:
     def __init__(self, host: "PluginHost", relay: _Relay) -> None:
         self._h, self._r = host, relay
+        self._backends: list = []
+
+    def add_backend(self, backend) -> None:
+        """a PlaybackBackend (tide.plugin_api) that plays what a source of
+        this plugin hands out as StreamRef(backend=<its slug>). it goes when
+        the plugin stops."""
+        router = self._h.player
+        if router is None or not hasattr(router, "register"):
+            return
+        if not getattr(backend, "slug", "") or backend.slug == "mpv":
+            raise ValueError("a backend needs a slug of its own")
+        current = router.backend(backend.slug) if hasattr(router, "backend") else None
+        if current is not None and current not in self._backends:
+            raise ValueError(f"tide already has a backend called {backend.slug}")
+        router.register(backend)
+        self._backends.append(backend)
+
+    def remove_backend(self, backend) -> None:
+        if backend in self._backends:
+            self._backends.remove(backend)
+            router = self._h.player
+            if router is not None and hasattr(router, "unregister"):
+                router.unregister(backend)
+
+    def _remove_all(self) -> None:
+        for b in list(reversed(self._backends)):
+            self.remove_backend(b)
 
     @property
     def track_changed(self):
@@ -1212,6 +1240,24 @@ class _Sources:
         self._ctx = ctx
         self._mine: list[str] = []
         ctx.on_stop(self._unregister_all)
+        from .sources import registry
+        registry().enabled_changed.connect(ctx._relay.source_switched)
+
+    @property
+    def switched(self):
+        """(slug, on): a source was switched on or off in the source panel."""
+        return self._ctx._relay.source_switched
+
+    def auth_expired(self, slug: str) -> None:
+        """one of this plugin's sources lost its sign-in: tide says so and
+        offers to sign in again. any thread."""
+        from .sources import registry
+        registry().notify_auth_expired(slug)
+
+    def account_changed(self, slug: str) -> None:
+        """who is signed in to one of this plugin's sources changed. any thread."""
+        from .sources import registry
+        registry().notify_account_changed(slug)
 
     def _settings(self):
         return getattr(self._ctx._host.window, "_settings", None)
@@ -1304,6 +1350,7 @@ class PluginContext:
         self.ui = _Ui(host, self)
         self.paths = _Paths(manifest.slug)
         self._on_stop: list[Callable] = []
+        self.on_stop(self.playback._remove_all)
         self.sources = _Sources(self)
         self._adopted: list = []
         self.speech = _Speech(self)

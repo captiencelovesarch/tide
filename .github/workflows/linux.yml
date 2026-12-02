@@ -31,6 +31,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libmpv-dev zstd libfuse2 desktop-file-utils
+          # what Qt's X11 plugin links, so PyInstaller picks it up
+          sudo apt-get install -y libxcb-icccm4 libxcb-keysyms1 libxcb-image0 libxcb-render-util0 libxcb-cursor0 libxcb-xkb1 libxcb-shape0 libxcb-randr0 libxcb-sync1 libxcb-xinerama0
 
       - name: Python packages
         run: |

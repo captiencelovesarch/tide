@@ -87,22 +87,6 @@ modules:
   - type: file
     url: https://files.pythonhosted.org/packages/47/d8/a29e4e3991765e7ce4ed1f7e4074fe1ba9da03e0048639734de60f9cadb9/mutagen-1.48.1-py3-none-any.whl
     sha256: 4f077fe87d3fc7fba259aa63d8c026b18382ca6a42ef37c61e16f1b1b5b82fe7
-- name: python3-spotipy
-  buildsystem: simple
-  build-commands:
-  - pip3 install --verbose --exists-action=i --no-index --find-links="file://${PWD}" --prefix=${FLATPAK_DEST} "spotipy" --no-build-isolation
-  sources:
-  - *id001
-  - *id002
-  - *id003
-  - type: file
-    url: https://files.pythonhosted.org/packages/66/9d/c5731f6e3608663d4d3656fd8d3aecee8b509c3082818f5a13eae925baea/redis-8.1.0-py3-none-any.whl
-    sha256: a4fe1aac3d3b3cc791d4b3d5931c5a956045dc951ee74d1c913ee3ac4d2ee9fb
-  - *id004
-  - type: file
-    url: https://files.pythonhosted.org/packages/f5/ff/594b82c19b3291eb3f9454beba7f74f19753035fb9b3e54eebd5ae5013a6/spotipy-2.26.0-py3-none-any.whl
-    sha256: 2726854ddfa0e5624aada592e737832ec75bdc00ae12c102779f8bd995329d49
-  - *id005
 - name: python3-pypresence
   buildsystem: simple
   build-commands:

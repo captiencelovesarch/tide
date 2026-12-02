@@ -439,8 +439,7 @@ REGISTRY: tuple[OptionDesc, ...] = (
         choices="output_device_choices", live="apply_output_device_setting",
         tooltip="where music plays. the list is read when you open it. if "
                 "the device is unplugged, music plays on the system "
-                "default and comes back when it does. spotify has its own "
-                "sink under sources.",
+                "default and comes back when it does.",
     ),
     # ---- playback · lyrics (2.3 word timing) ----
     OptionDesc(
@@ -823,34 +822,6 @@ REGISTRY: tuple[OptionDesc, ...] = (
                 "off cuts straight to silence. motion off skips the fade.",
     ),
 
-    # ---- sources · spotify ----
-    OptionDesc(
-        key="spotify_bitrate", label="bitrate", kind="choice",
-        tab="sources", section="spotify",
-        choices=(
-            (96, "96 kbps"),
-            (160, "160 kbps"),
-            (320, "320 kbps · premium"),
-        ),
-        advanced=True,
-        tooltip="takes effect the next time the spotify backend starts.",
-    ),
-    OptionDesc(
-        key="spotify_audio_device", label="librespot sink", kind="str",
-        tab="sources", section="spotify",
-        advanced=True,
-        tooltip="pulse/pipewire sink name passed to librespot. empty = "
-                "default sink.",
-    ),
-    OptionDesc(
-        key="spotify_connect_enabled",
-        label="show tide as a spotify connect device",
-        kind="bool", tab="sources", section="spotify",
-        advanced=True,
-        tooltip="off = librespot runs with --disable-discovery, "
-                "local-only.",
-    ),
-
     # ---- integrations · play reporting ----
     OptionDesc(
         key="report_plays", label="report plays to youtube music",
@@ -1066,8 +1037,7 @@ REGISTRY: tuple[OptionDesc, ...] = (
 # ---------------------------------------------------------------------------
 
 # Every Settings field NOT in the registry, with why: another GUI
-# surface owns it, or it's bookkeeping no user sets. (spotify_client_id
-# isn't here — nothing read it, so 2.0 deleted it from Settings.)
+# surface owns it, or it's bookkeeping no user sets.
 INTERNAL_FIELDS: frozenset[str] = frozenset({
     # bookkeeping — stamped by the app, never chosen by the user
     "first_launch_complete",    # onboarding-completion stamp
@@ -1095,10 +1065,6 @@ INTERNAL_FIELDS: frozenset[str] = frozenset({
     "sources_enabled",          # per-source on/off lives on the source page
     "active_source",            # picked by using the source page
     "federated_search",         # the source page's federate checkbox
-    "subsonic_url",             # subsonic gear / onboarding sign-in form
-    "subsonic_user",            # ”
-    "subsonic_pass",            # ”
-    "subsonic_auth_style",      # ” (part of the same sign-in form)
 })
 
 

@@ -57,7 +57,8 @@ class ViewTest(unittest.TestCase):
         self.lyrics.set_word_view(False)
         try:
             self.assertTrue(self.lyrics.word_view())
-            self.assertFalse(self.view.word_toggles.isHidden())
+            # the karaoke and sweep checkboxes are no longer shown in the tab
+            self.assertTrue(self.view.word_toggles.isHidden())
             self.assertTrue(self.view.karaoke_check.isChecked())
         finally:
             self.lyrics.set_word_view(True)

@@ -285,9 +285,9 @@ class MusicSource(ABC):
     backend_slug: str = "mpv"
     short_tag: str = ""        # 2-char badge for federated search rows
     # True when ``begin_auth()`` is implemented, i.e. the source can sign in
-    # from inside the generic source dialog. Sources with bespoke setup flows
-    # (Spotify OAuth, Subsonic server form) leave this False — they handle
-    # sign-in via their own gear dialogs, not the generic [sign in] button.
+    # from inside the generic source dialog. Sources with their own setup
+    # (a server form) leave this False and bring a ``configure(parent)``
+    # for the gear instead.
     supports_in_app_auth: bool = False
 
     # Known capability keys: "library", "albums", "artists", "videos",
@@ -312,6 +312,12 @@ class MusicSource(ABC):
 
     def begin_auth(self, parent_widget) -> bool:
         raise NotSupportedError(f"{self.slug} has no in-app auth")
+
+    # Asked before the source panel switches the source on (or makes it the
+    # active one). A source that needs something first (a server address,
+    # a warning to accept) overrides it, may open a dialog on ``parent``,
+    # and returns False to leave the switch off. None means nothing to ask.
+    before_enable = None
 
     def sign_out(self) -> None:
         return None

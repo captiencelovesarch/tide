@@ -72,19 +72,19 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(len(mapping), len(REGISTRY))
         self.assertIs(mapping["theme"], REGISTRY[0])
 
-    def test_hidden_v1_fields_now_have_descriptors(self) -> None:
-        # the options that shipped with no GUI at all in 1.x (the fourth,
-        # local_auto_index, left with local files for the plugin store)
+    def test_spotify_and_subsonic_settings_left_core(self) -> None:
+        # tide 4: both sources live in the extra sources plugin, and their
+        # knobs on its plugin page (plugin_migrate carries old values over)
         mapping = by_key()
-        for key in ("spotify_bitrate",
-                    "spotify_audio_device", "spotify_connect_enabled"):
-            self.assertIn(key, mapping, key)
-            self.assertEqual(mapping[key].tab, "sources", key)
-            self.assertTrue(mapping[key].advanced, key)
+        names = {f.name for f in fields(Settings)}
+        for key in ("spotify_bitrate", "spotify_audio_device", "spotify_connect_enabled",
+                    "subsonic_url", "subsonic_user", "subsonic_pass", "subsonic_auth_style"):
+            self.assertNotIn(key, mapping, key)
+            self.assertNotIn(key, names, key)
 
     def test_spotify_client_id_is_gone(self) -> None:
-        # grep verified nothing ever read it (the sign-in dialog keeps its
-        # own field; auth_spotify resolves the effective id itself).
+        # grep verified nothing ever read it (spotify itself left core in
+        # tide 4).
         self.assertNotIn(
             "spotify_client_id", {f.name for f in fields(Settings)}
         )

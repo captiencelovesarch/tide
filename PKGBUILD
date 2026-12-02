@@ -16,7 +16,6 @@ depends=(
   'python-cryptography'
   'python-numpy'
   'python-mutagen'
-  'python-spotipy'
   # the sign-in window: pywebview on WebKitGTK
   'python-pywebview'
   'python-gobject'
@@ -27,7 +26,7 @@ optdepends=(
   'kwallet: KDE wallet backend for cookie import'
   'python-pycryptodomex: much faster cookie reads from chromium browsers'
   'python-watchdog: live re-indexing for the local files plugin'
-  'librespot: Spotify Premium playback via the librespot backend'
+  'librespot: spotify playback in the extra sources plugin'
   'python-onnxruntime-cpu: the precise lyric timing plugin, and voice in vr'
   'python-yaml: word-synced lyrics from LRClib'
 )

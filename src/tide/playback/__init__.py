@@ -92,6 +92,33 @@ class PlaybackRouter(QObject):
         if self._active is None:
             self._active = backend
 
+    def unregister(self, backend: PlaybackBackend) -> None:
+        """take a backend away (its plugin stopped): stopped, shut down,
+        and mpv takes over if it was the one playing."""
+        slug = backend.slug
+        if self._backends.get(slug) is not backend or slug == "mpv":
+            return
+        del self._backends[slug]
+        for sig, slot in ((backend.state_changed, self._on_state),
+                          (backend.position_changed, self._on_position),
+                          (backend.duration_changed, self._on_duration),
+                          (backend.ended, self._on_ended),
+                          (backend.error, self._on_error),
+                          (backend.output_device_missing, self.output_device_missing)):
+            try:
+                sig.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        was_active = backend is self._active
+        for fn in (backend.stop, backend.shutdown):
+            try:
+                fn()
+            except Exception:
+                pass
+        if was_active:
+            self._active = self._backends.get("mpv") or next(iter(self._backends.values()), None)
+            self.state_changed.emit(PlayState.IDLE)
+
     def backend(self, slug: str) -> PlaybackBackend | None:
         return self._backends.get(slug)
 

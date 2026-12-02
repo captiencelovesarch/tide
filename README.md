@@ -69,7 +69,7 @@ the plugins button in the rail opens it. pick one, read what it does and what it
 | plugin | what it does |
 |---|---|
 | discord presence | the song on your discord profile, with the lyric line if you like |
-| extra sources | soundcloud, bandcamp and mixcloud as sources |
+| extra sources | soundcloud, bandcamp, mixcloud, your subsonic or navidrome server, and spotify as sources |
 | local files | the music on your computer, with covers |
 | more visualizer tiles | the loudness river, a spectrogram, a halo round the cover, a beat tapper |
 | precise lyric timing | listens to the song and puts each word where it's sung. karaoke mode comes with it |
@@ -83,14 +83,17 @@ writing your own: the [tide-plugins](https://github.com/captiencelovesarch/tide-
 
 ## other sources
 
-youtube music is the main thing, and all a fresh tide plays. these go in the same queue:
+youtube music is the main thing, and the only source built in. everything else comes from a plugin and goes in the same queue:
 
 | source | how | what works |
 |---|---|---|
-| local files | the local files plugin | search, albums, artists |
+| youtube music | built in | everything |
 | soundcloud, bandcamp, mixcloud | the extra sources plugin | search |
-| subsonic / navidrome | built in | search, playlists, albums, artists |
-| spotify | built in | search and library only. playback is broken upstream ([why](#spotify)) |
+| subsonic / navidrome | the extra sources plugin | search, playlists, albums, artists |
+| spotify | the extra sources plugin | search and library only. playback is broken upstream ([why](#spotify)) |
+| local files | the local files plugin | search, albums, artists |
+
+had subsonic or spotify set up before tide 4? tide asks once to install the extra sources plugin, and your server and sign-in carry over.
 
 ## install
 
@@ -126,7 +129,7 @@ cd tide
 PYTHONPATH=src python -m tide
 ```
 
-needs python 3.12+, PySide6, mpv + python-mpv, ytmusicapi, yt-dlp, mutagen, cryptography, numpy, spotipy and pywebview (with webkitgtk and python's gtk bindings for the sign-in window). the visualizer wants `parec` from pipewire-pulse. a flatpak manifest lives in [`flatpak/`](flatpak/) if you want to build one.
+needs python 3.12+, PySide6, mpv + python-mpv, ytmusicapi, yt-dlp, mutagen, cryptography, numpy and pywebview (with webkitgtk and python's gtk bindings for the sign-in window). the visualizer wants `parec` from pipewire-pulse. a flatpak manifest lives in [`flatpak/`](flatpak/) if you want to build one.
 
 </details>
 
@@ -142,7 +145,7 @@ or it borrows the session from your browser instead. it reads the cookies throug
 <details>
 <summary><b id="spotify">spotify</b></summary>
 
-search and your library work. playback has been silent since spotify's february 2026 change broke librespot's audio decryption. if librespot fixes it, tide plays again without an update.
+spotify comes with the extra sources plugin. search and your library work. playback has been silent since spotify's february 2026 change broke librespot's audio decryption. if librespot fixes it, tide plays again without an update.
 
 </details>
 

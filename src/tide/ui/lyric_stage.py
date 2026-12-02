@@ -184,6 +184,16 @@ def _soften(img: QImage, sigma: float, colour: QColor) -> QImage:
     return soft
 
 
+def _blit(p: QPainter, x: float, y: float, pix: QPixmap, src: QRectF) -> None:
+    """Part of a cached picture, ``src`` in the picture's own points, drawn
+    at (x, y). Qt reads a source rectangle in pixels, and on a screen at 2x
+    (a Mac, a scaled Windows) points and pixels differ: measured in points,
+    the sung words never lit and slivers of glow showed in the wrong place."""
+    d = pix.devicePixelRatio()
+    p.drawPixmap(QRectF(x, y, src.width(), src.height()), pix,
+                 QRectF(src.x() * d, src.y() * d, src.width() * d, src.height() * d))
+
+
 def _ladder(table, dist: int) -> tuple[float, int]:
     return table[min(max(0, dist), len(table) - 1)]
 
@@ -1016,15 +1026,15 @@ class LyricStage(QWidget):
                         p.setOpacity(strength * (k + 0.5) / HALO_EDGE_STEPS)
                         for sx in (x0 + k * step, x1 - (k + 1) * step):
                             src = QRectF(sx, y0, step, hh)
-                            p.drawPixmap(QPointF(origin.x() + sx, origin.y() + y0), halo, src)
+                            _blit(p, origin.x() + sx, origin.y() + y0, halo, src)
                     src = QRectF(x0 + wide, y0, max(0.0, x1 - x0 - 2 * wide), hh)
                     p.setOpacity(strength)
-                    p.drawPixmap(QPointF(origin.x() + src.x(), origin.y() + src.y()), halo, src)
+                    _blit(p, origin.x() + src.x(), origin.y() + src.y(), halo, src)
                 if glow_a > 0.0 and not stepped and wi not in live:
                     gw = min(ww, reach) + 2 * spill
                     src = QRectF(m + x - spill, top - spill, gw, self._row_h + 2 * spill)
                     p.setOpacity(opacity * GLOW_ALPHA * glow_a)
-                    p.drawPixmap(QPointF(origin.x() + src.x(), origin.y() + src.y()), glow, src)
+                    _blit(p, origin.x() + src.x(), origin.y() + src.y(), glow, src)
                 if wi in live:
                     self._paint_letters(p, block, origin, wi, m + x, top, word, t,
                                         reach, feather, opacity, lit, glow_a, base)
@@ -1032,7 +1042,7 @@ class LyricStage(QWidget):
                 if solid > 0.0:
                     src = QRectF(m + x, top, solid, self._row_h)
                     p.setOpacity(opacity * lit)
-                    p.drawPixmap(QPointF(origin.x() + src.x(), origin.y() + src.y()), sung, src)
+                    _blit(p, origin.x() + src.x(), origin.y() + src.y(), sung, src)
                 if feather > 0.0 and frac < 1.0 + 1e-6 and reach > solid:
                     step = feather / FEATHER_STEPS
                     for k in range(FEATHER_STEPS):
@@ -1042,8 +1052,7 @@ class LyricStage(QWidget):
                             break
                         src = QRectF(m + x + x0, top, x1 - x0, self._row_h)
                         p.setOpacity(opacity * lit * (1.0 - (k + 0.5) / FEATHER_STEPS))
-                        p.drawPixmap(QPointF(origin.x() + src.x(), origin.y() + src.y()),
-                                     sung, src)
+                        _blit(p, origin.x() + src.x(), origin.y() + src.y(), sung, src)
 
     def _paint_letters(self, p: QPainter, block: _Block, origin: QPointF, wi: int,
                        left: float, top: float, word, t: float, reach: float,

@@ -91,13 +91,20 @@ a = Analysis(
 # systems (the AppImage project's excludelist is the reference).
 SYSTEM = re.compile(
     r"^(libGL|libEGL|libGLX|libGLdispatch|libOpenGL|libGLES|libgbm|libdrm|libvulkan|"
-    r"libwayland-|libX11|libX11-xcb|libxcb|libXau|libXdmcp|libXext|libXrender|libXfixes|"
-    r"libXi\.|libXrandr|libXcursor|libXinerama|libxkbcommon|libxshmfence|libSM\.|libICE\.|"
-    r"libfontconfig|libfreetype|libharfbuzz|libexpat|libz\.so|libasound|libjack|"
-    r"libglib-2|libgobject-2|libgio-2|libgmodule-2|libgthread-2|libdbus-1|libsystemd|"
-    r"libudev|libcom_err|libgpg-error|libuuid|libblkid|libmount|libselinux|libpcre|"
-    r"libgcc_s|libstdc\+\+|libnvidia|libcuda|"
-    r"libgtk-3|libgdk-3|libgdk_pixbuf|libatk|libatspi|libcairo|libpango|libepoxy)")
+    r"libwayland-|libX11\.|libX11-xcb|libxcb\.so|libXau|libXdmcp|libxkbcommon|libxshmfence|"
+    r"libfontconfig|libfreetype|libharfbuzz|libexpat|libz\.so|libasound|"
+    r"libglib-2|libgobject-2|libgio-2|libgmodule-2|libdbus-1|libsystemd|"
+    r"libgcc_s|libstdc\+\+|libnvidia|libcuda|libgtk-3|libgdk-3|libatk|libatspi|"
+    # and what those system libraries themselves link: a bundled copy from
+    # ubuntu 22.04 would be found first and be too old for a newer system's
+    # glib, freetype or systemd (fedora 43: libmount `MOUNT_2_40' not found)
+    # (libbz2, liblz4 and libbsd stay in: fedora names bz2 differently, and
+    # a minimal arch or opensuse has no lz4 or libbsd at all)
+    r"libmount|libblkid|libuuid|libselinux|libsepol|libpcre|libffi|libbrotli|libpng16|"
+    r"libgraphite2|liblzma|libzstd|libcap\.|libgcrypt|libgpg-error)")
+# Everything else libmpv pulls in (cairo, pango, jack, the X11 extensions...)
+# rides along: a first try left those to the system too, and libmpv
+# wouldn't load on debian, ubuntu, arch or opensuse.
 
 
 def _drop_system(toc):
@@ -115,8 +122,8 @@ a.binaries = _drop_system(a.binaries)
 # Qt plugins nobody needs here (and whose system libraries we don't carry)
 a.binaries = [e for e in a.binaries if not re.search(
     r"PySide6/Qt/(plugins/(sqldrivers|designer|multimedia|webview|qmltooling|"
-    r"sensors|position|geoservices|canbus|texttospeech|scenegraph|platformthemes/libqgtk3)|"
-    r"lib/libQt6(WebEngine|Pdf|"
+    r"sensors|position|geoservices|canbus|texttospeech|scenegraph|platformthemes/libqgtk3|platforminputcontexts/libqtvirtualkeyboard)|"
+    r"lib/libQt6(VirtualKeyboard|WebEngine|Pdf|"
     r"Quick3D|3D|Designer|Charts|DataVisualization|Graphs|Multimedia|Location|Qml|Quick))",
     e[0])]
 a.datas = [e for e in a.datas if not re.search(
