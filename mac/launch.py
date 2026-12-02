@@ -214,6 +214,37 @@ def _visualizer_check() -> list[str]:
         else:
             drawn.append(f"{slug} {vis.frames - before}")
     print("fullscreen visualizers:", ", ".join(drawn) or "none drew")
+    # then the way the fullscreen player switches: its window in its own
+    # Space, the scene fading out and swapping at the dark point
+    if not problems:
+        host.showFullScreen()
+        end = time.monotonic() + 3.0
+        while time.monotonic() < end:
+            app.processEvents()
+            time.sleep(0.01)
+        handle = host.windowHandle()
+        print("fullscreen window:", bool(host.isFullScreen()), "exposed",
+              bool(handle is not None and handle.isExposed()))
+        for slug in reversed([s for s in fs_vis.slugs() if s != fs_vis.OFF]):
+            before = vis.frames
+            vis.set_scene(slug)
+            end = time.monotonic() + 2.0
+            while time.monotonic() < end and vis._scene != slug and not why:
+                app.processEvents()
+                time.sleep(0.01)
+            if vis._scene != slug:
+                problems.append(
+                    f"fullscreen visualizer stuck on {vis._scene} asked for {slug}: "
+                    f"pending {vis._pending}, fade {vis._fade:.2f}, "
+                    f"{vis.frames - before} frames, timer {vis.is_animating()}")
+                break
+        host.showNormal()
+        end = time.monotonic() + 2.0
+        while time.monotonic() < end:
+            app.processEvents()
+            time.sleep(0.01)
+        print("fullscreen visualizers, switched in fullscreen:",
+              "ok" if not problems else "stuck")
     vis.stop()
     host.close()
     return problems
