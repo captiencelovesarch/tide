@@ -208,6 +208,15 @@ def _visualizer_check() -> list[str]:
         if why:
             problems.append(f"fullscreen visualizer {slug}: {why[0]}")
             break
+        shots = os.environ.get("TIDE_SELFTEST_SHOTS")
+        if shots:
+            # what the scene put on screen, for a person to look at
+            image = vis.grabFramebuffer()
+            Path(shots).mkdir(parents=True, exist_ok=True)
+            image.save(str(Path(shots) / f"{slug}.png"))
+            print(f"  {slug}: {image.width()}x{image.height()}, "
+                  f"top-left {image.pixelColor(0, 0).name()}, "
+                  f"middle {image.pixelColor(image.width() // 2, image.height() // 2).name()}")
         if vis.scene() != slug or not any(k[0] == slug for k in vis._pipes):
             problems.append(f"fullscreen visualizer {slug}: never drew "
                             f"(scene {vis.scene()}, {vis.frames - before} frames)")

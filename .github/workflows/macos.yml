@@ -99,7 +99,12 @@ jobs:
           rm -rf "$stage" && mkdir -p "$stage"
           cp -R build/mac/dist/tide.app "$stage/"
           ln -s /Applications "$stage/Applications"
-          hdiutil create -volname tide -srcfolder "$stage" -ov -format UDZO "build/mac/$name"
+          # hdiutil now and then says "resource busy" on a runner: try again
+          for try in 1 2 3 4; do
+            hdiutil create -volname tide -srcfolder "$stage" -ov -format UDZO "build/mac/$name" && break
+            [ "$try" = 4 ] && exit 1
+            sleep 10
+          done
           echo "name=$name" >> "$GITHUB_OUTPUT"
           ls -la build/mac
 
@@ -112,7 +117,14 @@ jobs:
           cp -R "$mnt/tide.app" "$RUNNER_TEMP/try/"
           hdiutil detach "$mnt"
           codesign --verify --deep --strict "$RUNNER_TEMP/try/tide.app"
-          "$RUNNER_TEMP/try/tide.app/Contents/MacOS/tide" --selftest
+          TIDE_SELFTEST_SHOTS="$RUNNER_TEMP/shots" "$RUNNER_TEMP/try/tide.app/Contents/MacOS/tide" --selftest
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-shots-${{ matrix.arch }}
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         with:
