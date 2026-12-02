@@ -318,6 +318,10 @@ class Settings:
     # Fullscreen backdrop swells with the bass envelope (shares the mini's
     # capture consumer; only runs while the window is up).
     fullscreen_pulse: bool = True
+    # The picture behind the fullscreen window: "off" (the backdrop, as
+    # before) or one of ui/fs_vis.py's scenes. The window's own menu and
+    # its v key change it.
+    fullscreen_visualizer: str = "off"
     # v2.0 keymap editor bindings: action id -> key sequence; missing =
     # the default binding. Global — muscle memory doesn't flip with the
     # personality, so NOT a preset stash field.

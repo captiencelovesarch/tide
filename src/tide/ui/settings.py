@@ -141,6 +141,7 @@ _WIDGET_ATTRS: dict[str, str] = {
     "mini_show_visualizer": "mini_vis_toggle",
     "fullscreen_backdrop_style": "fs_backdrop_picker",
     "fullscreen_pulse": "fs_pulse_toggle",
+    "fullscreen_visualizer": "fs_vis_picker",
 }
 
 # Choice rows that change while the dialog is open (a headset plugged in):
