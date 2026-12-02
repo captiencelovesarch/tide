@@ -17,9 +17,17 @@ tar -C "$(dirname "$bundle")" -cf - tide | zstd -q -T0 -19 -o "$out/tide-$versio
 
 # .deb and .rpm
 case "$arch" in x86_64) deb_arch=amd64 ;; aarch64) deb_arch=arm64 ;; *) deb_arch=$arch ;; esac
+# nfpm fills in ${VAR} in some fields but not in file paths, so the
+# config is filled in here first
 export TIDE_VERSION="$version" TIDE_BUNDLE="$bundle" TIDE_ROOT="$root"
-NFPM_ARCH="$deb_arch" nfpm package --config "$root/linux/nfpm.yaml" --packager deb --target "$out/"
-NFPM_ARCH="$arch" nfpm package --config "$root/linux/nfpm.yaml" --packager rpm --target "$out/"
+fill() {
+  NFPM_ARCH="$1" python3 -c 'import os,re,sys; print(re.sub(r"\$\{(\w+)\}", lambda m: os.environ[m.group(1)], open(sys.argv[1]).read()), end="")' \
+    "$root/linux/nfpm.yaml" > "$root/build/linux/nfpm-$1.yaml"
+}
+fill "$deb_arch"
+nfpm package --config "$root/build/linux/nfpm-$deb_arch.yaml" --packager deb --target "$out/"
+fill "$arch"
+nfpm package --config "$root/build/linux/nfpm-$arch.yaml" --packager rpm --target "$out/"
 
 # AppImage
 appdir="$root/build/linux/AppDir"
