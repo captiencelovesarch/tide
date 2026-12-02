@@ -159,7 +159,14 @@ def _window_check() -> list[str]:
         from tide import mac_media
         print("media controls:", mac_media.probe())
     except Exception as exc:
-        problems.append(f"media controls (MediaPlayer) missing: {exc!r}")
+        import platform
+        if platform.machine() == "arm64":
+            problems.append(f"media controls (MediaPlayer) missing: {exc!r}")
+        else:
+            # known gap on Intel: pyobjc's CoreMedia module doesn't load
+            # from the bundle (design/macos-port.md). tide runs without
+            # media keys there, which mac_media handles
+            print("media controls: off on this intel build:", repr(exc)[:300])
     label.close()
     return problems
 

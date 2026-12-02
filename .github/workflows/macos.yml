@@ -84,6 +84,9 @@ jobs:
               install_name_tool -change "$dep" "/usr/lib/swift/${dep#@rpath/}" "$f"
             done
           done
+          for f in build/mac/dist/tide.app/Contents/Frameworks/CoreMedia/*.so; do
+            [ -f "$f" ] && { echo "links of $f:"; otool -L "$f"; }
+          done
           codesign --force --deep --sign - build/mac/dist/tide.app
           codesign --verify --deep --strict --verbose=2 build/mac/dist/tide.app
           du -sh build/mac/dist/tide.app

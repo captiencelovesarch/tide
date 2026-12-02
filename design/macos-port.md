@@ -70,7 +70,7 @@ against fakes), **untested** (the same code as Linux, never run on a Mac),
 | Sign-in by browser import | untested | yt-dlp reads Firefox, Chrome, Brave, Edge, Vivaldi, Opera and Chromium on a Mac (`browser_import.py` now looks in `~/Library/Application Support`). A Chromium browser's key is in the keychain, which asks once |
 | Sign-in by pasted headers | untested | no platform code |
 | Config, data, cache | works | `~/Library/Application Support/tide` and `~/Library/Caches/tide`. XDG variables still win |
-| Media keys, headphone buttons | works against fakes | `mac_media.py`: MPRemoteCommandCenter through pyobjc. `test_mac_media.py`; the self test calls the real framework once |
+| Media keys, headphone buttons | works against fakes (Apple Silicon); off on Intel | `mac_media.py`: MPRemoteCommandCenter through pyobjc. `test_mac_media.py`; the self test calls the real framework once |
 | Now Playing (Control Center, menu bar): song, cover, position | works against fakes | MPNowPlayingInfoCenter, same module |
 | Shuffle, repeat, seek from the system | works against fakes | same |
 | Volume, raise, quit from the system | can't | Now Playing has no such controls |
@@ -99,6 +99,15 @@ against fakes), **untested** (the same code as Linux, never run on a Mac),
 | Lyrics, history, themes, layouts, fonts | untested | no platform code |
 
 ## Not done
+
+- Media keys and Now Playing on the Intel build. pyobjc's CoreMedia
+  module (MediaPlayer pulls it in) won't load from the bundle there:
+  first it couldn't find Apple's swift runtime (fixed in the workflow by
+  pointing its links at `/usr/lib/swift`), then a CoreMedia symbol
+  (`CMVideoFormatDescriptionCreateFromH264ParameterSets`) wasn't found.
+  The CI log prints the module's links (`otool -L`) for whoever picks it
+  up. The app runs without media keys there, and the self test only
+  notes it on Intel.
 
 - Notarizing (above): needs the user's Apple Developer account.
 - One universal .dmg instead of two: Homebrew has no universal libmpv, so
