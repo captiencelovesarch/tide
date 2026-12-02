@@ -47,6 +47,11 @@ from . import wasapi_capture
 # (tide.wasapi_capture): tide's process tree where Linux taps tide's sink
 # input, an output device where Linux taps a sink monitor.
 _WINDOWS = sys.platform == "win32"
+# macOS has no loopback: no app can hear another's (or its own) output
+# without a virtual audio driver or a screen recording permission. Capture
+# stays off there, and what reads the pulse uses the beat maps instead.
+_MAC = sys.platform == "darwin"
+MAC_NO_CAPTURE = "macos can't listen to what's playing"
 # Set once a tide-only capture child exits without ever sending audio
 # (an old Windows, a driver that refuses). Auto mode then stays on the
 # whole-device capture for the rest of the session.
@@ -60,6 +65,7 @@ _WIN_DEVICES_FRESH_S = 20.0
 
 # the picker's one disabled row when there's nothing to pick
 NO_SOURCES_TEXT = ("(no output devices found)" if _WINDOWS
+                   else "(no audio capture on macos)" if _MAC
                    else "(no monitor sources found — check pactl)")
 
 
@@ -1052,7 +1058,7 @@ def _query_capture_latency(pid: int, stream_idx: int) -> float | None:
 
 def _capture_tool_missing() -> bool:
     """Linux needs parec on PATH. The Windows child is tide itself."""
-    return not _WINDOWS and shutil.which("parec") is None
+    return _MAC or (not _WINDOWS and shutil.which("parec") is None)
 
 
 def _target_label(monitor: str | None, stream_idx: int | None) -> str:
@@ -1194,7 +1200,7 @@ class AudioVisualizerFeed(QObject):
         if self._running:
             return True
         if _capture_tool_missing():
-            self.error.emit("parec not found — install libpulse")
+            self.error.emit(MAC_NO_CAPTURE if _MAC else "parec not found — install libpulse")
             return False
         self._explicit_source = source or None
         monitor, stream_idx = self._resolve_target()

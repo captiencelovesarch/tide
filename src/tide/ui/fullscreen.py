@@ -106,6 +106,8 @@ class _IdleInhibitor:
     Cookie-based like the spec wants: one Inhibit per hold, UnInhibit
     with the same cookie to release.
 
+    macOS has none either: there ``caffeinate`` runs while the hold lasts.
+
     Windows has no such service. There the calling thread tells the
     system it needs the display (SetThreadExecutionState), and takes
     that back to release. It is per thread, so both calls have to come
@@ -128,6 +130,9 @@ class _IdleInhibitor:
             return
         if sys.platform == "win32":
             self._set_windows(want)
+            return
+        if sys.platform == "darwin":
+            self._set_mac(want)
             return
         try:
             from PySide6.QtDBus import QDBusConnection, QDBusInterface
@@ -152,6 +157,32 @@ class _IdleInhibitor:
         except Exception:
             # Losing the inhibit is cosmetic; never let D-Bus trouble
             # reach playback. Drop the cookie so we don't wedge "active".
+            self._cookie = None
+
+    def _set_mac(self, want: bool) -> None:
+        """macOS: ``caffeinate -d`` holds the display awake for as long as
+        it runs, and ``-w`` ends it by itself if tide goes away first."""
+        import os
+        import subprocess
+        proc = getattr(self, "_caffeinate", None)
+        if not want:
+            self._cookie = None
+            self._caffeinate = None
+            if proc is not None:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=2)
+                except Exception:
+                    pass
+            return
+        try:
+            self._caffeinate = subprocess.Popen(
+                ["/usr/bin/caffeinate", "-d", "-w", str(os.getpid())],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL)
+            self._cookie = 1
+        except Exception:
+            self._caffeinate = None
             self._cookie = None
 
     def _set_windows(self, want: bool) -> None:

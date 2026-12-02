@@ -55,6 +55,45 @@ perf.launch("imports done")
 DEFAULT_THEME = "brutalist-mono"
 
 
+def _mac_app_behaviour(app, window) -> None:
+    """What a Mac app does that Qt leaves to the app.
+
+    Quit (cmd+Q, the Dock's menu, logging out) asks every window to close
+    first, and the main window's "close" hides to the menu bar icon
+    instead, which would cancel the quit. So a quit marks the window as
+    really closing before the windows are asked.
+
+    Clicking tide in the Dock, or switching to it, while none of its
+    windows shows brings the main one back: the Dock icon is how a Mac
+    user finds an app that's still running."""
+    from PySide6.QtCore import QEvent, QObject, Qt
+
+    class _Quit(QObject):
+        def eventFilter(self, obj, ev):  # noqa: N802 - Qt's name
+            if ev.type() == QEvent.Quit:
+                window._wants_quit = True
+            return False
+
+    window._mac_quit_filter = _Quit(app)
+    app.installEventFilter(window._mac_quit_filter)
+
+    def on_state(state) -> None:
+        if state != Qt.ApplicationActive or getattr(window, "_wants_quit", False):
+            return
+        shown = [w for w in app.topLevelWidgets()
+                 if w.isVisible() and w.isWindow() and not w.inherits("QMenu")]
+        if shown:
+            return
+        if hasattr(window, "present_active"):
+            window.present_active()
+        else:
+            window.showNormal()
+            window.raise_()
+            window.activateWindow()
+
+    app.applicationStateChanged.connect(on_state)
+
+
 def ensure_signed_in():
     """Return a valid YTMusic client, prompting via GUI if needed. Used as
     the on-demand sign-in path AFTER onboarding (e.g. user toggles YT
@@ -642,6 +681,10 @@ def run(argv: list[str] | None = None) -> int:
         # volume flyout), or the bare media keys where those can't be had.
         from .smtc import start_media_controls
         mpris = start_media_controls(player, window.queue, window)
+    elif sys.platform == "darwin":
+        # macOS's Now Playing: media keys, headphone buttons, Control Center
+        from .mac_media import start_media_controls
+        mpris = start_media_controls(player, window.queue, window)
 
     # System tray (KDE/GNOME panel). Falls back silently if no tray host.
     from PySide6.QtWidgets import QSystemTrayIcon
@@ -651,6 +694,8 @@ def run(argv: list[str] | None = None) -> int:
         window.apply_tray_icon()
     else:
         window._tray = None
+    if sys.platform == "darwin":
+        _mac_app_behaviour(app, window)
 
     # Adaptive accent driver — shifts theme accent toward album art.
     from .ui.adaptive import AdaptiveDriver

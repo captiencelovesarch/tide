@@ -145,7 +145,9 @@ class HaloGlow(QWidget):
 
     def _set_input(self, rect: QRect | None) -> None:
         handle = self._host.windowHandle()
-        if handle is None or sys.platform == "win32":
+        # Windows and macOS clip what a window draws to its mask, not just
+        # where it takes clicks, so a mask would cut the glow off there
+        if handle is None or sys.platform in ("win32", "darwin"):
             return
         handle.setMask(QRegion(rect) if rect is not None else QRegion())
 

@@ -65,6 +65,10 @@ WINDOW_SIZE = (480, 720)
 SAFARI_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
              "(KHTML, like Gecko) Version/26.0 Safari/605.1.15")
 WAIT_S = 900.0
+# Set in the child's environment by a build's self test: the window opens,
+# its first page loads and runs a script, and the child writes what it saw
+# and closes without going to Google.
+PROBE_ENV = "TIDE_SIGNIN_PROBE"
 EXIT_OK, EXIT_CLOSED, EXIT_FAILED = 0, 2, 3
 
 
@@ -348,23 +352,28 @@ def _run_window(work: Path) -> int:
                     state["agent"] = agent if isinstance(agent, str) and agent else None
                 except Exception:
                     pass
-                window.load_url(START_URL)
-                return
-            url = window.get_current_url() or ""
-            if not url.startswith(HOME_URL):
-                return
-            cookies = plain_cookies(window.get_cookies())
-            names = {c["name"] for c in cookies}
-            if SESSION_COOKIE not in names:
-                return
-            bound = BOUND_COOKIE in names
-            _log(f"signed in: {len(cookies)} cookies, device-bound: {bound}")
-            _write_result(work, {
-                "ok": True,
-                "cookies": cookies,
-                "user_agent": state["agent"],
-                "bound": bound,
-            })
+                if os.environ.get(PROBE_ENV) != "1":
+                    window.load_url(START_URL)
+                    return
+                # a build's self test: the window opened and ran a script
+                _write_result(work, {"ok": False, "error": "probe",
+                                     "user_agent": state["agent"]})
+            else:
+                url = window.get_current_url() or ""
+                if not url.startswith(HOME_URL):
+                    return
+                cookies = plain_cookies(window.get_cookies())
+                names = {c["name"] for c in cookies}
+                if SESSION_COOKIE not in names:
+                    return
+                bound = BOUND_COOKIE in names
+                _log(f"signed in: {len(cookies)} cookies, device-bound: {bound}")
+                _write_result(work, {
+                    "ok": True,
+                    "cookies": cookies,
+                    "user_agent": state["agent"],
+                    "bound": bound,
+                })
             state["done"] = True
         window.destroy()
 

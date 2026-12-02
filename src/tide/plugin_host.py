@@ -851,6 +851,12 @@ class _Speech:
             # the same raw 16-bit mono parec gives on linux
             from . import wasapi_capture
             argv = wasapi_capture.mic_command(self.RATE, "s16")
+        elif sys.platform == "darwin":
+            # the default mic through the bundled ffmpeg (avfoundation).
+            # macOS asks the user once; tide.app says why in its Info.plist
+            argv = ["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "avfoundation",
+                    "-i", ":default", "-ac", "1", "-ar", str(self.RATE),
+                    "-f", "s16le", "-"]
         else:
             argv = ["parec", "--raw", "--format=s16le", f"--rate={self.RATE}",
                     "--channels=1", "--latency-msec=20"]
