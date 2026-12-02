@@ -113,6 +113,11 @@ _SYSTEM_PYTHON: list = []      # [path or None] once looked for
 _SYSTEM_PROBE: list[str] = []  # why each system python couldn't, for the self test
 
 
+def _portable() -> bool:
+    from . import updates
+    return updates.portable()
+
+
 def _bundled_linux() -> bool:
     return bool(getattr(sys, "frozen", False)) and sys.platform.startswith("linux")
 
@@ -479,6 +484,11 @@ def sign_in(should_stop=lambda: False, timeout_s: float = WAIT_S, *, popen=subpr
     if not data:
         raise SignInError("the sign-in window closed before you signed in.")
     if not data.get("ok"):
+        if data.get("error") == "webview2" and _portable():
+            raise SignInError(
+                "this pc is missing microsoft edge webview2, which the sign-in "
+                "window runs on. get it from microsoft (search \"webview2 runtime\"), "
+                "or sign in with firefox and import from there.")
         if data.get("error") == "webview2":
             raise SignInError(
                 "this pc is missing microsoft edge webview2, which the sign-in "

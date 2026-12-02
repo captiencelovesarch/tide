@@ -1,6 +1,6 @@
 name: windows build
 
-# Builds tide-setup.exe. Runs by hand from the Actions tab, and whenever a
+# Builds tide-setup.exe and a .zip of the same build. Runs by hand from the Actions tab, and whenever a
 # release is published, where the installer goes onto that release. The
 # Windows build's updater looks for it there, so every release needs one.
 on:
@@ -67,14 +67,39 @@ jobs:
           Get-Content "$env:LOCALAPPDATA\tide\cache\tide.log"
           if ($t.ExitCode -ne 0) { throw "self test failed" }
 
+      # the same build with no installer: unzip anywhere, run tide.exe.
+      # portable.txt tells tide nothing installed it (see tide.updates)
+      - name: Zip
+        run: |
+          $stage = "build\windows\zip\tide"
+          New-Item -ItemType Directory -Force -Path (Split-Path $stage) | Out-Null
+          Copy-Item build\windows\dist\tide $stage -Recurse
+          Set-Content "$stage\portable.txt" "this copy of tide wasn't installed: it runs from this folder. when there's a new version tide says so, and you unzip the new one over this. your settings live in %LOCALAPPDATA%\tide, not here.", ""
+          Compress-Archive -Path $stage -DestinationPath "build\windows\tide-${{ steps.version.outputs.version }}-windows-x64.zip" -CompressionLevel Optimal
+
+      # unzipped somewhere else, the way a person would, then its self test
+      - name: Unzip and self test
+        run: |
+          Expand-Archive "build\windows\tide-${{ steps.version.outputs.version }}-windows-x64.zip" -DestinationPath "$env:RUNNER_TEMP\try"
+          $t = Start-Process "$env:RUNNER_TEMP\try\tide\tide.exe" -ArgumentList "--selftest" -Wait -PassThru
+          $log = Get-Content "$env:LOCALAPPDATA\tide\cache\tide.log"
+          $log
+          if ($t.ExitCode -ne 0) { throw "self test failed" }
+          if (-not ($log -match "updates: portable")) { throw "the zip copy doesn't know it's portable" }
+
       - uses: actions/upload-artifact@v4
         with:
           name: tide-setup-${{ steps.version.outputs.version }}
           path: build/windows/installer/tide-setup.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tide-windows-zip-${{ steps.version.outputs.version }}
+          path: build/windows/tide-${{ steps.version.outputs.version }}-windows-x64.zip
 
       - name: Attach to release
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
-        run: gh release upload "${{ github.event.release.tag_name }}" build/windows/installer/tide-setup.exe --clobber
+        run: gh release upload "${{ github.event.release.tag_name }}" build/windows/installer/tide-setup.exe "build/windows/tide-${{ steps.version.outputs.version }}-windows-x64.zip" --clobber

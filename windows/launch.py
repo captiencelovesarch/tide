@@ -125,6 +125,9 @@ def _selftest() -> int:
         for d in dirs:
             if not Path(d).is_dir():
                 problems.append(f"bundled dir missing: {d}")
+        from tide import updates
+        print("updates:", "portable copy, a toast links the new version" if updates.portable()
+              else "installed, updates itself" if updates.windows_updates() else "none")
         print("config dir:", config.CONFIG_DIR)
         import tide
         print("version:", tide.__version__)

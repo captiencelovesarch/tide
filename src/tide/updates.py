@@ -137,9 +137,20 @@ UPDATE_DIR = config.CACHE_DIR / "update"
 _pending: Path | None = None
 
 
+PORTABLE_MARK = "portable.txt"
+
+
+def portable() -> bool:
+    """The Windows .zip: a tide.exe with this file next to it. Nothing
+    installed it, so no installer may update it; it gets the same "there's
+    a new version" toast as Linux instead."""
+    return bool(getattr(sys, "frozen", False)) and \
+        (Path(sys.executable).parent / PORTABLE_MARK).is_file()
+
+
 def windows_updates() -> bool:
     """True in the installed Windows build, the only place it applies."""
-    return sys.platform == "win32" and bool(getattr(sys, "frozen", False))
+    return sys.platform == "win32" and bool(getattr(sys, "frozen", False)) and not portable()
 
 
 def _fetch_latest_setup() -> tuple[str, str, int, str] | None:
