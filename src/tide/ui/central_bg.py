@@ -390,6 +390,10 @@ class CentralBg(QWidget):
         self._ink_spans: dict[tuple[int, int, int, int], tuple[float, float]] = {}
         self._ink_label: tuple[float, float, float, float] | None = None
         self._ink_ref: float = contrast.apca_y(self._bg)
+        # Set while something else is drawn over the whole backdrop (the
+        # fullscreen visualizer): it answers ink_range in our place.
+        self._ink_cover = None
+        self._ink_cover_version: int = 0
 
         self._anim = QTimer(self)
         self._anim.setTimerType(Qt.TimerType.PreciseTimer)
@@ -1758,9 +1762,22 @@ class CentralBg(QWidget):
         against, so how far a patch strays from it is what moves an ink."""
         return self._ink_ref
 
+    def set_ink_cover(self, probe) -> None:
+        """Hand the legibility probe to whatever now covers the backdrop:
+        ``probe(rect) -> (darkest, brightest)`` luminance under ``rect``
+        (this widget's coordinates), or None to leave text as the theme
+        drew it. Pass None to take the probe back. Call it again when the
+        cover's answers change."""
+        self._ink_cover = probe
+        self._ink_cover_version += 1
+        self.update()
+
     def ink_version(self) -> int:
         """Moves whenever ink_range answers may have changed. Asking brings
         the grid up to date first, so a memo keyed on it is never stale."""
+        if self._ink_cover is not None:
+            # negative, so it can never match a version the grid gave
+            return -self._ink_cover_version
         self._ink_luma()
         return self._ink_version
 
@@ -1769,6 +1786,8 @@ class CentralBg(QWidget):
         (a QRect in this widget's coordinates), or None when there is no
         backdrop to read: the fill is the theme's flat bg, which the token
         pass in contrast.py already covers."""
+        if self._ink_cover is not None:
+            return self._ink_cover(rect)
         grid = self._ink_luma()
         if grid is None:
             return None

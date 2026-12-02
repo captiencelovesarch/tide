@@ -132,6 +132,15 @@ def companion_backdrop_choices() -> tuple[tuple[str, str], ...]:
     )
 
 
+def fullscreen_visualizer_choices() -> tuple[tuple[str, str], ...]:
+    """Off, then every fullscreen visualizer with what it is."""
+    from . import fs_vis
+    return tuple(
+        (slug, slug if slug == fs_vis.OFF else f"{slug} · {fs_vis.blurb(slug)}")
+        for slug in fs_vis.slugs()
+    )
+
+
 def audio_device_choices() -> tuple[tuple[str, str], ...]:
     """Monitor sources after the "auto" default. Best-effort — a
     machine with no audio server still gets a working picker."""
@@ -1039,6 +1048,15 @@ REGISTRY: tuple[OptionDesc, ...] = (
         per_preset=True, live="apply_fullscreen_setting",
         tooltip="shares the mini's capture consumer; only runs while the "
                 "window is up.",
+    ),
+    OptionDesc(
+        key="fullscreen_visualizer", label="visualizer", kind="choice",
+        tab="windows", section="fullscreen",
+        choices="fullscreen_visualizer_choices",
+        live="apply_fullscreen_setting",
+        tooltip="a moving picture behind the cover and the lyrics, in "
+                "the cover's colours. it takes the backdrop's place. in "
+                "fullscreen, v goes to the next one.",
     ),
 )
 

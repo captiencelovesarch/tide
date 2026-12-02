@@ -17,6 +17,12 @@ envelope arrives through `AmbientController` multi-target, and the words
 are an embedded `LyricsView` with its type scaled up to read from across
 the room.
 
+Behind all of it there can be a visualizer in place of the backdrop
+(ui/fs_vis.py): five scenes drawn by the graphics card in the cover's
+colours, picked from the right-click menu, the [vis] button or the v key
+(shift+v goes back), and remembered. "off" is the window as it was, and
+the widget that draws them is not even made until one is picked.
+
 While the window is up and music is actually playing, tide asks the
 session's screensaver to hold off (org.freedesktop.ScreenSaver over
 D-Bus) — a lean-back display that blanks two minutes into cleaning the
@@ -25,9 +31,11 @@ compositor without the interface just means the usual screen timeout.
 """
 from __future__ import annotations
 
+import math
 import sys
+import time
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QAction, QColor, QFont, QFontMetrics, QGuiApplication, QKeySequence,
     QShortcut,
@@ -37,10 +45,13 @@ from PySide6.QtWidgets import (
     QSizePolicy, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
-from .. import backdrops, glyphs, theming
+from .. import audio_capture, backdrops, contrast, glyphs, theming
 from ..player import PlayState
 from ..queue import Role as QueueRole
-from . import art_cache, legibility, motion as motion_module, scale as _scale, text_fx
+from . import (
+    art_cache, fs_vis, legibility, motion as motion_module, scale as _scale,
+    text_fx,
+)
 from .central_bg import CentralBg
 from .lyrics import LyricsView
 from .mini import _BACKDROP_CHOICES
@@ -49,6 +60,17 @@ from .variants import ThinProgress, make_volume
 from .widgets import AlbumArt, BracketButton
 
 _ZEN_IDLE_MS = 3000
+# The visualizer's name stays up this long after a change.
+_VIS_NOTE_MS = 2600
+# The shared capture can stop under the visualizer (see
+# VisualizerView._check_capture, the same watchdog): how long without a
+# spectrum before it is nudged, and how often.
+_VIS_STALL_S = 2.5
+_VIS_RETRY_S = 3.0
+# A capture that won't start (macos has none) is asked this many times
+# per showing, then left alone: the scenes ride the beat map instead.
+_VIS_RESTARTS = 2
+_VIS_CONSUMER = "fullscreen-vis"
 # Read-from-the-couch multiplier on top of the lyric size step (at the
 # default "large" and normal scale: 20pt lines, 25pt active, 40pt karaoke).
 _LYRICS_FONT_SCALE = 1.25
@@ -218,6 +240,27 @@ class FullscreenPlayer(QWidget):
         self._zen_asleep = False
         self._menu: QMenu | None = None
         self._inhibitor = _IdleInhibitor()
+        # The visualizer behind everything (ui/fs_vis.py). Made the first
+        # time one is picked: a window that never shows one stays exactly
+        # the plain-painted window it was.
+        self._vis = None
+        self._vis_failed = False
+        self._vis_feeding = False
+        self._vis_ink: tuple | None = None
+        # What the picture is told sits on top of it, kept until a
+        # widget moves, resizes, shows or hides.
+        self._vis_boxes: tuple | None = None
+        self._vis_bands_at = 0.0
+        self._vis_retry_at = -math.inf
+        self._vis_restarts = 0
+        self._art_image = None
+        self._vis_watchdog = QTimer(self)
+        self._vis_watchdog.setInterval(1000)
+        self._vis_watchdog.timeout.connect(self._check_vis_capture)
+        self._vis_note_timer = QTimer(self)
+        self._vis_note_timer.setSingleShot(True)
+        self._vis_note_timer.setInterval(_VIS_NOTE_MS)
+        self._vis_note_timer.timeout.connect(self._clear_vis_note)
 
         # ---------- content ----------
         content = QWidget()
@@ -238,14 +281,23 @@ class FullscreenPlayer(QWidget):
         self.exit_btn = BracketButton("exit", "✕")
         self.exit_btn.setIconKey("close")
         self.exit_btn.setToolTip("back to the full window (esc)")
-        for btn in (self.lyrics_btn, self.queue_btn, self.exit_btn):
+        self.vis_btn = BracketButton("vis", "≈")
+        self.vis_btn.setToolTip("next visualizer (v)")
+        for btn in (self.vis_btn, self.lyrics_btn, self.queue_btn,
+                    self.exit_btn):
             btn.setFocusPolicy(Qt.NoFocus)
+        # Says which visualizer just came up, then clears.
+        self._vis_note = QLabel("")
+        self._vis_note.setTextFormat(Qt.PlainText)
+        self._vis_note.setProperty("class", "dim")
         self._top_bar = QWidget()
         self._top_bar.setMouseTracking(True)
         top = QHBoxLayout(self._top_bar)
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(_scale.px(8))
+        top.addWidget(self._vis_note)
         top.addStretch(1)
+        top.addWidget(self.vis_btn)
         top.addWidget(self.lyrics_btn)
         top.addWidget(self.queue_btn)
         top.addSpacing(_scale.px(16))
@@ -428,6 +480,7 @@ class FullscreenPlayer(QWidget):
         self.set_modes(window.queue.shuffle_enabled, window.queue.repeat_mode)
         # Not connected straight to the toggles: clicked(checked) would
         # land its bool in the keyword parameters.
+        self.vis_btn.clicked.connect(self._next_visualizer)
         self.lyrics_btn.clicked.connect(self._on_lyrics_btn)
         self.queue_btn.clicked.connect(self._on_queue_btn)
         self.exit_btn.clicked.connect(self._request_exit)
@@ -473,6 +526,8 @@ class FullscreenPlayer(QWidget):
         QShortcut(QKeySequence("L"), self, self._on_lyrics_btn)
         QShortcut(QKeySequence("Q"), self, self._on_queue_btn)
         QShortcut(QKeySequence("K"), self, self._toggle_karaoke)
+        QShortcut(QKeySequence("V"), self, self._next_visualizer)
+        QShortcut(QKeySequence("Shift+V"), self, self._prev_visualizer)
 
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._on_context_menu)
@@ -501,6 +556,11 @@ class FullscreenPlayer(QWidget):
         if self._pane_anim is not None:
             self._pane_anim.stop()
             self._pane_anim = None
+        # A saved visualizer is made now, before the window is on screen:
+        # adding the first gpu-drawn widget to a window that is already
+        # up makes Qt rebuild that window, which can blink.
+        if not self.isVisible() and self._wants_visualizer():
+            self._ensure_visualizer()
         geo = screen.geometry() if screen is not None else None
         sw = geo.width() if geo is not None else 1920
         sh = geo.height() if geo is not None else 1080
@@ -575,8 +635,11 @@ class FullscreenPlayer(QWidget):
         """Push fullscreen_* settings into the widgets. Called on every
         show and after every context-menu change."""
         s = self._settings()
+        # A visualizer takes the backdrop's place: it covers all of it,
+        # so the backdrop underneath stops drawing and stops pulsing.
+        vis_on = self._sync_visualizer()
         style = self.resolved_backdrop_style()
-        if style == "off":
+        if style == "off" or vis_on:
             self.central_bg.set_enabled(False)
         else:
             self.central_bg.set_style(style)
@@ -590,6 +653,7 @@ class FullscreenPlayer(QWidget):
             ambient.set_mini_active(
                 bool(s.fullscreen_pulse)
                 and style != "off"
+                and not vis_on
                 and self.isVisible()
             )
 
@@ -613,6 +677,7 @@ class FullscreenPlayer(QWidget):
         ambient = getattr(self._window, "_ambient", None)
         if ambient is not None:
             ambient.set_mini_active(False)
+        self._reconcile_visualizer()
         self._reconcile_inhibit()
 
     def closeEvent(self, event) -> None:
@@ -665,6 +730,8 @@ class FullscreenPlayer(QWidget):
     def _on_track_changed(self, track) -> None:
         if not self.isVisible():
             return
+        if self._vis is not None:
+            self._vis.new_song()
         self._apply_track(track, animate=True)
         if self._pane == "lyrics":
             self.lyrics_panel.show_for(track)
@@ -678,10 +745,12 @@ class FullscreenPlayer(QWidget):
             self._raw_title = ""
             self._raw_artist = ""
             self._art_url = None
+            self._art_image = None
             self.title_lbl.setText(theming.styled_case("nothing playing"))
             self.artist_lbl.setText("")
             self.art.setImage(None)
             self.central_bg.set_art(None)
+            self._dress_visualizer()
             self.progress.reset()
             self._update_time(0.0, 0.0)
             return
@@ -694,8 +763,10 @@ class FullscreenPlayer(QWidget):
         url = track.thumbnail or ""
         self._art_url = url or None
         if not url:
+            self._art_image = None
             self.art.setImage(None)
             self.central_bg.set_art(None)
+            self._dress_visualizer()
         else:
             img = art_cache.cache().request(
                 url, lambda image, url=url: self._on_art_ready(url, image)
@@ -709,6 +780,9 @@ class FullscreenPlayer(QWidget):
         self.art.setImage(image)
         # The liquid backdrop melts the cover itself; harmless for the rest.
         self.central_bg.set_art(image)
+        # The visualizer paints in the cover's colours.
+        self._art_image = image
+        self._dress_visualizer()
 
     def _set_label(self, label: QLabel, text: str, kind: str,
                    animate: bool) -> None:
@@ -742,6 +816,7 @@ class FullscreenPlayer(QWidget):
         else:
             self.play_btn.setLabel("play")
             self.play_btn.setGlyph(glyphs.glyph("play"))
+        self._reconcile_visualizer()
         self._reconcile_inhibit()
 
     def _on_position(self, secs: float) -> None:
@@ -781,6 +856,11 @@ class FullscreenPlayer(QWidget):
         if self._raw_artist:
             self._set_label(self.artist_lbl, self._raw_artist,
                             "scramble/fs-artist", False)
+        if self._visualizer_on():
+            # Its fallback colours and the veil behind the controls are
+            # the theme's; so are the numbers the text-colour pass reads.
+            self._theme_visualizer()
+            self._dress_visualizer()
 
     def _apply_text_styles(self) -> None:
         # Big glanceable type, themed by token. Per-widget styles (not
@@ -869,6 +949,257 @@ class FullscreenPlayer(QWidget):
         """AmbientController target hook — the backdrop swells with the
         actual bass envelope, same as the mini and the main surface."""
         self.central_bg.set_pulse(level)
+
+    # ---------- visualizer ----------
+
+    def _visualizer_slug(self) -> str:
+        return fs_vis.normalise(self._settings().fullscreen_visualizer)
+
+    def _wants_visualizer(self) -> bool:
+        return (self._visualizer_slug() != fs_vis.OFF and fs_vis.available()
+                and not self._vis_failed)
+
+    def _visualizer_on(self) -> bool:
+        return self._vis is not None and self._wants_visualizer()
+
+    def _next_visualizer(self) -> None:
+        self._set_visualizer(fs_vis.step(self._visualizer_slug(), 1))
+
+    def _prev_visualizer(self) -> None:
+        self._set_visualizer(fs_vis.step(self._visualizer_slug(), -1))
+
+    def _set_visualizer(self, slug: str) -> None:
+        self._set_setting("fullscreen_visualizer", fs_vis.normalise(slug))
+        self._announce_visualizer()
+
+    def _announce_visualizer(self) -> None:
+        """Name what just came up, where the eye already is when the
+        controls are showing, and bring the controls up to show it."""
+        slug = self._visualizer_slug()
+        if slug == fs_vis.OFF:
+            text = "visualizer off"
+        elif not fs_vis.available():
+            text = "visualizers need qt 6.7 or newer"
+        elif self._vis_failed:
+            text = "this graphics card can't draw visualizers"
+        else:
+            text = f"{slug} · {fs_vis.blurb(slug)}"
+        self._vis_note.setText(theming.styled_case(text))
+        self._vis_note_timer.start()
+        self._zen_wake()
+        if self.isVisible():
+            self._zen_timer.start()
+
+    def _clear_vis_note(self) -> None:
+        self._vis_note.setText("")
+
+    def _ensure_visualizer(self):
+        if self._vis is not None:
+            return self._vis
+        # Made with no parent and then given one. Qt only switches a
+        # window that is already up over to gpu compositing when a widget
+        # it already knows to be gpu-drawn is moved into it; a widget
+        # built straight into the window is seen too early for that, and
+        # then can never draw.
+        vis = fs_vis.FsVisualizer()
+        vis.hide()
+        vis.setParent(self.central_bg)
+        vis.overlay_provider = self._vis_overlay
+        vis.failed.connect(self._on_vis_failed)
+        vis.audio.set_clock_provider(self._beat_clock)
+        feed = audio_capture.feed()
+        feed.bands_updated.connect(self._on_vis_bands)
+        feed.waveform_updated.connect(self._on_vis_wave)
+        feed.pulse_updated.connect(self._on_vis_pulse)
+        self._vis = vis
+        return vis
+
+    def _beat_clock(self):
+        ambient = getattr(self._window, "_ambient", None)
+        return ambient.beat_clock() if ambient is not None else None
+
+    def _sync_visualizer(self) -> bool:
+        """Bring the visualizer in line with the setting. True when one
+        is (now) up and has taken the backdrop's place."""
+        self.vis_btn.setActiveState(self._wants_visualizer())
+        if not self._wants_visualizer():
+            if self._vis is not None:
+                self._vis.stop()
+                self._vis.hide()
+                self.central_bg.set_ink_cover(None)
+            self._reconcile_visualizer()
+            return False
+        vis = self._ensure_visualizer()
+        fresh = not vis.isVisible()
+        vis.set_scene(self._visualizer_slug(), fade=not fresh)
+        vis.set_motion(self._settings().motion or "lite")
+        self._theme_visualizer()
+        self._dress_visualizer(snap=fresh)
+        vis.setGeometry(self.central_bg.rect())
+        # Under the content, over the backdrop's own paint.
+        vis.lower()
+        vis.show()
+        self._reconcile_visualizer()
+        return True
+
+    def _theme_visualizer(self) -> None:
+        """The theme's part: the colour behind the control bars, and what
+        text over the picture is told about its brightness."""
+        theme = theming.manager().current_effective()
+        bg = QColor(theme.token("bg", "#0b0b0b") if theme else "#0b0b0b")
+        if not bg.isValid():
+            bg = QColor("#0b0b0b")
+        self._vis.set_veil(bg)
+        v = fs_vis.VEIL
+        rest = 1.0 - v
+        low = QColor.fromRgbF(bg.redF() * v, bg.greenF() * v, bg.blueF() * v)
+        high = QColor.fromRgbF(bg.redF() * v + rest, bg.greenF() * v + rest,
+                               bg.blueF() * v + rest)
+        cap = QColor.fromRgbF(fs_vis.TEXT_CAP, fs_vis.TEXT_CAP, fs_vis.TEXT_CAP)
+        self._vis_ink = (
+            # behind the control bars: the theme's bg with some picture in it
+            (contrast.apca_y(low), contrast.apca_y(high)),
+            # behind the lyrics and the title: black up to the cap
+            (0.0, contrast.apca_y(cap)),
+        )
+        self.central_bg.set_ink_cover(self._vis_ink_range)
+
+    def _vis_ink_range(self, rect):
+        """CentralBg.ink_range, answered for the visualizer: how dark and
+        how bright the picture can be under ``rect``. The shader holds
+        itself to the same numbers (fs_vis.TEXT_CAP / VEIL)."""
+        if self._vis_ink is None:
+            return None
+        y = rect.center().y()
+        top = self._top_bar.mapTo(self.central_bg, QPoint(0, 0)).y() \
+            + self._top_bar.height()
+        bottom = self._bottom_bar.mapTo(self.central_bg, QPoint(0, 0)).y()
+        return self._vis_ink[0] if (y <= top or y >= bottom) else self._vis_ink[1]
+
+    def _vis_overlay(self):
+        """What sits on top of the picture right now, for its shader:
+        the pane, the title block and the cover as (x0, y0, x1, y1), the
+        two bars' depths, and how visible the bars are."""
+        if self._vis_boxes is not None:
+            return (*self._vis_boxes, float(self._top_eff.opacity()))
+        host = self.central_bg
+
+        def box(*widgets):
+            x0 = y0 = math.inf
+            x1 = y1 = -math.inf
+            for w in widgets:
+                if not w.isVisible() or w.width() <= 0:
+                    continue
+                at = w.mapTo(host, QPoint(0, 0))
+                x0, y0 = min(x0, at.x()), min(y0, at.y())
+                x1, y1 = max(x1, at.x() + w.width()), max(y1, at.y() + w.height())
+            return (x0, y0, x1, y1) if x1 > x0 else None
+
+        pane = None
+        if self._lyrics_host.isVisible() and self._lyrics_host.width() > 8:
+            pane = box(self.lyrics_panel, self.queue_view)
+        top = self._top_bar.mapTo(host, QPoint(0, 0)).y() + self._top_bar.height()
+        bottom = host.height() - self._bottom_bar.mapTo(host, QPoint(0, 0)).y()
+        self._vis_boxes = (
+            (pane, box(self.title_lbl, self.artist_lbl), box(self.art)),
+            float(top), float(bottom))
+        return (*self._vis_boxes, float(self._top_eff.opacity()))
+
+    def _dress_visualizer(self, snap: bool = False) -> None:
+        """Colours: the cover's, or the theme's accents when there is no
+        cover or it is grey."""
+        if self._vis is None:
+            return
+        theme = theming.manager().current_effective()
+        accent = QColor(theme.token("accent", "#d4b95e") if theme else "#d4b95e")
+        alt = QColor(theme.token("accent_alt", "") if theme else "")
+        if not accent.isValid():
+            accent = QColor("#d4b95e")
+        if not alt.isValid():
+            alt = accent.lighter(135)
+        self._vis.set_art(self._art_image, (accent, alt), snap=snap)
+
+    def _reconcile_visualizer(self) -> None:
+        """Hold the capture and the beat clock only while a visualizer is
+        on screen, and run its frames only while music plays."""
+        on = self._visualizer_on() and self.isVisible()
+        feed = audio_capture.feed()
+        if on and not self._vis_feeding:
+            source = getattr(self._settings(), "audio_device", "") or None
+            feed.add_consumer(_VIS_CONSUMER, source=source)
+            self._vis_feeding = True
+            self._vis_bands_at = time.monotonic()
+            self._vis_retry_at = self._vis_bands_at
+            self._vis_restarts = 0
+        elif not on and self._vis_feeding:
+            feed.remove_consumer(_VIS_CONSUMER)
+            self._vis_feeding = False
+        ambient = getattr(self._window, "_ambient", None)
+        if ambient is not None and hasattr(ambient, "set_watching"):
+            ambient.set_watching(_VIS_CONSUMER, on)
+        try:
+            playing = self._window.player.state == PlayState.PLAYING
+        except Exception:
+            playing = False
+        if self._vis is not None:
+            self._vis.set_running(on and playing)
+        if on and playing:
+            if not self._vis_watchdog.isActive():
+                self._vis_bands_at = time.monotonic()
+                self._vis_watchdog.start()
+        else:
+            self._vis_watchdog.stop()
+
+    def _check_vis_capture(self) -> None:
+        """Once a second while a visualizer plays: restart a capture that
+        stopped, nudge one that has gone quiet. With no capture at all
+        the scenes carry on from the beat map."""
+        if not self._vis_feeding:
+            return
+        now = time.monotonic()
+        feed = audio_capture.feed()
+        if not feed.running:
+            if (now - self._vis_retry_at >= _VIS_RETRY_S
+                    and self._vis_restarts < _VIS_RESTARTS):
+                self._vis_restarts += 1
+                self._vis_retry_at = now
+                self._vis_bands_at = now
+                source = getattr(self._settings(), "audio_device", "") or None
+                feed.add_consumer(_VIS_CONSUMER, source=source)
+            return
+        if (now - self._vis_bands_at >= _VIS_STALL_S
+                and now - self._vis_retry_at >= _VIS_RETRY_S):
+            self._vis_retry_at = now
+            self._vis_bands_at = now
+            try:
+                feed.retarget()
+            except Exception:
+                pass
+
+    def _on_vis_bands(self, bands) -> None:
+        if self._vis_feeding:
+            now = time.monotonic()
+            self._vis_bands_at = now
+            self._vis.audio.push_bands(bands, now)
+
+    def _on_vis_wave(self, wave) -> None:
+        if self._vis_feeding:
+            self._vis.audio.push_wave(wave, time.monotonic())
+
+    def _on_vis_pulse(self, level: float) -> None:
+        if self._vis_feeding:
+            self._vis.audio.push_pulse(level, time.monotonic())
+
+    def _on_vis_failed(self, _why: str) -> None:
+        """The card (or its driver) can't draw it. Carry on as if it were
+        off, keep the saved choice, and say so once."""
+        self._vis_failed = True
+        # Not from inside the widget's own paint.
+        QTimer.singleShot(0, self._after_vis_failed)
+
+    def _after_vis_failed(self) -> None:
+        self.apply_settings()
+        self._announce_visualizer()
 
     # ---------- side panes (lyrics / queue) ----------
 
@@ -992,6 +1323,12 @@ class FullscreenPlayer(QWidget):
             w.setMouseTracking(True)
 
     def eventFilter(self, obj, event) -> bool:
+        kind = event.type()
+        if kind in (QEvent.Resize, QEvent.Move, QEvent.Show, QEvent.Hide):
+            self._vis_boxes = None
+            if (kind == QEvent.Resize and obj is self.central_bg
+                    and self._vis is not None):
+                self._vis.setGeometry(self.central_bg.rect())
         if event.type() in (QEvent.MouseMove, QEvent.Enter,
                             QEvent.MouseButtonPress, QEvent.Wheel,
                             QEvent.HoverMove):
@@ -1089,6 +1426,26 @@ class FullscreenPlayer(QWidget):
                 self._set_setting("fullscreen_backdrop_style", slug)
             )
             backdrop.addAction(act)
+
+        vis_menu = menu.addMenu(theming.styled_case("visualizer"))
+        vis_menu.setToolTipsVisible(True)
+        current_vis = self._visualizer_slug()
+        can_draw = fs_vis.available() and not self._vis_failed
+        for slug in fs_vis.slugs():
+            act = QAction(theming.styled_case(slug), vis_menu)
+            act.setCheckable(True)
+            act.setChecked(slug == current_vis)
+            act.setToolTip(theming.styled_case(fs_vis.blurb(slug)))
+            act.setEnabled(can_draw or slug == fs_vis.OFF)
+            act.triggered.connect(
+                lambda _checked=False, slug=slug: self._set_visualizer(slug)
+            )
+            vis_menu.addAction(act)
+        vis_menu.addSeparator()
+        nxt = QAction(theming.styled_case("next (v)"), vis_menu)
+        nxt.setEnabled(can_draw)
+        nxt.triggered.connect(lambda _checked=False: self._next_visualizer())
+        vis_menu.addAction(nxt)
 
         menu.addSeparator()
         lyr = QAction(theming.styled_case("lyrics pane"), menu)
