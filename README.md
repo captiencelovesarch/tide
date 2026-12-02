@@ -17,7 +17,7 @@
 yay -S tide
 ```
 
-first launch signs you into youtube music through the browser you already use. that's the setup.
+not on arch? see [install](#install). first launch signs you into youtube music in a small window of its own, or through the browser you already use. that's the setup.
 
 ## your youtube music, all of it
 
@@ -92,10 +92,33 @@ youtube music is the main thing, and all a fresh tide plays. these go in the sam
 | subsonic / navidrome | built in | search, playlists, albums, artists |
 | spotify | built in | search and library only. playback is broken upstream ([why](#spotify)) |
 
-<details>
-<summary><b>other distros</b></summary>
+## install
 
-there's no package outside the AUR yet. from a checkout:
+### linux
+
+| distro | get | install |
+|---|---|---|
+| arch, manjaro, endeavouros | the AUR | `yay -S tide` |
+| ubuntu, debian, mint, pop!_os | the `.deb` from the [latest release](https://github.com/captiencelovesarch/tide/releases/latest) | open it, or `sudo apt install ./tide_*.deb` |
+| fedora, opensuse | the `.rpm` from the [latest release](https://github.com/captiencelovesarch/tide/releases/latest) | open it, or `sudo dnf install ./tide-*.rpm` |
+| anything else | the `.AppImage` from the [latest release](https://github.com/captiencelovesarch/tide/releases/latest) | `chmod +x tide-*.AppImage`, then run it |
+
+the `.deb`, `.rpm` and AppImage carry their own copy of everything tide runs on, so they work on ubuntu 22.04, debian 12, fedora 41 and anything newer. there's also a `.tar.zst` of the same thing: unpack it anywhere and run `tide/tide`.
+
+the sign-in window uses your system's webkitgtk. the `.deb` and `.rpm` bring it along. with the AppImage, install `webkit2gtk-4.1` and python's gtk bindings (`python3-gi` / `python3-gobject`) if it's missing, or sign in through your browser instead.
+
+### windows
+
+coming with tide 4.
+
+### macos
+
+coming with tide 4.
+
+<details>
+<summary><b>from source</b></summary>
+
+from a checkout:
 
 ```sh
 git clone https://github.com/captiencelovesarch/tide.git
@@ -103,14 +126,16 @@ cd tide
 PYTHONPATH=src python -m tide
 ```
 
-needs python 3.12+, PySide6, mpv + python-mpv, ytmusicapi, yt-dlp, mutagen, cryptography, numpy and spotipy. the visualizer wants `parec` from pipewire-pulse. a flatpak manifest lives in [`flatpak/`](flatpak/) if you want to build one.
+needs python 3.12+, PySide6, mpv + python-mpv, ytmusicapi, yt-dlp, mutagen, cryptography, numpy, spotipy and pywebview (with webkitgtk and python's gtk bindings for the sign-in window). the visualizer wants `parec` from pipewire-pulse. a flatpak manifest lives in [`flatpak/`](flatpak/) if you want to build one.
 
 </details>
 
 <details>
 <summary><b>how sign-in works</b></summary>
 
-google doesn't let outside apps log into youtube music, so tide borrows the session from your browser. it reads the cookies through yt-dlp (chromium, helium, chrome, brave, vivaldi, edge, opera, whale, firefox) with your keyring's permission, and keeps the session fresh while it runs. if google ends it anyway, tide tells you and re-imports in one click. the cookies never leave your machine.
+google doesn't let outside apps log into youtube music the usual way. so tide opens google's own sign-in page in a small window, keeps the session that comes out of it, and closes the window. nothing of that window stays behind.
+
+or it borrows the session from your browser instead. it reads the cookies through yt-dlp (chromium, helium, chrome, brave, vivaldi, edge, opera, whale, firefox) with your keyring's permission, and keeps the session fresh while it runs. if google ends it anyway, tide tells you and re-imports in one click. the cookies never leave your machine.
 
 </details>
 
