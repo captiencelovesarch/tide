@@ -23,11 +23,10 @@ nothing here has been seen on a real screen or touched with a real mouse.
   through the cocoa plugin, calls the Now Playing framework once, and
   starts the sign-in window's process, which loads tide's first page in
   WKWebView, runs a script there and checks the Safari user agent.
-- CI builds two .dmg files, Apple Silicon (on macOS 14) and Intel (on
-  macOS 15), mounts each, copies the app out like a person would and runs
+- CI builds two .dmg files, Apple Silicon and Intel, both on macOS 15, mounts each, copies the app out like a person would and runs
   the self test on that copy.
 - Homebrew's libraries are built for the macOS they were built on, so the
-  Apple Silicon build needs macOS 14 or newer and the Intel one macOS 15.
+  .dmg files need macOS 15 or newer (GitHub has no older Mac runners).
   The app's Info.plist says so, and an older Mac gets a clear "needs a
   newer macOS" instead of a crash.
 

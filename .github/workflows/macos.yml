@@ -26,7 +26,7 @@ jobs:
         include:
           # Homebrew's libraries are built for the runner's macOS, so that
           # is the oldest macOS each .dmg runs on
-          - { runner: macos-14, arch: arm64, min: "14.0" }
+          - { runner: macos-15, arch: arm64, min: "15.0" }
           - { runner: macos-15-intel, arch: x86_64, min: "15.0" }
     runs-on: ${{ matrix.runner }}
     env:
@@ -69,6 +69,12 @@ jobs:
       # an ad-hoc signature: it satisfies the CPU, not Gatekeeper.
       - name: Sign ad hoc
         run: |
+          # a link to something the spec left out would stop codesign
+          broken="$(find build/mac/dist/tide.app -type l ! -exec test -e {} \; -print)"
+          if [ -n "$broken" ]; then
+            echo "links to nothing, removed:"; echo "$broken"
+            find build/mac/dist/tide.app -type l ! -exec test -e {} \; -delete
+          fi
           codesign --force --deep --sign - build/mac/dist/tide.app
           codesign --verify --deep --strict --verbose=2 build/mac/dist/tide.app
           du -sh build/mac/dist/tide.app

@@ -132,7 +132,7 @@ app = BUNDLE(
         "NSHumanReadableCopyright": "GPL-3.0-or-later",
         # Homebrew's libraries are built for the macOS of the machine that
         # built them, so the app asks for at least that one
-        "LSMinimumSystemVersion": os.environ.get("TIDE_MAC_MIN", "14.0"),
+        "LSMinimumSystemVersion": os.environ.get("TIDE_MAC_MIN", "15.0"),
         # voice search (a store plugin) records through ffmpeg
         "NSMicrophoneUsageDescription": "tide listens only while you hold the voice search key.",
     },
