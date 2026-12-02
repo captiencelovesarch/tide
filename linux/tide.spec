@@ -98,9 +98,10 @@ SYSTEM = re.compile(
     # and what those system libraries themselves link: a bundled copy from
     # ubuntu 22.04 would be found first and be too old for a newer system's
     # glib, freetype or systemd (fedora 43: libmount `MOUNT_2_40' not found)
+    # (libbz2, liblz4 and libbsd stay in: fedora names bz2 differently, and
+    # a minimal arch or opensuse has no lz4 or libbsd at all)
     r"libmount|libblkid|libuuid|libselinux|libsepol|libpcre|libffi|libbrotli|libpng16|"
-    r"libbz2|libgraphite2|liblzma|libzstd|liblz4|libcap\.|libgcrypt|libgpg-error|"
-    r"libbsd|libmd\.)")
+    r"libgraphite2|liblzma|libzstd|libcap\.|libgcrypt|libgpg-error)")
 # Everything else libmpv pulls in (cairo, pango, jack, the X11 extensions...)
 # rides along: a first try left those to the system too, and libmpv
 # wouldn't load on debian, ubuntu, arch or opensuse.
