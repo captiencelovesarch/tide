@@ -12,8 +12,7 @@ Steps:
      (ui.chooser.PersonalityPane) in compact form
   3. Theme — grid of themes filtered to the chosen aesthetic
   4. Sign in — youtube music sign-in (ui.wizard.SignInDialog), then the
-     optional extras: the extra-sources and local-files store plugins and
-     a subsonic server
+     optional extras: the extra-sources and local-files store plugins
   5. Feel — adaptive accent toggle + motion intensity + ui scale
   6. Integrations — discord presence, optional
   7. All set — summary + launch button
@@ -71,19 +70,11 @@ class OnboardingResult:
     # the UI to a fallback source until they enable one).
     sources_enabled: dict[str, bool] = field(default_factory=lambda: {
         "ytmusic": False, "soundcloud": False, "bandcamp": False,
-        "mixcloud": False, "local": False, "spotify": False, "subsonic": False,
+        "mixcloud": False, "local": False,
     })
     active_source: str = "soundcloud"
     yt_authed: bool = False
-    spotify_authed: bool = False
-    subsonic_authed: bool = False
     local_dir: str = ""
-    # Subsonic creds the user entered during setup. Empty strings mean
-    # the user toggled the source off or never opened the [set up] flow.
-    subsonic_url: str = ""
-    subsonic_user: str = ""
-    subsonic_pass: str = ""
-    subsonic_auth_style: str = "salt"
     adaptive_accent: bool = True
     adaptive_background: bool = True
     motion: str = "lite"
@@ -591,13 +582,10 @@ class _SourcesStep(_Step):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._enabled: dict[str, bool] = {
-            "ytmusic": False, "extra": False, "local": False, "subsonic": False,
+            "ytmusic": False, "extra": False, "local": False,
         }
         self._yt_authed = False
-        self._spotify_authed = False
-        self._subsonic_authed = False
         self._local_dir = ""
-        self._subsonic_cfg = None  # SubsonicConfig once the user [save]s setup
 
         prompt = QLabel("sign in to youtube music")
         f = QFont(prompt.font())
@@ -632,17 +620,15 @@ class _SourcesStep(_Step):
         more_sub.setProperty("class", "dim")
         more_sub.setWordWrap(True)
 
-        # the store plugins and subsonic (built in) as optional extras;
-        # "extra" stands for soundcloud, bandcamp and mixcloud together,
-        # which is one plugin (see apply_to)
+        # the store plugins as optional extras; "extra" is the extra
+        # sources plugin (see apply_to). its server and spotify get set up
+        # in the source panel once it's in
         self._cards: dict[str, _SourceCard] = {
             "extra": _SourceCard("extra", "extra sources",
-                "soundcloud, bandcamp and mixcloud", needs_setup=False),
+                "soundcloud, bandcamp, mixcloud, your subsonic or navidrome "
+                "server, spotify", needs_setup=False),
             "local": _SourceCard("local", "local files",
                 "the music on your computer · needs a music folder",
-                needs_setup=True),
-            "subsonic": _SourceCard("subsonic", "your own server",
-                "subsonic or navidrome · needs the server address and a login",
                 needs_setup=True),
         }
         # Nothing arrives pre-checked (see OnboardingResult.sources_enabled).
@@ -654,7 +640,7 @@ class _SourcesStep(_Step):
         cards_col.setSpacing(8)
         cards_col.addWidget(more)
         cards_col.addWidget(more_sub)
-        for k in ("extra", "local", "subsonic"):
+        for k in ("extra", "local"):
             cards_col.addWidget(self._cards[k])
         cards_col.addStretch(1)
 
@@ -710,23 +696,6 @@ class _SourcesStep(_Step):
                 self._enabled["ytmusic"] = True
                 self._signin_status.setText("✓ signed in")
                 self._signin_btn.setLabel("sign in again")
-        elif key == "subsonic":
-            from .subsonic_signin import SubsonicSignInDialog
-            dlg = SubsonicSignInDialog(self, initial=self._subsonic_cfg)
-            try:
-                accepted = dlg.exec() == QDialog.DialogCode.Accepted
-                cfg = dlg.result_config() if accepted else None
-            finally:
-                dlg.deleteLater()
-            if accepted and cfg is not None and cfg.is_complete():
-                self._subsonic_cfg = cfg
-                self._subsonic_authed = True
-                # Short hostname label for the card status line.
-                from urllib.parse import urlparse
-                host = urlparse(cfg.url).hostname or cfg.url
-                self._cards["subsonic"].setSetupDone(True, f"✓ {host}")
-            else:
-                self._uncheck_cancelled("subsonic")
         elif key == "local":
             home = str(Path.home())
             chosen = QFileDialog.getExistingDirectory(
@@ -770,8 +739,6 @@ class _SourcesStep(_Step):
         # its setup hasn't completed.
         if self._enabled.get("ytmusic") and not self._yt_authed:
             return False
-        if self._enabled.get("subsonic") and not self._subsonic_authed:
-            return False
         if self._enabled.get("local") and not self._local_dir:
             return False
         return True
@@ -782,21 +749,12 @@ class _SourcesStep(_Step):
             "ytmusic": self._enabled.get("ytmusic", False),
             "soundcloud": extra, "bandcamp": extra, "mixcloud": extra,
             "local": self._enabled.get("local", False),
-            "spotify": False,
-            "subsonic": self._enabled.get("subsonic", False),
         }
         result.yt_authed = self._yt_authed
-        result.spotify_authed = self._spotify_authed
-        result.subsonic_authed = self._subsonic_authed
         result.local_dir = self._local_dir
-        if self._subsonic_cfg is not None:
-            result.subsonic_url = self._subsonic_cfg.url
-            result.subsonic_user = self._subsonic_cfg.user
-            result.subsonic_pass = self._subsonic_cfg.password
-            result.subsonic_auth_style = self._subsonic_cfg.auth_style
         # The default active source: youtube music when signed in, else
         # the first extra picked.
-        order = ["ytmusic", "subsonic", "soundcloud", "bandcamp", "mixcloud", "local"]
+        order = ["ytmusic", "soundcloud", "bandcamp", "mixcloud", "local"]
         for k in order:
             if result.sources_enabled.get(k):
                 result.active_source = k
@@ -1085,7 +1043,7 @@ class _AllSetStep(_Step):
     def on_enter(self, result: OnboardingResult) -> None:
         names = {"ytmusic": "youtube music", "soundcloud": "extra sources",
                  "bandcamp": "extra sources", "mixcloud": "extra sources",
-                 "local": "local files", "subsonic": "your server"}
+                 "local": "local files"}
         enabled = list(dict.fromkeys(names.get(k, k) for k, v in
                                      result.sources_enabled.items() if v))
         srcs = " · ".join(enabled) if enabled else "not signed in yet (sign in from settings)"

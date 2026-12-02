@@ -3,8 +3,8 @@
 Lists every registered MusicSource as a row. Each row shows: status dot
 (connected / not configured / disabled), name, brief status string, a
 gear button for per-source settings, an enable checkbox, and a "make
-active" radio. Disabled sources fade. Disabled-on-this-version sources
-(spotify, apple — v1.2.1, v1.2.2) are shown as ghost placeholders.
+active" radio. Disabled sources fade. youtube music is the one built in;
+the rest come from store plugins and show here while those run.
 
 Switching the active source emits ``active_changed`` on the registry, which
 the window listens to so Search / Library / Explore retarget.
@@ -286,6 +286,7 @@ class SourcePanel(QWidget):
         rows_col.setContentsMargins(0, 0, 0, 0)
         rows_col.setSpacing(8)
         self._rows_col = rows_col
+        self._probed: set[str] = set()     # sources that had their first probe
         self._build_rows()
         # sources from plugins come and go while tide runs
         reg = source_registry()
@@ -307,10 +308,9 @@ class SourcePanel(QWidget):
         col.addWidget(self.federate_box)
         col.addWidget(scroll, stretch=1)
         self.setLayout(col)
-        # Fire deferred reachability probes for sources whose
-        # status depends on a network round-trip (currently Subsonic). The
-        # source's is_authenticated() is now cheap so the row mounts
-        # instantly with the dot in "unknown" state; the probe runs on a
+        # Fire deferred probes for sources whose status depends on a
+        # network round-trip (a plugin's server or account). The row mounts
+        # at once with the dot in "unknown" state; the probe runs on a
         # background worker and we refresh statuses once it lands.
         QTimer.singleShot(0, self._probe_async_sources)
 
@@ -334,9 +334,8 @@ class SourcePanel(QWidget):
             row.activate_requested.connect(self._on_row_activate)
             row.gear_clicked.connect(self._on_row_gear)
             col.addWidget(row)
-        # Future-source placeholder. Spotify used to be a placeholder
-        # here too — in v1.2.1 it became a real (registered, but shelved)
-        # source so the row above renders it directly via _SourceRow.
+        # a plugin's source that just arrived gets its first probe
+        QTimer.singleShot(0, lambda: self._probe_async_sources(new_only=True))
         col.addWidget(_PlaceholderRow("apple music", "shelved"))
         # what the store has for more (local files, soundcloud...)
         col.addWidget(_PlaceholderRow("more sources", "in the plugin store"))
@@ -363,25 +362,32 @@ class SourcePanel(QWidget):
 
     def _on_row_enable(self, slug: str, enabled: bool) -> None:
         self._ui_sound("toggle_on" if enabled else "toggle_off")
-        # Any path that opens a modal (Spotify confirm, Subsonic connect form)
-        # MUST defer past this toggled emission — opening a QDialog inside a
+        # Any path that opens a modal (a source's before_enable: a warning,
+        # a server form) MUST defer past this toggled emission — opening a QDialog inside a
         # QCheckBox's signal segfaults on PySide6 + py3.14 (the crash the
         # onboarding code already guards against). The checkbox is visually ON
         # for one event-loop tick; the deferred gate rolls it back if the user
         # declines. See [[feedback-pyside-modal]].
-        if slug == "spotify" and enabled:
-            QTimer.singleShot(0, lambda: self._gate_enable(slug, self._confirm_spotify))
-            return
-        # Subsonic needs a server URL + credentials before it's useful; toggling
-        # it on with empty config opens the connect dialog.
-        if slug == "subsonic" and enabled and not self._subsonic_configured():
-            QTimer.singleShot(0, lambda: self._gate_enable(slug, self._run_subsonic_setup))
+        gate = self._before_enable(slug)
+        if enabled and gate is not None:
+            QTimer.singleShot(0, lambda: self._gate_enable(slug, gate))
             return
         self._commit_enable(slug, enabled)
 
-    def _confirm_spotify(self) -> bool:
-        from .spotify_signin import confirm_spotify_enable
-        return bool(confirm_spotify_enable(self))
+    def _before_enable(self, slug: str):
+        """the source's own check before it goes on (MusicSource.before_enable),
+        as a no-argument gate, or None."""
+        source = source_registry().get(slug)
+        fn = getattr(source, "before_enable", None) if source is not None else None
+        if not callable(fn):
+            return None
+
+        def gate() -> bool:
+            try:
+                return bool(fn(self))
+            except Exception:
+                return False
+        return gate
 
     def _gate_enable(self, slug: str, gate) -> None:
         """Run a (possibly modal) confirmation ``gate`` for enabling ``slug``,
@@ -406,16 +412,13 @@ class SourcePanel(QWidget):
 
     def _on_row_activate(self, slug: str) -> None:
         reg = source_registry()
-        # Make-active also enables; gate Spotify/Subsonic behind their setup
-        # modals. Same defer-out-of-the-toggle rule as _on_row_enable — the
-        # radio is visually selected for one tick and rolled back on cancel.
-        if slug == "spotify" and not reg.is_enabled(slug):
-            QTimer.singleShot(0, lambda: self._gate_activate(slug, self._confirm_spotify))
-            return
-        # Same gate for Subsonic — make-active implies enable, but if
-        # the source isn't configured there's nothing to make active.
-        if slug == "subsonic" and not self._subsonic_configured():
-            QTimer.singleShot(0, lambda: self._gate_activate(slug, self._run_subsonic_setup))
+        # Make-active also enables, so a switched-off source asks its
+        # before_enable first. Same defer-out-of-the-toggle rule as
+        # _on_row_enable — the radio is visually selected for one tick and
+        # rolled back on cancel.
+        gate = self._before_enable(slug) if not reg.is_enabled(slug) else None
+        if gate is not None:
+            QTimer.singleShot(0, lambda: self._gate_activate(slug, gate))
             return
         self._commit_activate(slug)
 
@@ -455,20 +458,20 @@ class SourcePanel(QWidget):
         QTimer.singleShot(0, lambda: self._do_row_gear(slug))
 
     def _do_row_gear(self, slug: str) -> None:
-        if slug == "subsonic":
-            self._run_subsonic_setup()
-            return
         reg = source_registry()
         source = reg.get(slug)
         if source is None:
             return
-        # a plugin's source can bring its own setup (local files: the folder)
+        # a plugin's source can bring its own setup (local files: the
+        # folder, a server's address and login)
         configure = getattr(source, "configure", None)
         if callable(configure):
             configure(self)
             row = self._rows.get(slug)
             if row is not None:
                 row.refresh_status()
+                row._refresh_dot(reg.is_enabled(slug))
+            self._probe_async_sources(only={slug})
             return
         dlg = _GenericSourceDialog(source, self)
         dlg.sign_out_requested.connect(self._sign_out_source)
@@ -515,8 +518,8 @@ class SourcePanel(QWidget):
         try:
             ok = bool(source.begin_auth(self))
         except NotSupportedError:
-            # Bespoke-flow sources (Spotify OAuth, Subsonic server form)
-            # sign in from their gear dialog rather than a generic
+            # sources with their own setup (a server form) sign in from
+            # their gear dialog rather than a generic
             # begin_auth — open that instead so the session-expired
             # toast's [sign in] still lands somewhere useful.
             self._do_row_gear(slug)
@@ -534,30 +537,31 @@ class SourcePanel(QWidget):
             row._refresh_dot(reg.is_enabled(slug))
         return ok
 
-    # ---------- subsonic ----------
+    # ---------- probes ----------
 
-    def _probe_async_sources(self) -> None:
+    def _probe_async_sources(self, new_only: bool = False, only: set | None = None) -> None:
         """Kick off non-blocking probes for sources whose status line
-        depends on a network call — Subsonic's ping and Spotify's /me
-        profile — so status_text() itself stays free of blocking I/O on
-        the GUI thread."""
+        depends on a network call (MusicSource.probe(): a server's ping, an
+        account's profile), so status_text() itself stays free of blocking
+        I/O on the GUI thread. Only switched-on sources that are set up get
+        one: a probe can refresh a sign-in, and a dead one raises the
+        "session expired" toast."""
         reg = source_registry()
+        probed = self._probed
         jobs: list[tuple[str, object]] = []
-
-        sub = reg.get("subsonic")
-        if sub is not None and self._subsonic_configured():
-            jobs.append(("subsonic", sub))
-        # Only probe Spotify when it's actually enabled: the probe's /me
-        # fetch refreshes the stored token, and a revoked grant then raised
-        # the "spotify: token expired" toast at every launch — even for
-        # users who had the source switched off.
-        sp = reg.get("spotify")
-        if sp is not None and hasattr(sp, "probe") and reg.is_enabled("spotify"):
+        for source in reg.all():
+            slug = source.slug
+            if not callable(getattr(source, "probe", None)) or not reg.is_enabled(slug):
+                continue
+            if (only is not None and slug not in only) or (new_only and slug in probed):
+                continue
             try:
-                if sp.is_authenticated():
-                    jobs.append(("spotify", sp))
+                if not source.is_authenticated():
+                    continue
             except Exception:
-                pass
+                continue
+            probed.add(slug)
+            jobs.append((slug, source))
         if not jobs:
             return
 
@@ -590,65 +594,6 @@ class SourcePanel(QWidget):
         if row is not None:
             row._refresh_dot(source_registry().is_enabled(slug))
 
-    def _subsonic_configured(self) -> bool:
-        s = self._settings
-        return bool(s.subsonic_url and s.subsonic_user and s.subsonic_pass)
-
-    def _run_subsonic_setup(self) -> bool:
-        """Open the Subsonic connect dialog seeded with the current
-        settings. On save, persist + reconfigure the live source. Returns
-        True iff the user accepted with a complete config.
-
-        Deferred via QTimer.singleShot per the PySide6 + Python 3.14
-        modal-from-click crash pattern documented elsewhere in this file
-        (and observed first on the onboarding wizard) — but here we're
-        invoked from a button click higher up the stack, not directly
-        from a checkbox toggled emission, so we exec() inline and rely on
-        the explicit deleteLater() to drain the dialog's QWidget tree.
-        """
-        from .subsonic_signin import SubsonicSignInDialog
-        from ..sources.subsonic import SubsonicConfig, SubsonicSource
-
-        s = self._settings
-        seed = SubsonicConfig(
-            url=s.subsonic_url, user=s.subsonic_user,
-            password=s.subsonic_pass,
-            auth_style=s.subsonic_auth_style or "salt",
-        )
-        dlg = SubsonicSignInDialog(self, initial=seed)
-        try:
-            accepted = dlg.exec() == QDialog.DialogCode.Accepted
-            cfg = dlg.result_config() if accepted else None
-        finally:
-            dlg.deleteLater()
-        if not accepted or cfg is None or not cfg.is_complete():
-            return False
-
-        # Persist the entered credentials.
-        s.subsonic_url = cfg.url
-        s.subsonic_user = cfg.user
-        s.subsonic_pass = cfg.password
-        s.subsonic_auth_style = cfg.auth_style
-
-        reg = source_registry()
-        source = reg.get("subsonic")
-        if isinstance(source, SubsonicSource):
-            source.set_config(cfg)
-        else:
-            # No source registered yet (e.g. app booted with empty config
-            # and never instantiated one) — wire one up now.
-            reg.register(SubsonicSource(cfg), enabled=False)
-
-        row = self._rows.get("subsonic")
-        if row is not None:
-            row.refresh_status()
-            row._refresh_dot(reg.is_enabled("subsonic"))
-        self.settings_changed.emit()
-        # Kick off a fresh probe so the dot + status line settle to the
-        # post-save state without waiting for the next panel refresh.
-        self._probe_async_sources()
-        return True
-
     def refresh_statuses(self) -> None:
         for row in self._rows.values():
             row.refresh_status()
@@ -664,7 +609,5 @@ class SourcePanel(QWidget):
         self.federate_box.blockSignals(True)
         self.federate_box.setChecked(bool(settings.federated_search))
         self.federate_box.blockSignals(False)
-        # The pre-bind probe ran against the placeholder Settings (empty
-        # subsonic creds) so it short-circuited. Now that the real
-        # settings are in, schedule a fresh probe for the real config.
+        # the real settings can switch on sources the first probe skipped
         QTimer.singleShot(0, self._probe_async_sources)

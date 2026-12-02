@@ -14,10 +14,18 @@ for the integrations a new user picks.
 
 Each feature is looked at once: after that it's on the ``done`` list, so
 uninstalling the plugin later sticks.
+
+tide 4 moved spotify and subsonic / navidrome into the extra sources
+plugin. Those don't install on their own: a sign-in is something to say
+yes to, so someone who had either set up gets one prompt with an
+[install] button (the ``offer`` list), and their server, spotify knobs,
+spotify sign-in and librespot pairing wait in the plugin's own folders
+for it.
 """
 from __future__ import annotations
 
 import logging
+import shutil
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +44,17 @@ class Moved:
     used: Callable[[dict], bool]
     # old settings key -> the plugin's setting key
     keys: dict[str, str]
+    # the done-list name, when one plugin takes features in two moves
+    key: str = ""
+    # ask before installing (a prompt with a button) instead of installing
+    ask: bool = False
+    # copies files the feature kept outside settings.toml (a sign-in) to
+    # the plugin's data and cache folders: carry(data_dir, cache_dir)
+    carry: Callable[[Path, Path], None] | None = None
+
+    @property
+    def done_key(self) -> str:
+        return self.key or self.slug
 
 
 def _customised(raw: dict) -> bool:
@@ -76,6 +95,39 @@ def _source_on(*slugs: str, needs: str = "") -> Callable[[dict], bool]:
     return used
 
 
+def _legacy_spotify() -> tuple[Path, Path]:
+    """where tide 3 kept the spotify sign-in and librespot's pairing."""
+    return config.signin_dir() / "spotify.json", config.CACHE_DIR / "librespot"
+
+
+def _servers_used(raw: dict) -> bool:
+    """a subsonic / navidrome server filled in, or a spotify sign-in."""
+    if all(str(raw.get(k, "") or "").strip()
+           for k in ("subsonic_url", "subsonic_user", "subsonic_pass")):
+        return True
+    return _legacy_spotify()[0].is_file()
+
+
+def _copy_private(src: Path, dest: Path) -> None:
+    if dest.exists() or not src.is_file():
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        dest.parent.chmod(0o700)
+    except OSError:
+        pass
+    shutil.copyfile(src, dest)
+    dest.chmod(0o600)
+
+
+def _carry_spotify(data_dir: Path, cache_dir: Path) -> None:
+    """the sign-in and librespot's pairing, copied (tide 3's copies stay
+    put, so going back to tide 3 still works)."""
+    signin, librespot = _legacy_spotify()
+    _copy_private(signin, data_dir / "spotify.json")
+    _copy_private(librespot / "credentials.json", cache_dir / "librespot" / "credentials.json")
+
+
 MOVED: tuple[Moved, ...] = (
     Moved("extra-sources", "extra sources", _source_on("soundcloud", "bandcamp", "mixcloud"), {}),
     Moved("powertools", "tide powertools", _customised, {}),
@@ -95,14 +147,30 @@ MOVED: tuple[Moved, ...] = (
         "local_music_dir": "folder",
         "local_auto_index": "watch",
     }),
+    # tide 4: spotify and your own server join soundcloud & co.
+    Moved("extra-sources", "extra sources", _servers_used, {
+        "subsonic_url": "subsonic_url",
+        "subsonic_user": "subsonic_user",
+        "subsonic_pass": "subsonic_pass",
+        "subsonic_auth_style": "subsonic_auth_style",
+        "spotify_bitrate": "spotify_bitrate",
+        "spotify_audio_device": "spotify_device",
+        "spotify_connect_enabled": "spotify_connect",
+    }, key="extra-sources:servers", ask=True, carry=_carry_spotify),
 )
 _BY_SLUG = {m.slug: m for m in MOVED}
+
+# the first version of a plugin that has what a prompt offers: an older
+# index (the new version not out yet) leaves the prompt for later
+OFFER_VERSION: dict[str, str] = {"extra-sources": "2.0.0"}
 
 # sources that left core, and the plugin that brings each back
 SOURCE_PLUGINS: dict[str, str] = {
     "soundcloud": "extra-sources",
     "bandcamp": "extra-sources",
     "mixcloud": "extra-sources",
+    "subsonic": "extra-sources",
+    "spotify": "extra-sources",
     "local": "local-files",
 }
 
@@ -112,6 +180,11 @@ class Pending:
     install: list[str]
     moved: list[str]       # installs that get the "is a plugin now" toast
     done: list[str]
+    offer: list[str] = None  # plugins to ask about once (Moved.ask)
+
+    def __post_init__(self) -> None:
+        if self.offer is None:
+            self.offer = []
 
 
 def _read_pending(path: Path) -> Pending:
@@ -124,32 +197,48 @@ def _read_pending(path: Path) -> Pending:
     def strs(key: str) -> list[str]:
         v = raw.get(key, [])
         return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
-    return Pending(strs("install"), strs("moved"), strs("done"))
+    return Pending(strs("install"), strs("moved"), strs("done"), strs("offer"))
 
 
 def _write_pending(path: Path, p: Pending) -> None:
     from .plugin_host import _toml_value, _write_private
     lines = [f"{k} = {_toml_value(v)}" for k, v in
-             (("install", p.install), ("moved", p.moved), ("done", p.done))]
+             (("install", p.install), ("moved", p.moved), ("done", p.done),
+              ("offer", p.offer))]
     _write_private(path, "# plugins tide will install from the store once it can\n"
                    + "\n".join(lines) + "\n")
 
 
 def _write_settings(path: Path, values: dict) -> None:
-    """a plugin's settings file, unless it has one already (a reinstall
-    after a downgrade mustn't overwrite what the user set since)."""
+    """seed a plugin's settings file with ``values``. a key the file has
+    already keeps its value (a reinstall after a downgrade mustn't
+    overwrite what the user set since); the rest are added."""
     from .plugin_host import _toml_value, _write_private
-    if path.exists() or not values:
+    if not values:
         return
-    _write_private(path, "\n".join(f"{k} = {_toml_value(v)}" for k, v in values.items()) + "\n")
+    have: dict = {}
+    if path.exists():
+        try:
+            with open(path, "rb") as f:
+                have = tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError):
+            return
+    merged = {**values, **have}
+    if merged == have:
+        return
+    _write_private(path, "\n".join(f"{k} = {_toml_value(v)}" for k, v in merged.items()) + "\n")
 
 
 def collect(settings_file: Path | None = None, settings_dir: Path | None = None,
-            pending_file: Path | None = None) -> list[str]:
-    """carry moved features' settings over; returns the slugs it queued."""
+            pending_file: Path | None = None, data_dir: Path | None = None,
+            cache_dir: Path | None = None) -> list[str]:
+    """carry moved features' settings over; returns the slugs it queued
+    (to install, or to ask about)."""
     settings_file = settings_file or config.SETTINGS_FILE
     settings_dir = settings_dir or config.PLUGIN_SETTINGS_DIR
     pending_file = pending_file or config.PLUGIN_PENDING_FILE
+    data_dir = data_dir or config.PLUGIN_DATA_DIR
+    cache_dir = cache_dir or config.PLUGIN_CACHE_DIR
     try:
         with open(settings_file, "rb") as f:
             raw = tomllib.load(f)
@@ -159,14 +248,30 @@ def collect(settings_file: Path | None = None, settings_dir: Path | None = None,
     queued = []
     looked = False
     for m in MOVED:
-        if m.slug in p.done:
+        if m.done_key in p.done:
             continue
-        p.done.append(m.slug)
+        p.done.append(m.done_key)
         looked = True
-        if not m.used(raw):
+        try:
+            used = m.used(raw)
+        except Exception:  # noqa: BLE001 - a bad check mustn't stop the launch
+            log.exception("couldn't tell whether %s was set up", m.done_key)
+            used = False
+        if not used:
             continue
         values = {new: raw[old] for old, new in m.keys.items() if old in raw}
         _write_settings(settings_dir / f"{m.slug}.toml", values)
+        if m.carry is not None:
+            try:
+                m.carry(data_dir / m.slug, cache_dir / m.slug)
+            except OSError:
+                log.exception("couldn't carry %s's files over", m.done_key)
+        if m.ask:
+            if m.slug not in p.offer:
+                p.offer.append(m.slug)
+            queued.append(m.slug)
+            log.info("%s moved to the plugin store; tide will offer it", m.done_key)
+            continue
         if m.slug not in p.install:
             p.install.append(m.slug)
             p.moved.append(m.slug)
@@ -204,6 +309,24 @@ def finished(slug: str, pending_file: Path | None = None) -> None:
         p.install = [s for s in p.install if s != slug]
         p.moved = [s for s in p.moved if s != slug]
         _write_pending(pending_file, p)
+
+
+def offered(slug: str, pending_file: Path | None = None) -> None:
+    """the prompt for ``slug`` was shown (or isn't needed): never again."""
+    pending_file = pending_file or config.PLUGIN_PENDING_FILE
+    p = _read_pending(pending_file)
+    if slug in p.offer:
+        p.offer = [s for s in p.offer if s != slug]
+        _write_pending(pending_file, p)
+
+
+def offer_line(slug: str) -> str:
+    """what the one-time prompt says."""
+    if slug == "extra-sources":
+        return ("spotify and subsonic moved to the extra sources plugin. "
+                "your server and sign-in are kept for it.")
+    m = _BY_SLUG.get(slug)
+    return f"{m.name if m else slug} is a plugin now. your setup is kept for it."
 
 
 def missing_source_line(source: str) -> str:

@@ -113,9 +113,6 @@ _WIDGET_ATTRS: dict[str, str] = {
     "radio_mix": "radio_mix_picker",
     "preserve_pitch": "preserve_pitch_toggle",
     "fade_on_pause": "fade_on_pause_toggle",
-    "spotify_bitrate": "spotify_bitrate_picker",
-    "spotify_audio_device": "spotify_sink_edit",
-    "spotify_connect_enabled": "spotify_connect_toggle",
     "check_updates": "check_updates_toggle",
     "report_plays": "report_plays_toggle",
     "discord_enabled": "discord_enabled_toggle",
@@ -195,7 +192,6 @@ _INT_SPECS: dict[str, dict] = {
 
 # Line-edit tuning for str descriptors (placeholder / secret echo).
 _STR_SPECS: dict[str, dict] = {
-    "spotify_audio_device": {"placeholder": "default sink"},
     "discord_app_id": {"placeholder": "tide's own"},
     "discord_details_template": {"placeholder": "{title}"},
     "discord_state_template": {"placeholder": "{artists} · {album}"},
@@ -767,9 +763,9 @@ class SettingsPage(QWidget):
             return self._personality_chrome()
         if tab == "sources":
             return [_dim(QLabel(
-                "credentials, folders and per-source on/off switches live "
-                "on the sources page (the nav rail's [source] tab). these "
-                "are the power knobs behind them."
+                "sign-ins, folders and per-source on/off switches live "
+                "on the sources page (the nav rail's [source] tab). a "
+                "plugin's sources keep their knobs on its plugin page."
             ))]
         return []
 

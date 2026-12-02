@@ -109,6 +109,71 @@ def stream_cache_put(source: str, key: str, url: str, ttl_seconds: float) -> Non
 STREAM_NEVER_EXPIRES = float("inf")
 
 
+def stream_cache_clear(source: str) -> None:
+    """forget every url cached for ``source`` (a sign-out, a new server:
+    urls that carry a sign-in mustn't outlive it)."""
+    from . import cache
+    cache.clear_source(source)
+
+
+def art_name(source: str, rest: str) -> str:
+    """a cover behind a sign-in goes by a name, ``tide-art:<source>/<rest>``,
+    never by its real url (that would land in the session file, over mpris
+    and in plugins). put the name in Track.thumbnail and hand tide a
+    resolver with add_art_resolver."""
+    from . import art_refs
+    return art_refs.make(source, rest)
+
+
+def add_art_resolver(source: str, resolve) -> None:
+    """``resolve(rest)`` turns a name from art_name into the url to
+    download, or "". the art cache calls it on the gui thread, so no
+    network in it."""
+    from . import art_refs
+    art_refs.register(source, resolve)
+
+
+def lrclib_lyrics(*, title: str, artist: str, album: str = "", duration_seconds: int = 0):
+    """lyrics from lrclib for a source that has none of its own (what
+    MusicSource.get_lyrics_for_track returns). blocking network."""
+    from .lyrics_provider import fetch_lrclib
+    return fetch_lrclib(title=title, artist=artist, album=album,
+                        duration_seconds=duration_seconds)
+
+
+def keep_thread(thread, worker) -> None:
+    """hold a QThread and its worker until the thread is done, so a
+    dialog that started one can close while it runs. call before start()."""
+    from . import qthreads
+    qthreads.retain(thread, worker)
+
+
+# ---- for plugins that play audio themselves (ctx.playback.add_backend) ----
+# a backend subclasses PlaybackBackend and plays StreamRef(backend=<its
+# slug>, ...) payloads; a source hands those out from resolve_stream.
+# (loaded on first use: the player pulls in libmpv)
+def __getattr__(name: str):
+    if name == "PlayState":
+        from .player import PlayState
+        return PlayState
+    if name == "PlaybackBackend":
+        from .playback.base import PlaybackBackend
+        return PlaybackBackend
+    raise AttributeError(name)
+
+
+def claim_audio_process(pid: int | None) -> None:
+    """a backend that plays through a child process (librespot) names it
+    here, so the visualizer and beat map hear it too."""
+    from . import audio_capture
+    audio_capture.register_stream_pid(pid)
+
+
+def release_audio_process(pid: int | None) -> None:
+    from . import audio_capture
+    audio_capture.unregister_stream_pid(pid)
+
+
 def track_link(video_id: str, source: str) -> str:
     """The public page for a track, or "" (local files have none)."""
     return links_for(video_id, source)[0]

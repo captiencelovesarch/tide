@@ -603,27 +603,6 @@ def test_construction_during_playback_bootstraps_accessor_without_state_signal(m
         running.controller.shutdown()
 
 
-def test_librespot_arms_suspect_window_before_ended_reaches_listeners(monkeypatch):
-    from unittest import mock
-
-    from tide.playback import librespot_backend as lb
-
-    backend = lb.LibrespotBackend(token_provider=lambda: "token")
-    assert backend.capture_suspect_window() == 0.0
-    backend._loaded_track_id = "old"
-    seen = []
-    backend.ended.connect(lambda: seen.append(backend.capture_suspect_window()))
-    response = {"item": {"id": "new", "uri": "spotify:track:new",
-                         "duration_ms": 200_000},
-                "is_playing": True, "progress_ms": 1500}
-    with mock.patch.object(lb, "_api", return_value=response):
-        backend._sync_state()
-    # armed before ended fires: the stop → finish it triggers must see it
-    assert seen == [lb.LibrespotBackend.SYNC_INTERVAL_MS / 1000.0]
-    backend._external_advance_at -= 2.0
-    assert backend.capture_suspect_window() == 0.0
-
-
 def test_router_reports_active_backend_suspect_window():
     from tide.playback import PlaybackRouter
     from tide.playback.base import PlaybackBackend

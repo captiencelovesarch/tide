@@ -1319,8 +1319,8 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
         self._refresh_search_placeholder()
-        # Speed support may differ on the new source's backend (spotify →
-        # librespot can't do variable speed) — re-grey honestly.
+        # Speed support may differ on the new source's backend (a plugin's
+        # own player may not do variable speed) — re-grey honestly.
         self._refresh_speed_support()
         self.statusBar().showMessage(f"active source: {new_source.name}")
 
@@ -1887,8 +1887,6 @@ class MainWindow(QMainWindow):
             _settings_module.save_fields(
                 self._settings,
                 "sources_enabled", "active_source", "federated_search",
-                "subsonic_url", "subsonic_user",
-                "subsonic_pass", "subsonic_auth_style",
             )
         except Exception:
             pass
@@ -5736,7 +5734,7 @@ class MainWindow(QMainWindow):
         show = host is not None and any(
             host.record(slug) is not None and host.is_enabled(slug)
             for slug in self._SOURCE_PLUGINS)
-        # a built-in source you turned on (subsonic) needs the tab too
+        # any other source that's on needs the tab too
         reg = source_registry()
         show = show or any(s.slug != "ytmusic" for s in reg.enabled_sources())
         self.nav_source_btn.setVisible(show)
