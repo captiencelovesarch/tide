@@ -125,6 +125,7 @@ def _selftest() -> int:
         problems.extend(_window_check())
         problems.extend(_visualizer_check())
         problems.extend(_play_check())
+        _clock_check()
         problems.extend(_signin_check())
         from tide import updates
         print("updates:", "updates itself" if updates.windows_updates()
@@ -292,6 +293,50 @@ def _play_check() -> list[str]:
             return [] if ok else ["libmpv didn't play the test tone"]
     except Exception as exc:
         return [f"playback: {exc!r}"]
+
+
+def _clock_check() -> None:
+    """How often libmpv reports the play position through macOS's own
+    audio output, which is what the beat-map pulse is timed by. Printed
+    only: a runner may have no sound device at all."""
+    import statistics
+    import subprocess
+    import tempfile
+    import threading
+    import time
+    try:
+        import mpv
+        with tempfile.TemporaryDirectory() as tmp:
+            tone = Path(tmp) / "tone.ogg"
+            subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi",
+                            "-i", "sine=frequency=220:duration=5", "-c:a", "libopus", str(tone)],
+                           check=True, timeout=60)
+            for ao in ("coreaudio", "null"):
+                player = mpv.MPV(ao=ao, video=False, vid="no", audio_buffer="0.1")
+                stamps: list[tuple[float, float]] = []
+                done = threading.Event()
+
+                @player.property_observer("time-pos")
+                def _pos(_name, value, stamps=stamps):
+                    if value is not None:
+                        stamps.append((time.monotonic(), float(value)))
+
+                @player.event_callback("end-file")
+                def _end(_event, done=done):
+                    done.set()
+
+                player.play(str(tone))
+                done.wait(15)
+                player.terminate()
+                late = [b for b in stamps if b[1] > 0.5]
+                gaps = [b[0] - a[0] for a, b in zip(late, late[1:])]
+                if len(gaps) < 3:
+                    print(f"clock {ao}: {len(stamps)} reports (no device?)")
+                    continue
+                print(f"clock {ao}: {len(gaps)} reports, gap median "
+                      f"{statistics.median(gaps) * 1000:.0f} ms, longest {max(gaps) * 1000:.0f} ms")
+    except Exception as exc:
+        print("clock: couldn't measure:", repr(exc)[:200])
 
 
 def _signin_check() -> list[str]:
