@@ -185,8 +185,19 @@ class ParentTest(unittest.TestCase):
 
     def test_command_and_availability(self) -> None:
         self.assertEqual(sw.command(Path("d")), [sys.executable, "-m", "tide", sw.FLAG, "d"])
-        with mock.patch.object(sys, "frozen", True, create=True):
+        with mock.patch.object(sys, "frozen", True, create=True), \
+                mock.patch.object(sys, "platform", "win32"):
             self.assertEqual(sw.command(Path("d")), [sys.executable, sw.FLAG, "d"])
+        # the linux bundles: the system's python runs the copy in signin/
+        with mock.patch.object(sys, "frozen", True, create=True), \
+                mock.patch.object(sys, "platform", "linux"), \
+                mock.patch.object(sys, "_MEIPASS", "/opt/tide/_internal", create=True), \
+                mock.patch.object(sw, "_system_python", return_value="/usr/bin/python3"):
+            self.assertEqual(sw.command(Path("d")),
+                             ["/usr/bin/python3", "/opt/tide/_internal/signin/signin_window.py", "d"])
+            env = sw._system_env()
+            self.assertEqual(env["PYTHONPATH"], "/opt/tide/_internal/signin")
+            self.assertNotIn("/opt/tide/_internal", env.get("LD_LIBRARY_PATH", ""))
         # linux: pywebview alone isn't enough, WebKitGTK has to be there
         spec = mock.patch.object(sw.importlib.util, "find_spec", return_value=object())
         with mock.patch.object(sys, "platform", "linux"), spec:

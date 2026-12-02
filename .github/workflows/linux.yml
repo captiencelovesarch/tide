@@ -1,0 +1,169 @@
+name: linux build
+
+# Builds tide for every Linux that isn't Arch (Arch has the AUR package):
+# an AppImage, a .deb, an .rpm and a tarball, all from one bundle made on
+# Ubuntu 22.04 so it runs on that and anything newer. Then installs each
+# on the distros below and runs its self test there. Runs by hand, on a
+# push to tide-4, and on a release, where the files go onto the release.
+on:
+  workflow_dispatch:
+  push:
+    branches: [tide-4]
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmpv-dev zstd libfuse2 desktop-file-utils
+
+      - name: Python packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install . "yt-dlp[default]" watchdog PyYAML secretstorage pyinstaller "pywebview==6.2.1" onnxruntime openvr
+
+      - name: Version
+        id: version
+        run: echo "version=$(python -c 'import tomllib;print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch ffmpeg, deno and the sign-in window's files
+        run: |
+          ./linux/fetch-bin.sh
+          PYTHON=python ./linux/stage-signin.sh
+
+      - name: PyInstaller
+        run: pyinstaller --noconfirm --distpath build/linux/dist --workpath build/linux/work linux/tide.spec
+
+      - name: Self test on the build machine
+        run: QT_QPA_PLATFORM=offscreen build/linux/dist/tide/tide --selftest
+
+      - name: Packaging tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          gh release download --repo goreleaser/nfpm --pattern 'nfpm_*_Linux_x86_64.tar.gz' --output /tmp/nfpm.tar.gz
+          tar -xzf /tmp/nfpm.tar.gz -C "$HOME/.local/bin" nfpm
+          gh release download continuous --repo AppImage/appimagetool --pattern 'appimagetool-x86_64.AppImage' --output "$HOME/.local/bin/appimagetool"
+          chmod +x "$HOME/.local/bin/appimagetool"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Package
+        run: |
+          desktop-file-validate tide.desktop
+          TIDE_VERSION=${{ steps.version.outputs.version }} ./linux/package.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tide-linux-${{ steps.version.outputs.version }}
+          path: build/linux/out/*
+
+  # each package installed on a clean system, the way a user would, then
+  # the self test: libraries load, a tone plays, the sign-in window can open
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "ubuntu:22.04", kind: deb }
+          - { image: "ubuntu:24.04", kind: deb }
+          - { image: "debian:12", kind: deb }
+          - { image: "debian:13", kind: deb }
+          - { image: "linuxmintd/mint22-amd64", kind: deb }
+          - { image: "fedora:41", kind: rpm }
+          - { image: "fedora:43", kind: rpm }
+          - { image: "opensuse/tumbleweed", kind: rpm }
+          - { image: "archlinux:latest", kind: appimage }
+          - { image: "fedora:43", kind: appimage }
+          - { image: "ubuntu:24.04", kind: tarball }
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tide-linux-${{ needs.build.outputs.version }}
+          path: pkg
+
+      - name: Install the .deb
+        if: matrix.kind == 'deb'
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y ./pkg/*.deb
+          echo "TIDE=tide" >> "$GITHUB_ENV"
+
+      - name: Install the .rpm
+        if: matrix.kind == 'rpm'
+        run: |
+          if command -v dnf >/dev/null; then
+            dnf install -y ./pkg/*.rpm python3-gobject webkit2gtk4.1
+          else
+            zypper --non-interactive install --allow-unsigned-rpm ./pkg/*.rpm python3-gobject typelib-1_0-WebKit2-4_1
+          fi
+          echo "TIDE=tide" >> "$GITHUB_ENV"
+
+      # an AppImage or tarball brings everything but what the .deb and .rpm
+      # list as depends: put those on a bare system first
+      - name: The AppImage's and tarball's system libraries
+        if: matrix.kind == 'appimage' || matrix.kind == 'tarball'
+        run: |
+          if command -v pacman >/dev/null; then
+            pacman -Syu --noconfirm mesa libx11 libxcb xcb-util-cursor libxkbcommon libxkbcommon-x11 wayland fontconfig freetype2 harfbuzz dbus glib2 alsa-lib vulkan-icd-loader zstd python-gobject webkit2gtk-4.1
+          elif command -v dnf >/dev/null; then
+            dnf install -y mesa-libGL mesa-libEGL mesa-libgbm libX11 libX11-xcb libxcb xcb-util-cursor libxkbcommon libxkbcommon-x11 libwayland-client libwayland-egl libwayland-cursor fontconfig freetype harfbuzz dbus-libs glib2 alsa-lib vulkan-loader zstd python3-gobject webkit2gtk4.1
+          else
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y libgl1 libegl1 libgbm1 libx11-6 libx11-xcb1 libxcb1 libxcb-cursor0 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libwayland-egl1 libwayland-cursor0 libfontconfig1 libfreetype6 libharfbuzz0b libdbus-1-3 libglib2.0-0t64 libasound2t64 libvulkan1 zstd python3-gi gir1.2-webkit2-4.1
+          fi
+
+      - name: Unpack the AppImage
+        if: matrix.kind == 'appimage'
+        run: |
+          chmod +x pkg/*.AppImage
+          # no FUSE in a container: the AppImage unpacks itself and runs from there
+          echo "TIDE=$PWD/$(ls pkg/*.AppImage)" >> "$GITHUB_ENV"
+          echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
+
+      - name: Unpack the tarball
+        if: matrix.kind == 'tarball'
+        run: |
+          mkdir -p /opt/try
+          zstd -dc pkg/*.tar.zst | tar -xf - -C /opt/try
+          echo "TIDE=/opt/try/tide/tide" >> "$GITHUB_ENV"
+
+      - name: Self test
+        env:
+          QT_QPA_PLATFORM: offscreen
+          TIDE_SELFTEST_SIGNIN: "1"
+        run: |
+          mkdir -p /tmp/home && export HOME=/tmp/home
+          "$TIDE" --selftest
+
+  release:
+    if: github.event_name == 'release'
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tide-linux-${{ needs.build.outputs.version }}
+          path: pkg
+      - name: Attach to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" pkg/* --clobber --repo "${{ github.repository }}"

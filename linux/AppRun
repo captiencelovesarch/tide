@@ -1,0 +1,4 @@
+#!/bin/sh
+# the AppImage's way in: tide's bundle sits in tide/ next to this file
+here="$(dirname "$(readlink -f "$0")")"
+exec "$here/tide/tide" "$@"

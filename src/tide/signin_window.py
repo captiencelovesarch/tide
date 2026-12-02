@@ -76,6 +76,9 @@ def available() -> bool:
     """Whether this install can open the sign-in window: pywebview, and
     on Linux WebKitGTK with its Python bindings too. Without them the
     wizard offers the browser import alone."""
+    if _bundled_linux():
+        # pywebview isn't in the app: it is in signin/, for the system's python
+        return (_signin_dir() / "webview").is_dir() and _has_webkitgtk()
     try:
         if importlib.util.find_spec("webview") is None:
             return False
@@ -89,11 +92,82 @@ def available() -> bool:
 def _has_webkitgtk() -> bool:
     """Whether GTK's WebKit is installed (asks the typelib registry; GTK
     itself isn't loaded, which matters inside the Qt app)."""
+    if _bundled_linux():
+        return _system_python() is not None
     try:
         import gi
         return bool(gi.Repository.get_default().enumerate_versions("WebKit2"))
     except Exception:
         return False
+
+
+# ---------- the linux bundles ----------
+#
+# The AppImage, .deb, .rpm and tarball carry their own python, Qt and
+# libmpv, but not WebKitGTK: it is too big and too tied to the system to
+# carry along. So there the sign-in window runs on the system's own python
+# with the system's GTK and WebKit, the way it does in the Arch package.
+# The bundle brings pywebview (plain python) and this file in signin/.
+
+_SYSTEM_PYTHON: list = []      # [path or None] once looked for
+_SYSTEM_PROBE: list[str] = []  # why each system python couldn't, for the self test
+
+
+def _bundled_linux() -> bool:
+    return bool(getattr(sys, "frozen", False)) and sys.platform.startswith("linux")
+
+
+def _signin_dir() -> Path:
+    return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / "signin"
+
+
+def _system_env() -> dict:
+    """The environment for a system program: without what the bundle set
+    up for its own libraries, which the system's python must not load."""
+    env = dict(os.environ)
+    for name in ("LD_LIBRARY_PATH", "LD_PRELOAD"):
+        orig = env.pop(name + "_ORIG", None)
+        if orig:
+            env[name] = orig
+        else:
+            env.pop(name, None)
+    for name in ("PYTHONHOME", "PYTHONPATH", "PYTHONNOUSERSITE", "QT_PLUGIN_PATH",
+                 "GIO_MODULE_DIR", "GI_TYPELIB_PATH", "GDK_PIXBUF_MODULE_FILE",
+                 "GTK_PATH", "SSL_CERT_FILE"):
+        env.pop(name, None)
+    bundle = str(Path(getattr(sys, "_MEIPASS", "/nonexistent")))
+    env["PATH"] = os.pathsep.join(
+        d for d in env.get("PATH", "").split(os.pathsep) if d and not d.startswith(bundle))
+    env["PYTHONPATH"] = str(_signin_dir())
+    return env
+
+
+def _system_python() -> str | None:
+    """The system's python, when it can run the sign-in window (GTK and
+    WebKitGTK with their python bindings). Looked for once."""
+    if _SYSTEM_PYTHON:
+        return _SYSTEM_PYTHON[0]
+    found = None
+    env = _system_env()
+    probe = ("import gi\n"
+             "gi.require_version('Gtk', '3.0')\n"
+             "try:\n gi.require_version('WebKit2', '4.1')\n"
+             "except ValueError:\n gi.require_version('WebKit2', '4.0')\n")
+    for name in ("/usr/bin/python3", "/usr/local/bin/python3", "python3"):
+        path = shutil.which(name, path=env.get("PATH")) if not os.path.isabs(name) else name
+        if not path or not os.path.exists(path):
+            continue
+        try:
+            done = subprocess.run([path, "-c", probe], env=env, stdin=subprocess.DEVNULL,
+                                  capture_output=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if done.returncode == 0:
+            found = path
+            break
+        _SYSTEM_PROBE.append(f"{path}: {done.stderr.decode('utf-8', 'replace').strip()[-300:]}")
+    _SYSTEM_PYTHON.append(found)
+    return found
 
 
 # ---------- device binding ----------
@@ -317,6 +391,9 @@ def _webkitgtk_env() -> None:
 def command(directory: Path) -> list[str]:
     """The command that runs the child: this exe when frozen, else this
     python on the tide package."""
+    if _bundled_linux():
+        return [_system_python() or "python3", str(_signin_dir() / "signin_window.py"),
+                str(directory)]
     if getattr(sys, "frozen", False):
         return [sys.executable, FLAG, str(directory)]
     return [sys.executable, "-m", "tide", FLAG, str(directory)]
@@ -374,7 +451,8 @@ def sign_in(should_stop=lambda: False, timeout_s: float = WAIT_S, *, popen=subpr
     directory = config.DATA_DIR / "signin-window"
     directory.mkdir(parents=True, exist_ok=True)
     try:
-        proc = popen(command(directory), stdin=subprocess.DEVNULL)
+        extra = {"env": _system_env()} if _bundled_linux() else {}
+        proc = popen(command(directory), stdin=subprocess.DEVNULL, **extra)
     except OSError as exc:
         _remove(directory)
         raise SignInError(f"couldn't open the sign-in window: {exc}") from exc
@@ -423,3 +501,8 @@ def sign_in(should_stop=lambda: False, timeout_s: float = WAIT_S, *, popen=subpr
     if not result.looks_signed_in:
         raise SignInError("the sign-in window closed before you signed in.")
     return result
+
+
+if __name__ == "__main__":
+    # the linux bundles run this file on the system's python (see above)
+    sys.exit(child_main(sys.argv[1]))

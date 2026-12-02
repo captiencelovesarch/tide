@@ -1,0 +1,106 @@
+# The .deb and .rpm: tide's bundle in /opt/tide, a tide command, the menu
+# entry and icons. Built by package.sh with nfpm (https://nfpm.goreleaser.com).
+name: tide
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${TIDE_VERSION}
+release: 1
+section: sound
+priority: optional
+maintainer: captience <noreply@github.com>
+description: |
+  a youtube music client for linux.
+  tide plays youtube music (and other sources) with two looks to pick
+  from, brutalist and modern, synced lyrics, a visualizer and plugins.
+vendor: tide
+homepage: https://github.com/captiencelovesarch/tide
+license: GPL-3.0-or-later
+contents:
+  - src: ${TIDE_BUNDLE}
+    dst: /opt/tide
+    type: tree
+  - src: /opt/tide/tide
+    dst: /usr/bin/tide
+    type: symlink
+  - src: ${TIDE_ROOT}/tide.desktop
+    dst: /usr/share/applications/tide.desktop
+  - src: ${TIDE_ROOT}/assets/icon.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/tide.svg
+  - src: ${TIDE_ROOT}/assets/icon-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/tide.png
+  - src: ${TIDE_ROOT}/assets/icon-128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/tide.png
+  - src: ${TIDE_ROOT}/assets/icon-64.png
+    dst: /usr/share/icons/hicolor/64x64/apps/tide.png
+  - src: ${TIDE_ROOT}/assets/icon-32.png
+    dst: /usr/share/icons/hicolor/32x32/apps/tide.png
+  - src: ${TIDE_ROOT}/LICENSE
+    dst: /usr/share/doc/tide/copyright
+    packager: deb
+  - src: ${TIDE_ROOT}/LICENSE
+    dst: /usr/share/licenses/tide/LICENSE
+    packager: rpm
+overrides:
+  # what the bundle leaves to the system: the graphics driver, the display
+  # server, fonts, glib, dbus. The sign-in window wants GTK's WebKit and
+  # python's GTK bindings; without them tide imports from a browser instead.
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libstdc++6
+      - libgl1
+      - libegl1
+      - libgbm1
+      - libdrm2
+      - libx11-6
+      - libx11-xcb1
+      - libxcb1
+      - libxcb-cursor0
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+      - libwayland-client0
+      - libwayland-egl1
+      - libwayland-cursor0
+      - libfontconfig1
+      - libfreetype6
+      - libharfbuzz0b
+      - libdbus-1-3
+      - libglib2.0-0t64 | libglib2.0-0
+      - libasound2t64 | libasound2
+      - libvulkan1
+    recommends:
+      - python3-gi
+      - gir1.2-webkit2-4.1
+      - gir1.2-gtk-3.0
+  rpm:
+    # by library, not package name, so Fedora and openSUSE both resolve them
+    depends:
+      - libstdc++.so.6()(64bit)
+      - libGL.so.1()(64bit)
+      - libEGL.so.1()(64bit)
+      - libgbm.so.1()(64bit)
+      - libdrm.so.2()(64bit)
+      - libX11.so.6()(64bit)
+      - libX11-xcb.so.1()(64bit)
+      - libxcb.so.1()(64bit)
+      - libxcb-cursor.so.0()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libxkbcommon-x11.so.0()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libwayland-egl.so.1()(64bit)
+      - libwayland-cursor.so.0()(64bit)
+      - libfontconfig.so.1()(64bit)
+      - libfreetype.so.6()(64bit)
+      - libharfbuzz.so.0()(64bit)
+      - libdbus-1.so.3()(64bit)
+      - libglib-2.0.so.0()(64bit)
+      - libasound.so.2()(64bit)
+      - libvulkan.so.1()(64bit)
+    recommends:
+      - python3-gobject
+      - webkit2gtk4.1
+      - gtk3
+rpm:
+  compression: zstd
+deb:
+  compression: zstd
