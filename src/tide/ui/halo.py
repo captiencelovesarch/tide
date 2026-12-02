@@ -67,9 +67,17 @@ _REACH_STEP = 3           # px steps the reach moves in (tile cache key)
 _FADE_MS = 1400           # the colour crossfade on a new song (= central_bg)
 
 
-def _tile(color: QColor, margin: int, radius: int) -> QImage:
+# how far the glow runs on under the app's edge, in device pixels: the
+# app's rounded corners are smoothed, and their part-see-through edge
+# pixels then show glow, not the desktop (a light hairline round them)
+_UNDER_PX = 2.0
+
+
+def _tile(color: QColor, margin: int, radius: int, dpr: float = 1.0) -> QImage:
     """The four corners of the glow around a rounded rect, with a 1px
-    middle row/column that stretches into the edges."""
+    middle row/column that stretches into the edges. ``margin`` and
+    ``radius`` are device pixels; the image says ``dpr`` so a Retina
+    screen gets it at its own density instead of a 1x copy blown up."""
     k = max(1, radius)
     side = 2 * (margin + k) + 1
     c = (side - 1) / 2.0
@@ -83,14 +91,16 @@ def _tile(color: QColor, margin: int, radius: int) -> QImage:
     d = np.maximum(out, 0.0)             # distance out from the card edge
     sigma = max(1.0, margin * 0.42)
     a = np.exp(-(d / sigma) ** 2)
-    a[out < 0] = 0.0                     # nothing under the card itself
+    a[out < -_UNDER_PX] = 0.0            # nothing under the card itself
     buf = np.empty((side, side, 4), np.uint8)
     buf[..., 0] = (color.blue() * a).astype(np.uint8)       # BGRA, premul
     buf[..., 1] = (color.green() * a).astype(np.uint8)
     buf[..., 2] = (color.red() * a).astype(np.uint8)
     buf[..., 3] = (255 * a).astype(np.uint8)
-    return QImage(np.ascontiguousarray(buf).data, side, side, side * 4,
-                  QImage.Format_ARGB32_Premultiplied).copy()
+    image = QImage(np.ascontiguousarray(buf).data, side, side, side * 4,
+                   QImage.Format_ARGB32_Premultiplied).copy()
+    image.setDevicePixelRatio(dpr)
+    return image
 
 
 class HaloGlow(QWidget):
@@ -249,17 +259,19 @@ class HaloGlow(QWidget):
         reach = max(_REACH_STEP, int(reach) // _REACH_STEP * _REACH_STEP)
         # Quantised so a crossfade reuses a handful of tiles, not one
         # per frame.
-        key = (col.red() >> 2, col.green() >> 2, col.blue() >> 2, reach,
-               radius)
+        dpr = max(1.0, self.devicePixelRatioF())
+        m_px, r_px = round(reach * dpr), round(radius * dpr)
+        k_px = max(1, r_px)
+        key = (col.red() >> 2, col.green() >> 2, col.blue() >> 2, m_px, r_px, dpr)
         tile = self._tiles.get(key)
         if tile is None:
             if len(self._tiles) > 96:
                 self._tiles.clear()
-            tile = self._tiles[key] = _tile(col, reach, radius)
-        m = reach
-        k = max(1, radius)
-        e = m + k                         # corner tile size
-        mid = e                           # the stretchable row/column
+            tile = self._tiles[key] = _tile(col, m_px, r_px, dpr)
+        m = m_px / dpr
+        ep = m_px + k_px                  # corner tile size, device pixels
+        e = ep / dpr                      # the same in the window's units
+        mid = ep                          # the stretchable row/column
         p = QPainter(self)
         # No smooth-scaling hint: corners go down 1:1 and an edge is one
         # pixel row stretched, so nearest gives the same picture (off by
@@ -271,19 +283,20 @@ class HaloGlow(QWidget):
         inner_h = max(0, (y1 - y0) - 2 * e)
 
         def put(tx, ty, tw, th, sx, sy, sw, sh):
+            # target in the window's units, source in the tile's pixels
             if tw > 0 and th > 0:
                 p.drawImage(QRectF(tx, ty, tw, th), tile,
                             QRectF(sx, sy, sw, sh))
 
         s = tile.width()
         # corners
-        put(x0, y0, e, e, 0, 0, e, e)
-        put(x1 - e, y0, e, e, s - e, 0, e, e)
-        put(x0, y1 - e, e, e, 0, s - e, e, e)
-        put(x1 - e, y1 - e, e, e, s - e, s - e, e, e)
+        put(x0, y0, e, e, 0, 0, ep, ep)
+        put(x1 - e, y0, e, e, s - ep, 0, ep, ep)
+        put(x0, y1 - e, e, e, 0, s - ep, ep, ep)
+        put(x1 - e, y1 - e, e, e, s - ep, s - ep, ep, ep)
         # edges: the 1px middle stretched
-        put(x0 + e, y0, inner_w, e, mid, 0, 1, e)
-        put(x0 + e, y1 - e, inner_w, e, mid, s - e, 1, e)
-        put(x0, y0 + e, e, inner_h, 0, mid, e, 1)
-        put(x1 - e, y0 + e, e, inner_h, s - e, mid, e, 1)
+        put(x0 + e, y0, inner_w, e, mid, 0, 1, ep)
+        put(x0 + e, y1 - e, inner_w, e, mid, s - ep, 1, ep)
+        put(x0, y0 + e, e, inner_h, 0, mid, ep, 1)
+        put(x1 - e, y0 + e, e, inner_h, s - ep, mid, ep, 1)
         p.end()
