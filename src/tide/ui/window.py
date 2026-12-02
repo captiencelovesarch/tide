@@ -5255,15 +5255,53 @@ class MainWindow(QMainWindow):
             self._fs.activateWindow()
             self.hide()
         else:
+            if adaptive is not None:
+                adaptive.set_mini_active(False)
             if self._fs is not None:
                 if ambient is not None:
                     ambient.remove_target(self._fs)
+                if sys.platform == "darwin" and self._fs.isFullScreen():
+                    self._leave_mac_fullscreen(self._fs)
+                    return
                 self._fs.hide()
-            if adaptive is not None:
-                adaptive.set_mini_active(False)
             self.showNormal()
             self.raise_()
             self.activateWindow()
+
+    def _leave_mac_fullscreen(self, fs) -> None:
+        """macOS puts a fullscreen window in a Space of its own. Hidden
+        while it's there, the Space stays behind, black, and the Mac looks
+        stuck in fullscreen. So: leave fullscreen first, wait for macOS to
+        finish sliding back, then hide it and bring the main window up."""
+        handle = fs.windowHandle()
+        done = [False]
+
+        def finish() -> None:
+            if done[0]:
+                return
+            done[0] = True
+            if handle is not None:
+                try:
+                    handle.windowStateChanged.disconnect(on_state)
+                except (RuntimeError, TypeError):
+                    pass
+            if self._fs_mode:
+                return          # went back into fullscreen meanwhile
+            fs.hide()
+            self.showNormal()
+            self.raise_()
+            self.activateWindow()
+
+        def on_state(state) -> None:
+            if not (state & Qt.WindowFullScreen):
+                # the state flips as the slide ends; give it a moment
+                QTimer.singleShot(120, finish)
+
+        if handle is not None:
+            handle.windowStateChanged.connect(on_state)
+        fs.showNormal()
+        # in case macOS never says (a window on a screen that went away)
+        QTimer.singleShot(1500, finish)
 
     # ---------- multi-window helpers (tray / MPRIS) ----------
 

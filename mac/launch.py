@@ -123,6 +123,7 @@ def _selftest() -> int:
         if not player._player:
             problems.append("no ui sound player (afplay)")
         problems.extend(_window_check())
+        problems.extend(_visualizer_check())
         problems.extend(_play_check())
         problems.extend(_signin_check())
         from tide import updates
@@ -168,6 +169,53 @@ def _window_check() -> list[str]:
             # media keys there, which mac_media handles
             print("media controls: off on this intel build:", repr(exc)[:300])
     label.close()
+    return problems
+
+
+def _visualizer_check() -> list[str]:
+    """Every fullscreen visualizer scene drawn a few frames through Metal,
+    the way the fullscreen window puts one up. A scene whose shader Metal
+    won't build fails here, by name, with Metal's reason."""
+    import time
+    from PySide6.QtWidgets import QApplication, QWidget
+    from tide.ui import fs_vis
+    if not fs_vis.available():
+        return ["fullscreen visualizers: this qt has no QRhiWidget"]
+    app = QApplication.instance() or QApplication([])
+    host = QWidget()
+    host.resize(480, 300)
+    host.show()
+    app.processEvents()
+    why: list[str] = []
+    vis = fs_vis.FsVisualizer()
+    vis.failed.connect(why.append)
+    vis.hide()
+    vis.setParent(host)
+    vis.setGeometry(host.rect())
+    vis.show()
+    vis.set_running(True)
+    problems: list[str] = []
+    drawn = []
+    for slug in fs_vis.slugs():
+        if slug == fs_vis.OFF:
+            continue
+        vis.set_scene(slug, fade=False)
+        before = vis.frames
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end and not why:
+            app.processEvents()
+            time.sleep(0.01)
+        if why:
+            problems.append(f"fullscreen visualizer {slug}: {why[0]}")
+            break
+        if vis.scene() != slug or not any(k[0] == slug for k in vis._pipes):
+            problems.append(f"fullscreen visualizer {slug}: never drew "
+                            f"(scene {vis.scene()}, {vis.frames - before} frames)")
+        else:
+            drawn.append(f"{slug} {vis.frames - before}")
+    print("fullscreen visualizers:", ", ".join(drawn) or "none drew")
+    vis.stop()
+    host.close()
     return problems
 
 

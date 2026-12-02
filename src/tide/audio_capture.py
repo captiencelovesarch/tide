@@ -52,6 +52,9 @@ _WINDOWS = sys.platform == "win32"
 # stays off there, and what reads the pulse uses the beat maps instead.
 _MAC = sys.platform == "darwin"
 MAC_NO_CAPTURE = "macos can't listen to what's playing"
+# whether this system can capture at all. where it can't, the visualizers
+# shape their picture from the beat map instead (fs_vis.VisAudio)
+CAN_CAPTURE = not _MAC
 # Set once a tide-only capture child exits without ever sending audio
 # (an old Windows, a driver that refuses). Auto mode then stays on the
 # whole-device capture for the rest of the session.

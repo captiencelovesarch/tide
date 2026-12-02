@@ -730,6 +730,13 @@ class VisualizerView(QWidget):
         self._watchdog = QTimer(self)
         self._watchdog.setInterval(1000)
         self._watchdog.timeout.connect(self._check_capture)
+        # macOS: no capture, so the beat map stands in for it (the same
+        # stand-in the fullscreen visualizers use), ticked while on screen
+        self._stand_in = None
+        self._stand_at: float | None = None
+        self._stand_timer = QTimer(self)
+        self._stand_timer.setInterval(16)
+        self._stand_timer.timeout.connect(self._stand_in_tick)
         self._player = None
         self._queue = None
         self._api_provider = None
@@ -1048,6 +1055,8 @@ class VisualizerView(QWidget):
         super().showEvent(event)
         if not self._capturing:
             self._start_capture()
+        elif not audio_capture.CAN_CAPTURE and not self._stand_timer.isActive():
+            self._start_stand_in(quiet=True)
         self._reconcile_watch()
         self._last_bands_at = time.monotonic()
         self._watchdog.start()
@@ -1069,6 +1078,7 @@ class VisualizerView(QWidget):
     def _release_if_hidden(self) -> None:
         if self.isVisible():
             return
+        self._stand_timer.stop()
         if self._capturing:
             self._feed.remove_consumer("visualizer")
             self._capturing = False
@@ -1088,6 +1098,7 @@ class VisualizerView(QWidget):
             self._watching = want
 
     def teardown(self) -> None:
+        self._stand_timer.stop()
         self._feed.remove_consumer("visualizer")
         self._capturing = False
         self._watchdog.stop()
@@ -1100,6 +1111,9 @@ class VisualizerView(QWidget):
     # ---------- capture ----------
 
     def _start_capture(self, quiet: bool = False) -> None:
+        if not audio_capture.CAN_CAPTURE:
+            self._start_stand_in(quiet)
+            return
         ok = self._feed.add_consumer("visualizer", source=self._audio_source_override)
         # registered either way: if this start failed, the next one (ours
         # from the watchdog, or the ambient pulse's) runs the spectrum for us
@@ -1119,6 +1133,10 @@ class VisualizerView(QWidget):
         leave the old one corked, which blocks parec without an EOF). the
         scenes then froze until the tab was re-opened. restart a stopped
         feed; retarget one that's gone quiet."""
+        if not audio_capture.CAN_CAPTURE:
+            if self.isVisible() and not self._stand_timer.isActive():
+                self._start_stand_in(quiet=True)
+            return
         if not self.isVisible() or not self._playing:
             self._last_bands_at = time.monotonic()
             return
@@ -1138,6 +1156,38 @@ class VisualizerView(QWidget):
                 self._feed.retarget()
             except Exception:
                 pass
+
+    def _start_stand_in(self, quiet: bool = False) -> None:
+        """no capture here (macOS): shape the bars and the wave from the
+        song's beat map, like the fullscreen visualizers do."""
+        if self._stand_in is None:
+            from .fs_vis import VisAudio
+            self._stand_in = VisAudio()
+            self._stand_in.set_clock_provider(self._beat_clock)
+            self._stand_in.set_playing(self._playing)
+        self._capturing = True
+        self._stand_at = None
+        self._stand_timer.start()
+        if not quiet:
+            self.status_message.emit(theming.styled_case(
+                "visualizer · following the beat map (macos can't listen to what's playing)"))
+
+    def _stand_in_tick(self) -> None:
+        va = self._stand_in
+        if va is None or not self.isVisible():
+            self._stand_timer.stop()
+            return
+        now = time.monotonic()
+        dt = 1.0 / 60.0 if self._stand_at is None else now - self._stand_at
+        self._stand_at = now
+        if va.playing != self._playing:
+            va.set_playing(self._playing)
+        va.step(now, dt)
+        level = va.spec.level
+        bands = level.reshape(audio_capture.BANDS, -1).mean(axis=1) \
+            if level.size % audio_capture.BANDS == 0 else level
+        self.engine.update_bands(bands)
+        self.engine.update_waveform(np.clip(va.wave * 0.7, -1.0, 1.0).astype(np.float32))
 
     # ---------- actions ----------
 

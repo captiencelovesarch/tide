@@ -41,6 +41,24 @@ from .. import theming
 from . import motion as motion_module, scale
 
 STYLE = "halo"
+
+
+def _mac_shadow(window, on: bool) -> None:
+    """macOS draws a shadow, with a thin edge, around a window's whole
+    see-through rect, which showed as a line round the glow margin. The
+    halo is the window's shadow there, so the system's goes while it's on.
+    Nothing elsewhere."""
+    if sys.platform != "darwin":
+        return
+    try:
+        import objc
+        view = objc.objc_object(c_void_p=int(window.winId()))
+        ns_window = view.window()
+        if ns_window is not None and bool(ns_window.hasShadow()) != on:
+            ns_window.setHasShadow_(on)
+            ns_window.invalidateShadow()
+    except Exception:
+        pass
 MARGIN_PX = 52            # room around the app the glow fades across
 _REST = 0.35              # glow strength between hits
 _BASS = 0.65              # what a full hit adds on top
@@ -133,6 +151,7 @@ class HaloGlow(QWidget):
 
     def _place(self) -> None:
         h = self._host
+        _mac_shadow(h, self._margin <= 0)
         if self._margin <= 0:
             self.hide()
             self._set_input(None)

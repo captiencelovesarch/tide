@@ -23,7 +23,7 @@ transient, and the wins here are for the window you live in.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QCursor, QMouseEvent, QPainter, QPen, QWindow
 from PySide6.QtWidgets import (
     QApplication,
@@ -101,6 +101,9 @@ class EdgeResizer(QObject):
         self._window = window
         self._handle: QWindow | None = None
         self._cursor_on = False      # our resize arrow is overriding
+        # (edges, where the press was, the geometry then) while resizing
+        # by hand: macOS has no startSystemResize
+        self._manual: tuple | None = None
         # the widget's own events are few; this only catches the native
         # window being created or rebuilt, so the filter can follow it
         window.installEventFilter(self)
@@ -154,6 +157,14 @@ class EdgeResizer(QObject):
         if t == QEvent.Leave:
             self._set_cursor(Qt.Edge(0))
             return False
+        if self._manual is not None and obj is self._handle:
+            if t == QEvent.MouseMove and (event.buttons() & Qt.LeftButton):
+                self._drag_to(event.globalPosition().toPoint())
+                return True
+            if t in (QEvent.MouseButtonRelease, QEvent.MouseMove):
+                self._manual = None
+                self._set_cursor(Qt.Edge(0))
+                return t == QEvent.MouseButtonRelease
         if t == QEvent.MouseMove and obj is self._handle:
             if not (event.buttons() & Qt.LeftButton):
                 self._set_cursor(_edges_at(
@@ -169,8 +180,29 @@ class EdgeResizer(QObject):
         if not edges:
             return False
         self._set_cursor(Qt.Edge(0))
-        self._handle.startSystemResize(edges)
+        if not self._handle.startSystemResize(edges):
+            # macOS can't: follow the pointer ourselves until release
+            self._manual = (edges, event.globalPosition().toPoint(),
+                            self._window.geometry())
+            self._set_cursor(edges)
         return True
+
+    def _drag_to(self, pos: QPoint) -> None:
+        edges, start, geo = self._manual
+        dx, dy = pos.x() - start.x(), pos.y() - start.y()
+        w = self._window
+        least = w.minimumSize().expandedTo(w.minimumSizeHint())
+        g = QRect(geo)
+        if edges & Qt.LeftEdge:
+            g.setLeft(min(geo.left() + dx, geo.right() - least.width() + 1))
+        if edges & Qt.RightEdge:
+            g.setRight(max(geo.right() + dx, geo.left() + least.width() - 1))
+        if edges & Qt.TopEdge:
+            g.setTop(min(geo.top() + dy, geo.bottom() - least.height() + 1))
+        if edges & Qt.BottomEdge:
+            g.setBottom(max(geo.bottom() + dy, geo.top() + least.height() - 1))
+        if g != w.geometry():
+            w.setGeometry(g)
 
 
 class _WinButton(QPushButton):
