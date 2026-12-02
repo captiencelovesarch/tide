@@ -75,14 +75,14 @@ jobs:
             echo "links to nothing, removed:"; echo "$broken"
             find build/mac/dist/tide.app -type l ! -exec test -e {} \; -delete
           fi
-          # pyobjc's media modules link Apple's swift runtime through
-          # @rpath, and PyInstaller rewrote their rpath to the app's own
-          # folder: give them the system's swift folder back
+          # pyobjc's media modules (the Intel wheels) link Apple's swift
+          # runtime through @rpath, and PyInstaller rewrote their rpath to
+          # the app's own folder: point them at the system's copy directly
           find build/mac/dist/tide.app -type f \( -name '*.so' -o -name '*.dylib' \) | while read -r f; do
-            if otool -L "$f" | grep -q '@rpath/libswift'; then
-              echo "swift rpath: $f"
-              install_name_tool -add_rpath /usr/lib/swift "$f" 2>/dev/null || true
-            fi
+            for dep in $(otool -L "$f" | awk '/@rpath\/libswift/ {print $1}'); do
+              echo "swift: $f $dep"
+              install_name_tool -change "$dep" "/usr/lib/swift/${dep#@rpath/}" "$f"
+            done
           done
           codesign --force --deep --sign - build/mac/dist/tide.app
           codesign --verify --deep --strict --verbose=2 build/mac/dist/tide.app
