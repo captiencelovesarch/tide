@@ -143,9 +143,10 @@ visualizer_tile_4 = "halo"
 ''')
         self.assertEqual(self.collect(), [])
 
-    def test_precise_timing(self):
+    def test_precise_timing_isnt_offered(self):
+        # the plugin left the store with tide 4
         self.settings.write_text("lyrics_precise = true\n")
-        self.assertEqual(self.collect(), ["lyric-timing"])
+        self.assertEqual(self.collect(), [])
 
     def test_powertools_when_you_made_something(self):
         self.settings.write_text("[keymap]\nplay_pause = \"Ctrl+P\"\n")

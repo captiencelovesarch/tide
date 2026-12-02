@@ -131,7 +131,8 @@ def _carry_spotify(data_dir: Path, cache_dir: Path) -> None:
 MOVED: tuple[Moved, ...] = (
     Moved("extra-sources", "extra sources", _source_on("soundcloud", "bandcamp", "mixcloud"), {}),
     Moved("powertools", "tide powertools", _customised, {}),
-    Moved("lyric-timing", "precise lyric timing", lambda raw: raw.get("lyrics_precise") is True, {}),
+    # precise lyric timing left the store with tide 4: word timing comes
+    # from the lyric sources now, so lyrics_precise brings nothing back
     Moved("vis-tiles", "more visualizer tiles",
           _tile_shown("river", "spectrogram", "halo", "tapper"), {
               "visualizer_river_view": "river_view",

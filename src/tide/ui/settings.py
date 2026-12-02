@@ -526,7 +526,8 @@ class SettingsPage(QWidget):
         bar = QFrame()
         bar.setObjectName("settingsBar")
         bar_row = QHBoxLayout(bar)
-        bar_row.setContentsMargins(0, 0, 0, 0)
+        # a filled strip now (_base.qss), so its text needs room from the edge
+        bar_row.setContentsMargins(12, 6, 6, 6)
         bar_row.setSpacing(8)
         bar_row.addWidget(self.bar_label, stretch=1)
         bar_row.addWidget(self.revert_btn)

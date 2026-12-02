@@ -88,6 +88,11 @@ PLUGIN_START_STAMP: Path = (_PLUGIN_STATE / "starting" if _PLUGIN_STATE is not N
 # what the store installed (store.py); its downloads, previews and the
 # signed index it read last live under PLUGIN_CACHE_DIR
 PLUGIN_STORE_DIR: Path = PLUGIN_DATA_DIR / "installed"
+# on windows and macos config and data are one folder, so "plugins" there
+# is already the store's (installed/ and each plugin's data). your own go
+# beside it, or each of those folders shows up as a plugin that won't read
+if USER_PLUGINS_DIR == PLUGIN_DATA_DIR:
+    USER_PLUGINS_DIR = CONFIG_DIR / "my-plugins"
 # plugins to install once the store answers (plugin_migrate.py)
 PLUGIN_PENDING_FILE: Path = CONFIG_DIR / "plugins-pending.toml"
 

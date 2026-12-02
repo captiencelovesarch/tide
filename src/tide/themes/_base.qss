@@ -523,6 +523,29 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QStatusBar { background: @bg; color: @dim; border: 0; }
 QStatusBar::item { border: 0; }
 
+/* ---------- settings: the unsaved-changes bar ---------- */
+/* filled with the theme's selection pair so it can't be missed. sel_fg
+   is picked to read on sel_bg, and both follow the cover when the accent
+   does. the buttons are outlined in the bar's ink and fill on hover. */
+QFrame#settingsBar {
+    background: @sel_bg;
+    border: 0;
+    border-radius: @radius_strip;
+}
+QFrame#settingsBar QLabel { color: @sel_fg; background: transparent; }
+QFrame#settingsBar QPushButton {
+    background: transparent;
+    color: @sel_fg;
+    border: @border solid;
+    border-color: @sel_fg;
+}
+QFrame#settingsBar QPushButton:hover,
+QFrame#settingsBar QPushButton:pressed {
+    background: @sel_fg;
+    color: @sel_bg;
+    border-color: @sel_fg;
+}
+
 /* ---------- tooltips ---------- */
 QToolTip {
 /*[if brutalist]*/
