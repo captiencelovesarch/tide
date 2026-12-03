@@ -1141,6 +1141,8 @@ class MiniPlayer(QWidget):
         glyph = glyphs.glyph("like_on" if liked else "like_off")
         self.like_btn.setLabel(glyph)
         self.like_btn.setGlyph(glyph)
+        # modern: a liked song's heart takes the accent, like shuffle on
+        self.like_btn.setActiveState(bool(liked), modern_only=True)
 
     def set_like_enabled(self, enabled: bool) -> None:
         self.like_btn.setEnabled(bool(enabled))

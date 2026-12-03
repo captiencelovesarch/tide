@@ -394,14 +394,18 @@ class WindowApplyTests(unittest.TestCase):
         with mock.patch("tide.ui.toast.show_toast") as toast:
             MainWindow._on_output_device_missing(win, "pipewire/headset")
         host, text = toast.call_args.args
-        self.assertEqual(text, "EPOS B20 is not connected, playing on the system default")
+        # the words arrive in the case in force (a lowercase theme lowers
+        # the device's name with them), so the letters are what's checked
+        self.assertEqual(text.lower(),
+                         "epos b20 is not connected, playing on the system default")
 
     def test_notice_falls_back_to_the_name_when_no_label_is_known(self) -> None:
         from tide.ui.window import MainWindow
         win, _c = self._window("pipewire/headset")
         with mock.patch("tide.ui.toast.show_toast") as toast:
             MainWindow._on_output_device_missing(win, "pipewire/headset")
-        self.assertIn("pipewire/headset is not connected", toast.call_args.args[1])
+        self.assertIn("pipewire/headset is not connected",
+                      toast.call_args.args[1].lower())
 
 
 if __name__ == "__main__":

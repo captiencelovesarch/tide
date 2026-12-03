@@ -64,6 +64,7 @@ from .widgets import (
     MonoProgress,
     MonoVolume,
     NowPlayingLabel,
+    Scrub,
 )
 
 
@@ -78,7 +79,7 @@ def _qcolor(theme, key: str, default: str) -> QColor:
 # ============================================================================
 
 
-class BarProgress(QWidget):
+class BarProgress(Scrub, QWidget):
     """Smooth filled rectangle — accent fill on dim track."""
 
     seek_requested = Signal(float)
@@ -105,6 +106,8 @@ class BarProgress(QWidget):
     def setPosition(self, seconds: float) -> None:
         # Position ticks arrive many times a second; repaint only when the
         # fill's end pixel moves.
+        if self._scrub_blocks(seconds):
+            return
         before = self._painted()
         self._position = max(0.0, min(seconds, self._duration or seconds))
         if self._painted() != before:
@@ -113,19 +116,15 @@ class BarProgress(QWidget):
     def _painted(self) -> int:
         if self._duration <= 0:
             return -1
-        return int(self._position / self._duration * self.width())
+        return int(self.shown_position() / self._duration * self.width())
 
     def reset(self) -> None:
         self._position = 0.0
         self._duration = 0.0
         self._enabled = False
+        self._scrub = None
+        self._scrub_hold = None
         self.update()
-
-    def mousePressEvent(self, ev) -> None:
-        if not self._enabled or self._duration <= 0 or self.width() <= 0:
-            return
-        frac = max(0.0, min(1.0, ev.position().x() / self.width()))
-        self.seek_requested.emit(frac * self._duration)
 
     def paintEvent(self, _ev) -> None:
         p = QPainter(self)
@@ -139,7 +138,7 @@ class BarProgress(QWidget):
         p.setBrush(dim)
         p.drawRoundedRect(rect, radius, radius)
         if self._duration > 0:
-            frac = self._position / self._duration
+            frac = self.shown_position() / self._duration
             fw = int(frac * self.width())
             if fw > 0:
                 # The fill's head feathers into the track — no hard
@@ -148,7 +147,7 @@ class BarProgress(QWidget):
                 p.drawRoundedRect(QRect(0, 0, fw, self.height()), radius, radius)
 
 
-class ThinProgress(QWidget):
+class ThinProgress(Scrub, QWidget):
     """1px line + circle handle at position. Cleanest minimal look."""
 
     seek_requested = Signal(float)
@@ -177,6 +176,8 @@ class ThinProgress(QWidget):
     def setPosition(self, seconds: float) -> None:
         # Position ticks arrive many times a second; repaint only when the
         # handle's pixel moves.
+        if self._scrub_blocks(seconds):
+            return
         before = self._painted()
         self._position = max(0.0, min(seconds, self._duration or seconds))
         if self._painted() != before:
@@ -185,19 +186,15 @@ class ThinProgress(QWidget):
     def _painted(self) -> int:
         if self._duration <= 0:
             return -1
-        return int(self._position / self._duration * self.width())
+        return int(self.shown_position() / self._duration * self.width())
 
     def reset(self) -> None:
         self._position = 0.0
         self._duration = 0.0
         self._enabled = False
+        self._scrub = None
+        self._scrub_hold = None
         self.update()
-
-    def mousePressEvent(self, ev) -> None:
-        if not self._enabled or self._duration <= 0 or self.width() <= 0:
-            return
-        frac = max(0.0, min(1.0, ev.position().x() / self.width()))
-        self.seek_requested.emit(frac * self._duration)
 
     def paintEvent(self, _ev) -> None:
         p = QPainter(self)
@@ -210,7 +207,7 @@ class ThinProgress(QWidget):
         p.drawLine(0, cy, self.width(), cy)
         if self._duration <= 0:
             return
-        frac = self._position / self._duration
+        frac = self.shown_position() / self._duration
         x = int(frac * self.width())
         # filled portion in accent, its head feathered into the line (2.3)
         p.setPen(QPen(_feathered_brush(accent, dim, x), 1.6))
@@ -221,7 +218,7 @@ class ThinProgress(QWidget):
         p.drawEllipse(QPointF(x, cy), self.HANDLE_R, self.HANDLE_R)
 
 
-class DottedProgress(QWidget):
+class DottedProgress(Scrub, QWidget):
     """Text-rendered dotted bar: `·····●·····`. Brutalist alt to blocks."""
 
     seek_requested = Signal(float)
@@ -250,6 +247,8 @@ class DottedProgress(QWidget):
     def setPosition(self, seconds: float) -> None:
         # Position ticks arrive many times a second; repaint only when the
         # lit dot moves.
+        if self._scrub_blocks(seconds):
+            return
         before = self._painted()
         self._position = max(0.0, min(seconds, self._duration or seconds))
         if self._painted() != before:
@@ -258,19 +257,15 @@ class DottedProgress(QWidget):
     def _painted(self) -> int:
         if self._duration <= 0:
             return -1
-        return int(self._position / self._duration * (self.CELLS - 1))
+        return int(self.shown_position() / self._duration * (self.CELLS - 1))
 
     def reset(self) -> None:
         self._position = 0.0
         self._duration = 0.0
         self._enabled = False
+        self._scrub = None
+        self._scrub_hold = None
         self.update()
-
-    def mousePressEvent(self, ev) -> None:
-        if not self._enabled or self._duration <= 0 or self.width() <= 0:
-            return
-        frac = max(0.0, min(1.0, ev.position().x() / self.width()))
-        self.seek_requested.emit(frac * self._duration)
 
     def paintEvent(self, _ev) -> None:
         p = QPainter(self)
@@ -282,7 +277,7 @@ class DottedProgress(QWidget):
         cell_w = max(1, self.width() // self.CELLS)
         idx = -1
         if self._duration > 0:
-            idx = int((self._position / self._duration) * (self.CELLS - 1))
+            idx = int((self.shown_position() / self._duration) * (self.CELLS - 1))
         for i in range(self.CELLS):
             x = i * cell_w + cell_w // 2
             if i == idx:
@@ -313,8 +308,137 @@ def _feathered_brush(played: QColor, unplayed: QColor, head_x: float):
     return QBrush(grad)
 
 
+class _SeekSlider(SpringSlider):
+    """The volume bar's slider as a seek bar: no detents to catch on, the
+    wheel left to whatever is behind it, never the keyboard's focus (the
+    arrow keys and space are the player's). ``released`` fires the moment
+    the button comes up, before the handle has finished settling."""
+
+    released = Signal(float)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.set_value_bubble(False)
+
+    def wheelEvent(self, ev) -> None:
+        ev.ignore()
+
+    def mousePressEvent(self, ev) -> None:
+        super().mousePressEvent(ev)
+        self.clearFocus()       # the press took it; hand it straight back
+
+    def mouseReleaseEvent(self, ev) -> None:
+        was = self._drag
+        super().mouseReleaseEvent(ev)
+        if was and not self._drag:
+            self.released.emit(self._value)
+
+    def dragging(self) -> bool:
+        return self._drag
+
+    def groove(self) -> QRectF:
+        return self._groove_rect()
+
+    def top(self) -> float:
+        """y of the top of the handle: the bar's visual top edge."""
+        return self._groove_cy() - self._handle_r()
+
+
+class SpringProgress(QWidget):
+    """The thick seek bar: the volume bar's groove and round handle, the
+    whole song across it. Press anywhere to jump there, or take the handle
+    and drag; the song seeks where you let go. Same surface as the other
+    progress variants."""
+
+    seek_requested = Signal(float)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._position = 0.0
+        self._duration = 0.0
+        self._hold: tuple | None = None     # see Scrub._scrub_blocks
+        self._px = -1
+        self._slider = _SeekSlider(self)
+        self._slider.set_range(0.0, 1.0, 0.0)
+        self._slider.setEnabled(False)
+        self._slider.released.connect(self._on_released)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._slider)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._fit()
+        theming.manager().theme_changed.connect(self._on_theme)
+
+    def _fit(self) -> None:
+        self.setFixedHeight(self._slider.sizeHint().height())
+
+    def _on_theme(self, _theme) -> None:
+        self._fit()
+
+    def setDuration(self, seconds: float) -> None:
+        self._duration = max(0.0, float(seconds))
+        self._slider.setEnabled(self._duration > 0)
+        self._slider.set_range(0.0, max(self._duration, 1e-6), 0.0)
+        self._slider.set_value(min(self._position, self._duration))
+        self._px = -1
+
+    def setPosition(self, seconds: float) -> None:
+        import time
+        hold = self._hold
+        if hold is not None:
+            target, until = hold
+            if abs(float(seconds) - target) > 2.0 and time.monotonic() <= until:
+                return          # the player hasn't caught up with the seek
+            self._hold = None
+        self._position = max(0.0, min(float(seconds), self._duration or float(seconds)))
+        if self._slider.dragging() or self._duration <= 0:
+            return
+        # ticks arrive many times a second; move only when the handle's
+        # pixel does
+        px = int(self._position / self._duration * max(1, self.width()))
+        if px != self._px:
+            self._px = px
+            self._slider.set_value(self._position)
+
+    def reset(self) -> None:
+        self._position = 0.0
+        self._duration = 0.0
+        self._hold = None
+        self._px = -1
+        self._slider.setEnabled(False)
+        self._slider.set_range(0.0, 1.0, 0.0)
+        self._slider.set_value(0.0)
+
+    def _on_released(self, value: float) -> None:
+        import time
+        if self._duration <= 0:
+            return
+        self._position = float(value)
+        self._hold = (self._position, time.monotonic() + 0.8)
+        self.seek_requested.emit(self._position)
+
+    # ---- for the waveform that stands on the bar ----
+
+    def seek_span(self) -> tuple[int, int]:
+        g = self._slider.groove()
+        return int(round(g.left())), int(round(g.width()))
+
+    def seek_top(self) -> int:
+        return int(self._slider.top())
+
+    def scrubbing(self) -> bool:
+        return self._slider.dragging()
+
+    def event_surface(self) -> QWidget:
+        """The child that takes the mouse (waveform_seek listens there)."""
+        return self._slider
+
+
 def make_progress(slug: str) -> QWidget:
     slug = (slug or "blocks").lower()
+    if slug == "spring":
+        return SpringProgress()
     if slug == "bar":
         return BarProgress()
     if slug == "thin":
@@ -970,7 +1094,7 @@ def make_now_label(slug: str) -> NowPlayingLabel:
 # ============================================================================
 
 
-PROGRESS_VARIANTS = ["blocks", "bar", "thin", "dotted"]
+PROGRESS_VARIANTS = ["blocks", "bar", "thin", "dotted", "spring"]
 VOLUME_VARIANTS = ["blocks", "slider", "knob", "wedge", "spring"]
 ALBUM_ART_VARIANTS = ["square", "circle", "polaroid"]
 CONTROLS_VARIANTS = ["bracket", "large", "compact", "icons"]

@@ -129,6 +129,10 @@ class WaveformOverlay(QWidget):
         self.position = 0.0
         self.loading = False
         self.hover_x: float | None = None      # in our coords
+        # (cell width, cell count) when the bar below is a row of cells
+        # (brutalist's text bar): one column of the waveform per cell,
+        # standing exactly on it. None: our own evenly spaced bars.
+        self.cells: tuple[float, int] | None = None
         self.hide()
 
     def bar_metrics(self) -> tuple[int, int]:
@@ -137,6 +141,8 @@ class WaveformOverlay(QWidget):
         return (scale.px(3), scale.px(2)) if modern else (scale.px(2), scale.px(1))
 
     def bar_count(self) -> int:
+        if self.cells is not None:
+            return max(1, int(self.cells[1]))
         bw, gap = self.bar_metrics()
         return max(1, (self.width() + gap) // (bw + gap))
 
@@ -165,17 +171,36 @@ class WaveformOverlay(QWidget):
         play_x = (self.position / self.total * self.width()) if self.total > 0 else -1
         band = float(scale.px(FEATHER_PX))
         p.setPen(Qt.NoPen)
-        for i, v in enumerate(bars):
-            if v is None:
-                continue
-            x = i * (bw + gap)
-            bh = max(min_h, v * (h - 2))
-            p.setBrush(blend(played, unplayed, feather(x + bw / 2.0, play_x, band)))
-            r = QRectF(x, base - bh, bw, bh)
-            if modern:
-                p.drawRoundedRect(r, bw / 2.0, bw / 2.0)
-            else:
-                p.drawRect(r)
+        cells = self.cells
+        if cells is not None:
+            # The text bar's own grid: a block over every cell, as wide as
+            # the cell less a 1px gutter, its height stepped in eighths like
+            # the block glyphs it stands beside. Whole pixels, no smoothing.
+            cw = float(cells[0])
+            gutter = 1.0 if cw >= 4.0 else 0.0
+            steps = 8
+            for i, v in enumerate(bars):
+                if v is None:
+                    continue
+                x = round(i * cw)
+                w = max(1.0, round((i + 1) * cw) - x - gutter)
+                level = max(1, int(math.ceil(max(0.0, min(1.0, v)) * steps)))
+                bh = max(1.0, round((h - 1.0) * level / steps))
+                p.setBrush(blend(played, unplayed,
+                                 feather(x + w / 2.0, play_x, cw * 3.0)))
+                p.drawRect(QRectF(x, h - bh, w, bh))
+        else:
+            for i, v in enumerate(bars):
+                if v is None:
+                    continue
+                x = i * (bw + gap)
+                bh = max(min_h, v * (h - 2))
+                p.setBrush(blend(played, unplayed, feather(x + bw / 2.0, play_x, band)))
+                r = QRectF(x, base - bh, bw, bh)
+                if modern:
+                    p.drawRoundedRect(r, bw / 2.0, bw / 2.0)
+                else:
+                    p.drawRect(r)
 
         def vline(x: float, color: QColor, width: float) -> None:
             pen = QPen(color, width)
@@ -232,14 +257,24 @@ class WaveformSeek(QObject):
 
     def attach(self, progress: QWidget) -> None:
         """Ride ``progress`` (re-call after the layout swaps the variant)."""
-        if self._progress is not None:
-            try:
-                self._progress.removeEventFilter(self)
-            except RuntimeError:
-                pass
+        for old in (self._progress, getattr(self, "_surface", None)):
+            if old is not None:
+                try:
+                    old.removeEventFilter(self)
+                except RuntimeError:
+                    pass
+        self._surface = None
+        # What the old overlay knew about the song. A new bar mid-song (a
+        # layout or theme pick swaps the variant) used to start from an
+        # empty one: nothing re-sent the song's length or its waveform
+        # until the next track, so hovering showed the pointer line alone.
+        carried = None
         if self.overlay is not None:
             try:
-                self.overlay.deleteLater()
+                old = self.overlay
+                carried = (old.values, old.rate, old.total, old.frontier,
+                           old.position, old.loading)
+                old.deleteLater()
             except RuntimeError:
                 pass
             self.overlay = None
@@ -248,8 +283,21 @@ class WaveformSeek(QObject):
             return
         progress.setMouseTracking(True)
         progress.installEventFilter(self)
+        # a bar built around a child that takes the mouse (the thick bar's
+        # slider) says so: the hover and the drag are heard there. It
+        # fills the bar, so its x is the bar's x.
+        surface_of = getattr(progress, "event_surface", None)
+        surface = surface_of() if surface_of is not None else None
+        if surface is not None and surface is not progress:
+            surface.setMouseTracking(True)
+            surface.installEventFilter(self)
+            self._surface = surface
         host = progress.parentWidget() or progress
         self.overlay = WaveformOverlay(host)
+        if carried is not None:
+            ov = self.overlay
+            (ov.values, ov.rate, ov.total, ov.frontier,
+             ov.position, ov.loading) = carried
         self._place()
         self._apply_alpha(self._alpha)
 
@@ -364,13 +412,17 @@ class WaveformSeek(QObject):
     # ------------------------------------------------------------ mouse
 
     def eventFilter(self, obj, ev) -> bool:  # noqa: N802 (Qt)
-        if obj is not self._progress:
+        surface = getattr(self, "_surface", None)
+        if obj is not self._progress and (surface is None or obj is not surface):
             return False
         t = ev.type()
-        if t in (QEvent.Resize, QEvent.Move, QEvent.Show):
-            self._place()
-        elif t == QEvent.Hide and self.overlay is not None:
-            self.overlay.hide()
+        if obj is self._progress:
+            if t in (QEvent.Resize, QEvent.Move, QEvent.Show):
+                self._place()
+            elif t == QEvent.Hide and self.overlay is not None:
+                self.overlay.hide()
+            if surface is not None:
+                return False        # the mouse is the surface's
         if self._mode == "off":
             return False
         if t == QEvent.Enter:
@@ -414,11 +466,24 @@ class WaveformSeek(QObject):
         try:
             g = pr.geometry()
             x0, w = self._span()
+            # where the bar's top really is inside its widget: a text bar's
+            # glyphs and a slider's groove sit lower than the widget's edge
+            top_of = getattr(pr, "seek_top", None)
+            top = int(top_of()) if top_of is not None else 0
+            cells_of = getattr(pr, "seek_cells", None)
+            cells = cells_of() if cells_of is not None else None
         except RuntimeError:
             return
+        if cells is not None:
+            cx, cw, n = cells
+            ov.cells = (float(cw), int(n))
+            x0, w = int(round(cx)), int(math.ceil(cw * n))
+        else:
+            ov.cells = None
         # Above the bar, standing on its top edge.
         h = scale.px(WAVE_PX)
-        ov.setGeometry(g.x() + x0, g.top() - h - scale.px(1), w, h)
+        gap = 0 if cells is not None else scale.px(1)
+        ov.setGeometry(g.x() + x0, g.top() + top - h - gap, w, h)
         if self._alpha > 0:
             ov.show()
             ov.raise_()

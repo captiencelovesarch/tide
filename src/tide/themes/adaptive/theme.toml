@@ -40,7 +40,7 @@ list_marker   = "  "
 visualizer    = "bars-filled"
 
 [slots]
-progress = "bar"
+progress = "spring"
 volume   = "spring"
 album_art= "square"
 controls = "icons"

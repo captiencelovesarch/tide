@@ -313,12 +313,13 @@ class SettingsRefreshButtonTest(_RefreshTestBase):
                              theming.phrase("not signed in"))
             dlg._on_refresh_session()
             self.assertFalse(dlg.refresh_session_btn.isEnabled())
-            self.assertEqual(dlg.refresh_session_status.text(), "checking browsers…")
+            self.assertEqual(dlg.refresh_session_status.text(),
+                             theming.phrase("checking browsers…"))
             self.assertEqual(len(self.stub.calls), 1)
             self.stub.calls[0][0]("brave")
             self.assertTrue(dlg.refresh_session_btn.isEnabled())
             self.assertEqual(dlg.refresh_session_status.text(),
-                             "session refreshed from brave")
+                             theming.phrase("session refreshed from brave"))
         finally:
             dlg.deleteLater()
 

@@ -7,9 +7,13 @@ tokens and repaint here.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, QEvent, QRect, QRectF, QSize, Qt, Signal
+import math
+import time
+
+from PySide6.QtCore import QByteArray, QEvent, QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
-    QColor, QFont, QFontMetrics, QIcon, QImage, QPainter, QPainterPath, QPen,
+    QColor, QFont, QFontMetrics, QFontMetricsF, QIcon, QImage, QPainter,
+    QPainterPath, QPen,
     QPixmap,
 )
 from PySide6.QtSvg import QSvgRenderer
@@ -156,11 +160,22 @@ class BracketButton(QPushButton):
         self._glyph = glyph
         self._update_text()
 
-    def setActiveState(self, on: bool) -> None:
+    def setActiveState(self, on: bool, *, modern_only: bool = False) -> None:
         """Latch/unlatch the accent "mode on" look. QSS reads it via the
         ``activeState`` dynamic property; repolish makes the change land
-        immediately instead of on the next style event."""
-        on = bool(on)
+        immediately instead of on the next style event.
+
+        ``modern_only``: the latch shows in modern themes alone and is
+        dropped (and picked up again) as the theme flips. The like button:
+        modern says "liked" with the accent, the way it says shuffle is
+        on; brutalist says it with the glyph, as it always did."""
+        self._active_wish = bool(on)
+        self._active_modern_only = bool(modern_only)
+        self._sync_active()
+
+    def _sync_active(self) -> None:
+        on = bool(getattr(self, "_active_wish", False)) and (
+            not getattr(self, "_active_modern_only", False) or self._modern())
         if on == self._active_state:
             return
         self._active_state = on
@@ -463,6 +478,8 @@ class BracketButton(QPushButton):
         # All styling lives in QSS for BracketButton, set as object name so
         # the stylesheet can target it precisely.
         self.setObjectName("BracketButton")
+        if getattr(self, "_active_modern_only", False):
+            self._sync_active()     # a modern-only latch follows the flip
         if self._modern():
             # The base sheet owns the face (role / primary / current rules).
             self.setStyleSheet("")
@@ -639,13 +656,93 @@ class BracketButton(QPushButton):
             self._repolish()
 
 
-class MonoProgress(QWidget):
+class Scrub:
+    """Press, drag, release seeking for a progress bar (a mixin, listed
+    before QWidget).
+
+    The bars used to seek on the press and nothing else: a drag did
+    nothing, so you could click to a spot but not scrub to one. Now the
+    bar follows the pointer for as long as the button is down and seeks
+    once, where it is let go. The song keeps playing meanwhile: seeking on
+    every pixel of a drag makes the audio stutter.
+
+    The host has ``_position`` / ``_duration`` / ``_enabled`` and the
+    ``seek_requested`` signal, draws ``shown_position()`` instead of
+    ``_position``, and asks ``_scrub_blocks(seconds)`` first thing in
+    ``setPosition``. ``seek_span()`` (optional) says which part of the
+    widget is the bar."""
+
+    _scrub: float | None = None            # 0..1 while a drag is on
+    _scrub_hold: tuple | None = None       # (where we seeked to, until when)
+
+    def _scrub_frac(self, x: float) -> float:
+        span = getattr(self, "seek_span", None)
+        x0, w = span() if span is not None else (0, self.width())
+        return max(0.0, min(1.0, (float(x) - x0) / w)) if w > 0 else 0.0
+
+    def scrubbing(self) -> bool:
+        return self._scrub is not None
+
+    def shown_position(self) -> float:
+        """What the bar draws: the pointer while dragging, else the song."""
+        if self._scrub is not None:
+            return self._scrub * self._duration
+        return self._position
+
+    def _scrub_blocks(self, seconds: float) -> bool:
+        """True for a position report that is still the old spot: for a
+        moment after a seek the player goes on reporting where it was,
+        and drawing that would bounce the bar back before it catches up."""
+        hold = self._scrub_hold
+        if hold is None:
+            return False
+        target, until = hold
+        if abs(float(seconds) - target) <= 2.0 or time.monotonic() > until:
+            self._scrub_hold = None
+            return False
+        return True
+
+    def mousePressEvent(self, ev) -> None:  # noqa: N802
+        if (ev.button() != Qt.LeftButton or not self._enabled
+                or self._duration <= 0):
+            return
+        self._scrub = self._scrub_frac(ev.position().x())
+        ev.accept()
+        self.update()
+
+    def mouseMoveEvent(self, ev) -> None:  # noqa: N802
+        if self._scrub is None:
+            return
+        frac = self._scrub_frac(ev.position().x())
+        ev.accept()
+        if frac != self._scrub:
+            self._scrub = frac
+            self.update()
+
+    def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
+        if self._scrub is None or ev.button() != Qt.LeftButton:
+            return
+        target = self._scrub_frac(ev.position().x()) * self._duration
+        self._scrub = None
+        # stay where it was let go until the player gets there
+        self._position = target
+        self._scrub_hold = (target, time.monotonic() + 0.8)
+        ev.accept()
+        self.update()
+        self.seek_requested.emit(target)
+
+
+class MonoProgress(Scrub, QWidget):
     """Text-rendered progress bar: `[▮▮▮▮▮▯▯▯▯▯▯▯▯▯▯▯▯▯▯▯]`.
 
-    Click anywhere on the bar to seek. Emits `seek_requested(seconds)`.
-    Non-mono themes can override by setting layout.control_style = "glyph"
-    or "icon" — the widget still paints, just with a continuous bar instead
-    of cells.
+    Click or drag on the bar to seek (Scrub). Emits
+    `seek_requested(seconds)`.
+
+    The cells sit on a fixed grid: every cell is as wide as the wider of
+    the two glyphs. Drawn as runs of text, a font that takes one of the
+    glyphs from a fallback face (they then differ in width) made the bar
+    longer or shorter as it filled, and the waveform above it, measured
+    for the longest case, hung past its end.
     """
 
     seek_requested = Signal(float)
@@ -679,6 +776,8 @@ class MonoProgress(QWidget):
         self.update()
 
     def setPosition(self, seconds: float) -> None:
+        if self._scrub_blocks(seconds):
+            return
         # Position ticks arrive many times a second; repaint only when the
         # filled cell count moves.
         before = self._painted()
@@ -689,32 +788,49 @@ class MonoProgress(QWidget):
     def _painted(self) -> int:
         if self._duration <= 0:
             return -1
-        return max(0, min(self.CELLS, round(self._position / self._duration * self.CELLS)))
+        return max(0, min(self.CELLS, round(
+            self.shown_position() / self._duration * self.CELLS)))
 
     def reset(self) -> None:
         self._position = 0.0
         self._duration = 0.0
         self._enabled = False
+        self._scrub = None
+        self._scrub_hold = None
         self.update()
+
+    # ---- where the cells are (seeking and the waveform measure these) ----
+
+    def _cell_w(self) -> float:
+        fm = QFontMetricsF(self.font())
+        return max(1.0, fm.horizontalAdvance(self.FILLED_CHAR),
+                   fm.horizontalAdvance(self.EMPTY_CHAR))
+
+    def _bar_x(self) -> float:
+        return QFontMetricsF(self.font()).horizontalAdvance("[")
+
+    def seek_cells(self) -> tuple[float, float, int]:
+        """(x of the first cell, one cell's width, how many cells)."""
+        return self._bar_x(), self._cell_w(), self.CELLS
 
     def seek_span(self) -> tuple[int, int]:
         """(x, width) of the cells between the brackets. The text bar is
         only as wide as its cells, not the widget, so seeks and the
         waveform above it (waveform_seek) both measure against this."""
-        fm = QFontMetrics(self.font())
-        x = fm.horizontalAdvance("[")
-        cells = max(fm.horizontalAdvance(self.FILLED_CHAR * self.CELLS),
-                    fm.horizontalAdvance(self.EMPTY_CHAR * self.CELLS))
-        return x, max(0, min(cells, self.width() - 2 * x))
+        x, cw, n = self.seek_cells()
+        return int(round(x)), max(0, int(round(min(cw * n, self.width() - 2 * x))))
 
-    def mousePressEvent(self, event) -> None:
-        if not self._enabled or self._duration <= 0:
-            return
-        x0, w = self.seek_span()
-        if w <= 0:
-            return
-        frac = max(0.0, min(1.0, (event.position().x() - x0) / w))
-        self.seek_requested.emit(frac * self._duration)
+    def _baseline(self) -> float:
+        fm = QFontMetricsF(self.font())
+        return (self.height() - fm.height()) / 2.0 + fm.ascent()
+
+    def seek_top(self) -> int:
+        """y of the top of the cells' ink: what the waveform stands on.
+        The widget is taller than its glyphs, by an amount that depends on
+        the font, so its own top edge is not the bar's."""
+        fm = QFontMetricsF(self.font())
+        ink = fm.tightBoundingRect(self.FILLED_CHAR)
+        return int(math.floor(self._baseline() + ink.top()))
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
@@ -724,59 +840,40 @@ class MonoProgress(QWidget):
         fg, dim, accent = (legibility.ink(self, _color(theme, k, d))
                            for k, d in (("fg", "#e6e6e6"), ("dim", "#6f6f6f"),
                                         ("accent", "#d4b95e")))
-
         p.setFont(self.font())
-        rect = self.rect()
+        fm = QFontMetricsF(self.font())
+        base = self._baseline()
+        x0, cw, cells = self.seek_cells()
 
+        def cell(i: int, ch: str) -> None:
+            # centred in its slot, so a narrower glyph doesn't drift left
+            p.drawText(QPointF(x0 + i * cw + (cw - fm.horizontalAdvance(ch)) / 2.0,
+                               base), ch)
+
+        p.setPen(dim)
+        p.drawText(QPointF(0.0, base), "[")
+        p.drawText(QPointF(x0 + cells * cw, base), "]")
         if self._duration <= 0:
-            p.setPen(dim)
-            text = "[" + (self.EMPTY_CHAR * self.CELLS) + "]"
-            p.drawText(rect, Qt.AlignVCenter | Qt.AlignLeft, text)
+            for i in range(cells):
+                cell(i, self.EMPTY_CHAR)
             return
 
-        frac = self._position / self._duration if self._duration else 0
-        filled = max(0, min(self.CELLS, round(frac * self.CELLS)))
-        empty = self.CELLS - filled
-
-        # Draw the brackets in dim, the filled cells in accent, empties in fg.
-        p.setPen(dim)
-        bracket_open = "["
-        bracket_close = "]"
-        fm = QFontMetrics(self.font())
-        x = 0
-        # opening bracket
-        p.drawText(QRect(x, 0, fm.horizontalAdvance(bracket_open), rect.height()),
-                   Qt.AlignVCenter | Qt.AlignLeft, bracket_open)
-        x += fm.horizontalAdvance(bracket_open)
-        # filled cells — the last few ease from accent toward the empty
-        # cells' ink, so the head has no hard switch (2.3)
-        if filled:
-            from .waveform_seek import blend
-            fade = min(3, filled)
-            solid = filled - fade
-            if solid:
-                p.setPen(accent)
-                chunk = self.FILLED_CHAR * solid
-                w = fm.horizontalAdvance(chunk)
-                p.drawText(QRect(x, 0, w, rect.height()), Qt.AlignVCenter | Qt.AlignLeft, chunk)
-                x += w
-            cw = fm.horizontalAdvance(self.FILLED_CHAR)
-            for j in range(fade):
-                p.setPen(blend(accent, fg, (j + 1) / (fade + 2)))
-                p.drawText(QRect(x, 0, cw, rect.height()),
-                           Qt.AlignVCenter | Qt.AlignLeft, self.FILLED_CHAR)
-                x += cw
-        # empty cells
-        if empty:
-            p.setPen(fg)
-            chunk = self.EMPTY_CHAR * empty
-            w = fm.horizontalAdvance(chunk)
-            p.drawText(QRect(x, 0, w, rect.height()), Qt.AlignVCenter | Qt.AlignLeft, chunk)
-            x += w
-        # closing bracket
-        p.setPen(dim)
-        p.drawText(QRect(x, 0, fm.horizontalAdvance(bracket_close), rect.height()),
-                   Qt.AlignVCenter | Qt.AlignLeft, bracket_close)
+        frac = self.shown_position() / self._duration
+        filled = max(0, min(cells, round(frac * cells)))
+        # filled cells in accent; the last few ease toward the empty
+        # cells' ink, so the head has no hard switch (2.3). empties in fg.
+        from .waveform_seek import blend
+        fade = min(3, filled)
+        solid = filled - fade
+        p.setPen(accent)
+        for i in range(solid):
+            cell(i, self.FILLED_CHAR)
+        for j in range(fade):
+            p.setPen(blend(accent, fg, (j + 1) / (fade + 2)))
+            cell(solid + j, self.FILLED_CHAR)
+        p.setPen(fg)
+        for i in range(filled, cells):
+            cell(i, self.EMPTY_CHAR)
 
 
 class MonoVolume(QWidget):

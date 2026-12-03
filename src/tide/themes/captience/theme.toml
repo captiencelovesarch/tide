@@ -48,7 +48,7 @@ list_marker   = "  "
 visualizer    = "dot-matrix"
 
 [slots]
-progress = "bar"
+progress = "spring"
 volume   = "spring"
 album_art= "square"
 controls = "icons"
@@ -83,7 +83,7 @@ art_transition            = "pop"
 [look.layout_overrides]
 controls  = "icons"
 now_label = "headline"
-progress  = "bar"
+progress  = "spring"
 volume    = "spring"
 
 [look.glyph_overrides]

@@ -2733,6 +2733,8 @@ class MainWindow(QMainWindow):
         glyph = glyphs.glyph("like_on" if self._liked_current else "like_off")
         self.like_btn.setLabel(glyph)
         self.like_btn.setGlyph(glyph)
+        # modern: a liked song's heart takes the accent, like shuffle on
+        self.like_btn.setActiveState(self._liked_current, modern_only=True)
         for w in self._companions():
             w.set_liked(self._liked_current)
         from .. import plugin_host
