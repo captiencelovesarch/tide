@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import (
     QEvent,
     QObject,
+    QPoint,
     QThread,
     QTimer,
     Qt,
@@ -1186,6 +1187,17 @@ class MainWindow(QMainWindow):
 
         self.volume = make_volume(self._slot_volume)
         self.volume.volume_changed.connect(self._on_volume_changed)
+        # A speaker beside the volume bar. It says which bar this is (the
+        # thick seek bar looks the same), and a click picks where the
+        # music plays. It travels with the volume: same place in the bar,
+        # shown and sized with it (_bar_rows, _apply_bar_extras).
+        self.speaker_btn = BracketButton("out")
+        self.speaker_btn.setIconKey("speaker")
+        self.speaker_btn.setFocusPolicy(Qt.NoFocus)
+        theming.say(self.speaker_btn, "volume. click to pick where music plays",
+                    setter="setToolTip")
+        self.speaker_btn.clicked.connect(
+            lambda _=False: self.show_output_menu(self.speaker_btn))
 
         # Playback-speed indicator + popover. Shows current speed (e.g.
         # [1.0×]); click to open the popover, right-click to reset. Wired
@@ -4236,8 +4248,84 @@ class MainWindow(QMainWindow):
         self._fit_nav_rail(self._theme, animate=True,
                            on_done=None if collapsed else _labels)
 
+    def _sync_speaker_icon(self, value: int | None = None) -> None:
+        """The speaker is crossed out at volume 0."""
+        try:
+            value = self.volume.volume() if value is None else int(value)
+        except Exception:
+            return
+        key = "speaker_off" if value <= 0 else "speaker"
+        for btn in (getattr(self, "speaker_btn", None),
+                    getattr(getattr(self, "_fs", None), "speaker_btn", None)):
+            if btn is not None and btn.iconKey() != key:
+                btn.setIconKey(key)
+
+    def show_output_menu(self, anchor: QWidget | None = None) -> None:
+        """Where the music plays, as a menu under ``anchor`` (the speaker):
+        the system default, then every output device, the one in use
+        ticked. A pick is saved and applied at once; the song keeps
+        going."""
+        from . import settings_schema
+        s = getattr(self, "_settings", None)
+        if s is None:
+            return
+        try:
+            devices = list(self.player.list_output_devices())
+        except Exception:
+            devices = []
+        saved = str(s.output_device or "")
+        # mpv lists every route to the same hardware, some fifty entries
+        # on an ordinary desktop. The menu shows the sound server's own
+        # devices; the rest sit under "more devices". A saved pick from
+        # the rest stays in the main list, so it is always in sight.
+        main, rest = settings_schema.everyday_output_devices(devices)
+        picked = [d for d in rest if d[0] == saved]
+        rest = [d for d in rest if d[0] != saved]
+        rows = settings_schema.output_device_rows(
+            main + picked, saved, str(s.output_device_label or ""))
+        menu = QMenu(self)
+        head = menu.addAction(theming.phrase("play on"))
+        head.setEnabled(False)
+        menu.addSeparator()
+
+        def add(to, name: str, label: str) -> None:
+            # "system default" and "(not connected)" are tide's words; a
+            # device's own name is shown as written
+            text = (theming.phrase(label) if not name
+                    else theming.styled_case(label))
+            act = to.addAction(text)
+            act.setCheckable(True)
+            act.setChecked(name == saved)
+            act.triggered.connect(lambda _=False, n=name: self._pick_output_device(n))
+
+        for name, label in rows:
+            add(menu, name, label)
+        if rest:
+            menu.addSeparator()
+            more = menu.addMenu(theming.phrase("more devices"))
+            for name, label in settings_schema.output_device_rows(rest)[1:]:
+                add(more, name, label)
+        anchor = anchor or getattr(self, "speaker_btn", None) or self
+        # above the speaker: the bar sits at the bottom of the window
+        height = menu.sizeHint().height()
+        menu.exec(anchor.mapToGlobal(anchor.rect().topLeft())
+                  - QPoint(0, height + 4))
+
+    def _pick_output_device(self, name: str) -> None:
+        s = getattr(self, "_settings", None)
+        if s is None or str(s.output_device or "") == name:
+            return
+        s.output_device = name
+        try:
+            from .. import settings as settings_module
+            settings_module.save_fields(s, "output_device")
+        except Exception:
+            pass
+        self.apply_output_device_setting()
+
     def _on_volume_changed(self, value: int) -> None:
         self.player.set_volume(value)
+        self._sync_speaker_icon(value)
         if self._fs is not None:
             self._fs.set_volume(value)
         # Persist debounced (see _schedule_settings_save) — a wheel spin
@@ -4255,6 +4343,7 @@ class MainWindow(QMainWindow):
         """Called once at startup so the widget + mpv start in sync without
         triggering a re-save."""
         self.volume.setVolume(value, emit=False)
+        self._sync_speaker_icon(value)
         self.player.set_volume(value)
 
     def _refresh_speed_support(self) -> None:
@@ -4573,10 +4662,19 @@ class MainWindow(QMainWindow):
         order = list(getattr(self, "_bar_cfg", None) and self._bar_cfg["order"]
                      or bar_config.DEFAULT_ORDER)
         gap = order.index(bar_config.GAP)
-        left = [self._bar_widget(i) for i in order[:gap]]
-        right = [self._bar_widget(i) for i in order[gap + 1:]]
-        return ([w for w in left if w is not None],
-                [w for w in right if w is not None])
+
+        def widgets(items) -> list:
+            out = []
+            for item in items:
+                w = self._bar_widget(item)
+                if w is None:
+                    continue
+                if item == "volume" and getattr(self, "speaker_btn", None) is not None:
+                    out.append(self.speaker_btn)    # the speaker leads its bar
+                out.append(w)
+            return out
+
+        return widgets(order[:gap]), widgets(order[gap + 1:])
 
     def _strip_mode(self) -> str:
         return "compact" if getattr(self, "_layout_mode", "classic") == "compact" \
@@ -4599,6 +4697,10 @@ class MainWindow(QMainWindow):
                 w.setVisible(item not in hidden)
                 self._size_bar_widget(w, bar_config.SIZE_FACTORS[
                     cfg["sizes"].get(item, "m")])
+                if item == "volume" and getattr(self, "speaker_btn", None) is not None:
+                    self.speaker_btn.setVisible(item not in hidden)
+                    self.speaker_btn.setSizeFactor(bar_config.SIZE_FACTORS[
+                        cfg["sizes"].get(item, "m")])
             except RuntimeError:
                 pass
         art_px = bar_config.ART_SIZES.get(cfg["art"], 96)
@@ -4837,7 +4939,7 @@ class MainWindow(QMainWindow):
                 # them explicitly — survival shouldn't hinge on event-loop
                 # timing or on every layout variant re-including them.
                 self.audio_fx_btn, self.speed_btn, self.sleep_btn,
-                self.fullscreen_btn]
+                self.fullscreen_btn, getattr(self, "speaker_btn", None)]
         # Pull our widgets out of the old layout so the layout deletion
         # doesn't take them with it.
         for w in keep:

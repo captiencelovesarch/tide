@@ -408,5 +408,60 @@ class WindowApplyTests(unittest.TestCase):
                       toast.call_args.args[1].lower())
 
 
+class EverydayDevicesTests(unittest.TestCase):
+    """The speaker's menu offers the sound server's own devices; the other
+    routes to the same hardware go under "more devices"."""
+
+    DESKTOP = [
+        ("auto", "Autoselect device"),
+        ("pipewire", "Default (pipewire)"),
+        ("pipewire/alsa_output.hdmi", "Monitor"),
+        ("pipewire/alsa_output.usb", "Headset"),
+        ("pulse/alsa_output.hdmi", "Monitor"),
+        ("pulse/alsa_output.usb", "Headset"),
+        ("alsa", "Default (alsa)"),
+        ("alsa/lavrate", "Rate Converter Plugin"),
+        ("alsa/sysdefault:CARD=PCH", "HDA Intel PCH/Default Audio Device"),
+        ("alsa/surround51:CARD=PCH,DEV=0", "HDA Intel PCH/5.1 Surround"),
+        ("alsa/hdmi:CARD=HDMI,DEV=0", "HDA ATI HDMI/HDMI Audio Output"),
+        ("jack", "Default (jack)"),
+    ]
+
+    def test_a_sound_server_wins_and_each_device_shows_once(self) -> None:
+        from tide.ui.settings_schema import everyday_output_devices
+        main, rest = everyday_output_devices(self.DESKTOP)
+        self.assertEqual([n for n, _d in main],
+                         ["pipewire/alsa_output.hdmi", "pipewire/alsa_output.usb"])
+        names = [n for n, _d in rest]
+        self.assertIn("pulse/alsa_output.usb", names)
+        self.assertIn("alsa/surround51:CARD=PCH,DEV=0", names)
+        self.assertNotIn("auto", names)
+
+    def test_pulse_when_there_is_no_pipewire(self) -> None:
+        from tide.ui.settings_schema import everyday_output_devices
+        devices = [d for d in self.DESKTOP if not d[0].startswith("pipewire")]
+        main, _rest = everyday_output_devices(devices)
+        self.assertEqual([n for n, _d in main],
+                         ["pulse/alsa_output.hdmi", "pulse/alsa_output.usb"])
+
+    def test_plain_alsa_keeps_card_defaults_and_digital_outs(self) -> None:
+        from tide.ui.settings_schema import everyday_output_devices
+        devices = [d for d in self.DESKTOP
+                   if not d[0].startswith(("pipewire", "pulse"))]
+        main, rest = everyday_output_devices(devices)
+        self.assertEqual([n for n, _d in main],
+                         ["alsa/sysdefault:CARD=PCH", "alsa/hdmi:CARD=HDMI,DEV=0"])
+        self.assertIn("alsa/surround51:CARD=PCH,DEV=0", [n for n, _d in rest])
+
+    def test_windows_and_an_unknown_setup(self) -> None:
+        from tide.ui.settings_schema import everyday_output_devices
+        win = [("auto", "Autoselect device"), ("wasapi/{a}", "Speakers"),
+               ("wasapi/{b}", "Headphones"), ("openal", "Default (openal)")]
+        self.assertEqual([n for n, _d in everyday_output_devices(win)[0]],
+                         ["wasapi/{a}", "wasapi/{b}"])
+        odd = [("auto", "Autoselect device"), ("sndio", "Default (sndio)")]
+        self.assertEqual(everyday_output_devices(odd), ([("sndio", "Default (sndio)")], []))
+
+
 if __name__ == "__main__":
     unittest.main()

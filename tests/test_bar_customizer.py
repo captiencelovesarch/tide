@@ -150,7 +150,10 @@ class WindowBarTests(_WindowCase):
     def test_reorder_rebuilds_rows(self) -> None:
         self.w.set_bar_layout(bar_config.move({}, "volume", 0), persist=False)
         left, _right = self.w._bar_rows()
-        self.assertIs(left[0], self.w.volume)
+        # the speaker leads its bar wherever the volume goes
+        self.assertIs(left[0], self.w.speaker_btn)
+        self.assertIs(left[1], self.w.volume)
+        self.assertIs(self.w.speaker_btn.parentWidget(), self.w.strip)
         # every bar widget survived the rebuild, parented to the strip
         for item in bar_config.ITEMS:
             self.assertIs(self.w._bar_widget(item).parentWidget(), self.w.strip)

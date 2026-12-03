@@ -184,6 +184,38 @@ def output_device_rows(
     return tuple(rows)
 
 
+# The sound servers whose own device list is the one a person means, best
+# first. mpv lists every route to the same hardware: the server's devices,
+# then the same cards again through pulse, then alsa's forty raw entries
+# (each card's surround layouts, its converter plugins), then jack, openal,
+# sdl and sndio.
+_SOUND_SERVERS: tuple[str, ...] = ("pipewire", "pulse", "wasapi", "coreaudio")
+# With no sound server, alsa's entries worth showing: a card's default,
+# its hdmi outs and its s/pdif.
+_ALSA_EVERYDAY: tuple[str, ...] = ("alsa/sysdefault:", "alsa/hdmi:", "alsa/iec958:")
+
+
+def everyday_output_devices(
+    devices: list[tuple[str, str]],
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """(the devices to offer first, the rest). The first list is one
+    sound server's own devices: the speakers, headsets and screens that
+    are really plugged in, each once. The rest is every other route mpv
+    knows, kept reachable but out of the way."""
+    devices = [(n, d) for n, d in devices if n and n != "auto"]
+    main: list[tuple[str, str]] = []
+    for server in _SOUND_SERVERS:
+        main = [(n, d) for n, d in devices if n.startswith(server + "/")]
+        if main:
+            break
+    if not main:
+        main = [(n, d) for n, d in devices if n.startswith(_ALSA_EVERYDAY)]
+    if not main:
+        return devices, []
+    chosen = {n for n, _d in main}
+    return main, [(n, d) for n, d in devices if n not in chosen]
+
+
 def output_device_choices() -> tuple[tuple[str, str], ...]:
     """Where music can play, read from mpv each time it's asked."""
     devices: list[tuple[str, str]] = []

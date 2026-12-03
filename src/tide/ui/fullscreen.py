@@ -422,6 +422,14 @@ class FullscreenPlayer(QWidget):
         self._volume_slug = getattr(window, "_slot_volume", "") or "blocks"
         self.volume = make_volume(self._volume_slug)
         self.volume.volume_changed.connect(self._on_volume_picked)
+        # the main bar's speaker: names the volume bar, picks the output
+        self.speaker_btn = BracketButton("out")
+        self.speaker_btn.setIconKey("speaker")
+        self.speaker_btn.setFocusPolicy(Qt.NoFocus)
+        theming.say(self.speaker_btn, "volume. click to pick where music plays",
+                    setter="setToolTip")
+        self.speaker_btn.clicked.connect(
+            lambda _=False: self._window.show_output_menu(self.speaker_btn))
 
         self._bottom_bar = QWidget()
         self._bottom_bar.setMouseTracking(True)
@@ -441,6 +449,7 @@ class FullscreenPlayer(QWidget):
         bottom.addSpacing(_scale.px(18))
         bottom.addWidget(self.speed_btn)
         bottom.addSpacing(_scale.px(6))
+        bottom.addWidget(self.speaker_btn)
         bottom.addWidget(self.volume)
         self._bottom_layout = bottom
         col.addWidget(self._bottom_bar)
@@ -906,6 +915,9 @@ class FullscreenPlayer(QWidget):
     def set_volume(self, value: int) -> None:
         """Main window → here. Display only, never re-emits."""
         self.volume.setVolume(int(value), emit=False)
+        key = "speaker_off" if int(value) <= 0 else "speaker"
+        if self.speaker_btn.iconKey() != key:
+            self.speaker_btn.setIconKey(key)
 
     def set_speed(self, value: float) -> None:
         self.speed_btn.set_speed(float(value), emit=False)
