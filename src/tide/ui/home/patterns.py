@@ -11,7 +11,7 @@ chips) and lays them out in one of the home engine's shapes:
     circle_row  — the existing ShelfRow with circular artist cards
     ranked_list — charts: big dim numeral + trend glyph per row
     chip_row    — moods & genres pills
-    hero        — greeting + keep-listening resume card
+    hero        — the greeting, where you left off, your week (hero.py)
 
 Every item-bearing pattern emits ``item_activated(payload)`` and lets the
 HomeView do the dispatching — patterns are layout, not navigation.
@@ -19,9 +19,8 @@ HomeView do the dispatching — patterns are layout, not navigation.
 from __future__ import annotations
 
 from PySide6.QtCore import QRectF, QRect, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPixmap
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath
 from PySide6.QtWidgets import (
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QScrollArea,
@@ -305,6 +304,7 @@ class ShelfHeader(QWidget):
             text.addWidget(self.note)
 
         row = QHBoxLayout(self)
+        self._row = row
         # the air between two shelves lives here, over the title
         row.setContentsMargins(0, _scale.px(self.TOP_AIR), 0, 0)
         row.setSpacing(_scale.px(8))
@@ -318,15 +318,21 @@ class ShelfHeader(QWidget):
                 lambda: self.play_all.emit(list(self._tracks)))
             row.addWidget(self.play_btn, alignment=Qt.AlignBottom)
 
+    def add_tail(self, widget: QWidget) -> None:
+        """Put ``widget`` at the right end of the row (a shelf's arrows)."""
+        self._row.addWidget(widget, alignment=Qt.AlignBottom)
+
 
 # ---------- patterns ----------
 
 
 class TapGrid(QScrollArea):
-    """Quick-picks: 4-row columns of compact rows, scrolled horizontally.
-    Scrolling *is* the paging — no chevron buttons to babysit. The
+    """Quick-picks: 4-row columns of compact rows, paged sideways. The
     columns are sized so a whole number of them fills the width; the rest
-    run past the right edge and scroll into view a page at a time."""
+    run past the right edge. ``arrows()`` gives the ‹ › pair for the
+    shelf's header, each press one page, landing on a column. There is no
+    scrollbar: in the modern looks a thin bar under the rows read as a
+    divider, not a scroller. A sideways wheel or swipe still scrolls."""
 
     item_activated = Signal(object)
     ROWS = 4
@@ -336,10 +342,13 @@ class TapGrid(QScrollArea):
     def __init__(self, items: list, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         from .. import scale as _scale
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setWidgetResizable(True)
         self.setFrameShape(QScrollArea.NoFrame)
+        self._arrows: QWidget | None = None
+        self.prev_btn: BracketButton | None = None
+        self.next_btn: BracketButton | None = None
         self.grid = ResponsiveGrid(
             min_tile=_scale.px(self.MIN_COL), max_tile=_scale.px(self.MAX_COL),
             gap=_scale.px(14), row_gap=_scale.px(4), rows=self.ROWS)
@@ -349,17 +358,72 @@ class TapGrid(QScrollArea):
             self.grid.add(row)
         self.setWidget(self.grid)
         self.setFixedHeight(self.block_height())
+        from .. import smooth_scroll
+        smooth_scroll.install(self)
+        bar = self.horizontalScrollBar()
+        bar.rangeChanged.connect(self._sync_arrows)
+        bar.valueChanged.connect(self._sync_arrows)
 
     @classmethod
     def block_height(cls) -> int:
         """How tall a tap grid is, whatever is in it."""
         from .. import scale as _scale
         return (cls.ROWS * _scale.px(CompactTrackRow.HEIGHT)
-                + (cls.ROWS - 1) * _scale.px(4) + _scale.px(14))
+                + (cls.ROWS - 1) * _scale.px(4) + _scale.px(4))
 
     def resizeEvent(self, ev) -> None:
         super().resizeEvent(ev)
         self.grid.set_avail_width(self.viewport().width())
+
+    # -- paging --
+
+    def arrows(self) -> QWidget:
+        """The ‹ › pair (``[<] [>]`` in brutalist), made once. Hidden while
+        everything fits; each end's arrow greys out when you're there."""
+        if self._arrows is None:
+            from .. import scale as _scale
+            box = QWidget()
+            lay = QHBoxLayout(box)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.setSpacing(_scale.px(4))
+            for attr, label, key, tip, way in (
+                    ("prev_btn", "<", "chevron_left", "previous page", -1),
+                    ("next_btn", ">", "chevron_right", "next page", 1)):
+                b = BracketButton(label)
+                b.setIconKey(key)
+                b.setRole("icon")
+                b.setFocusPolicy(Qt.NoFocus)
+                theming.say(b, tip, setter="setToolTip")
+                b.clicked.connect(lambda _=False, w=way: self.page(w))
+                lay.addWidget(b)
+                setattr(self, attr, b)
+            self._arrows = box
+            self._sync_arrows()
+        return self._arrows
+
+    def _pitch(self) -> int:
+        from .. import scale as _scale
+        return max(1, self.grid.tile_width() + _scale.px(14))
+
+    def page(self, way: int) -> None:
+        """One page left (-1) or right (+1), landing on a column's edge."""
+        from .. import smooth_scroll
+        bar = self.horizontalScrollBar()
+        pitch = self._pitch()
+        per_page = max(1, self.grid.columns())
+        glide = smooth_scroll.install(self)
+        here = glide.target(horizontal=True)
+        col = round(here / pitch) + way * per_page
+        want = min(bar.maximum(), max(bar.minimum(), col * pitch))
+        glide.glide_to(x=want)
+
+    def _sync_arrows(self, *_args) -> None:
+        if self._arrows is None:
+            return
+        bar = self.horizontalScrollBar()
+        self._arrows.setVisible(bar.maximum() > bar.minimum())
+        self.prev_btn.setEnabled(bar.value() > bar.minimum())
+        self.next_btn.setEnabled(bar.value() < bar.maximum())
 
 
 class DenseGrid(ResponsiveGrid):
@@ -566,194 +630,11 @@ class ChipRow(QWidget):
             self.chips.append(btn)
 
 
-def _fmt_minutes(m: float) -> str:
-    m = int(round(m))
-    if m >= 60:
-        return f"{m // 60}h {m % 60:02d}m"
-    return f"{m}m"
-
-
-class _WeekChart(QWidget):
-    """Seven bars of listening time, oldest day on the left, today on the
-    right in the accent, each day's initial under its bar. modern rounds
-    the bars; brutalist keeps them square."""
-
-    BAR = 14
-    GAP = 9
-    HEIGHT = 58
-
-    def __init__(self, minutes: list[float], days: list[str],
-                 parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._minutes = list(minutes)
-        self._days = list(days)
-        self._theme = theming.manager().current_effective()
-        self._fit()
-        self.setToolTip("\n".join(
-            f"{theming.phrase(d)} · {_fmt_minutes(m)}"
-            for d, m in zip(self._day_names(), self._minutes)))
-        theming.manager().theme_changed.connect(self._on_theme)
-
-    def _day_names(self) -> list[str]:
-        import datetime as _dt
-        today = _dt.date.today()
-        return [(today - _dt.timedelta(days=6 - i)).strftime("%a").lower()
-                for i in range(7)]
-
-    def _fit(self) -> None:
-        from .. import scale as _scale
-        w = 7 * _scale.px(self.BAR) + 6 * _scale.px(self.GAP)
-        self.setFixedSize(w, _scale.px(self.HEIGHT))
-
-    def _on_theme(self, theme) -> None:
-        self._theme = theme
-        self._fit()
-        self.update()
-
-    def paintEvent(self, _ev) -> None:
-        from .. import scale as _scale
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing, True)
-        theme = self._theme
-        modern = getattr(theme, "aesthetic", "") == "modern"
-        accent = _qcolor(theme, "accent", "#d4b95e")
-        dim = _qcolor(theme, "dim", "#6f6f6f")
-        fg = _qcolor(theme, "fg", "#e6e6e6")
-        fm = QFontMetrics(self.font())
-        label_h = fm.height()
-        bar, gap = _scale.px(self.BAR), _scale.px(self.GAP)
-        chart_h = self.height() - label_h - _scale.px(4)
-        peak = max(max(self._minutes, default=0.0), 1.0)
-        radius = min(bar / 2.0, 3.0) if modern else 0.0
-        for i, m in enumerate(self._minutes):
-            x = i * (bar + gap)
-            h = max(_scale.px(2), round(chart_h * m / peak)) if m > 0 \
-                else _scale.px(2)
-            bar_rect = QRectF(x, chart_h - h, bar, h)
-            col = legibility.ink(self, QColor(accent if i == 6 else dim),
-                                 bar_rect.toAlignedRect())
-            if m <= 0:
-                col.setAlpha(90)
-            p.setPen(Qt.NoPen)
-            p.setBrush(col)
-            p.drawRoundedRect(bar_rect, radius, radius)
-            day_rect = QRect(x - gap // 2, chart_h + _scale.px(4),
-                             bar + gap, label_h)
-            day = theming.phrase(self._days[i], theme=theme)
-            p.setPen(legibility.text_ink(p, fg if i == 6 else dim, day_rect,
-                                         Qt.AlignHCenter | Qt.AlignTop, day))
-            p.drawText(day_rect, Qt.AlignHCenter | Qt.AlignTop, day)
-        p.end()
-
-
-class _RepeatRow(QWidget):
-    """One on-repeat song: small art, the title, artist and play count
-    under it. Click to play."""
-
-    clicked = Signal(object)            # Track
-    ART = 34
-    TEXT_W = 230
-
-    def __init__(self, track, plays: int, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        from .. import scale as _scale
-        self._track = track
-        self._theme = theming.manager().current_effective()
-        self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip(f"{track.artists} — {track.title}")
-        self._art = QLabel()
-        px = _scale.px(self.ART)
-        self._art.setFixedSize(px, px)
-        self._title = QLabel()
-        self._title.setTextFormat(Qt.PlainText)
-        self._sub = QLabel()
-        self._sub.setTextFormat(Qt.PlainText)
-        self._sub.setProperty("class", "dim")
-        self._raw_title = track.title or ""
-        self._plays = int(plays)
-        text = QVBoxLayout()
-        text.setContentsMargins(0, 0, 0, 0)
-        text.setSpacing(0)
-        text.addWidget(self._title)
-        text.addWidget(self._sub)
-        row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(_scale.px(8))
-        row.addWidget(self._art, alignment=Qt.AlignVCenter)
-        row.addLayout(text)
-        row.addStretch(1)
-        # The cover is re-read from art_cache on a theme change rather than
-        # held here: a full-size decode per tile adds up across a shelf.
-        self._art_src = track.thumbnail or ""
-        self._set_texts()
-        url = self._art_src
-        if url:
-            img = art_cache.cache().request(url, self._on_art)
-            if img is not None:
-                self._on_art(img)
-        theming.manager().theme_changed.connect(self._on_theme)
-
-    def _set_texts(self) -> None:
-        from .. import scale as _scale
-        width = _scale.px(self.TEXT_W)
-        artist = self._track.artists or ""
-        sub = (theming.phrase("{} · {} plays", artist, self._plays,
-                              theme=self._theme) if artist
-               else theming.phrase("{} plays", self._plays, theme=self._theme))
-        for label, text in ((self._title, theming.styled_case(
-                                self._raw_title, self._theme)),
-                            (self._sub, sub)):
-            fm = QFontMetrics(label.font())
-            label.setText(fm.elidedText(text, Qt.ElideRight, width))
-
-    def _on_art(self, img) -> None:
-        if img is None or img.isNull():
-            return
-        try:
-            size = self._art.width()
-            pix = QPixmap.fromImage(img).scaled(
-                size, size, Qt.KeepAspectRatioByExpanding,
-                Qt.SmoothTransformation)
-            radius = min(theming.effective_radius_px(self._theme), size // 4)
-            if radius > 0:
-                rounded = QPixmap(pix.size())
-                rounded.fill(Qt.transparent)
-                painter = QPainter(rounded)
-                painter.setRenderHint(QPainter.Antialiasing, True)
-                path = QPainterPath()
-                path.addRoundedRect(QRectF(rounded.rect()), radius, radius)
-                painter.setClipPath(path)
-                painter.drawPixmap(0, 0, pix)
-                painter.end()
-                pix = rounded
-            self._art.setPixmap(pix)
-        except RuntimeError:
-            pass    # the home page rebuilt before the art arrived
-
-    def _on_theme(self, theme) -> None:
-        from .. import scale as _scale
-        self._theme = theme
-        px = _scale.px(self.ART)
-        self._art.setFixedSize(px, px)
-        self._set_texts()
-        img = art_cache.cache().get(self._art_src) if self._art_src else None
-        if img is not None:
-            self._on_art(img)
-
-    def mousePressEvent(self, ev) -> None:
-        if ev.button() == Qt.LeftButton:
-            self.clicked.emit(self._track)
-            ev.accept()
-            return
-        super().mousePressEvent(ev)
-
-
 class RecentStrip(QWidget):
-    """The hero's middle: covers of what you played lately, two rows of
-    small squares, as many as the width holds (view.recently_played
+    """Covers of what you played lately, in rows of small squares (two
+    unless ``rows`` says), as many as the width holds (view.recently_played
     picks them, one per cover). Click a cover to play that song; hover
-    for its name. It takes whatever room the keep-listening card and the
-    week leave it, so a wide hero has no empty middle."""
+    for its name. The hero runs it one row across the page."""
 
     track_clicked = Signal(object)      # Track
 
@@ -763,10 +644,13 @@ class RecentStrip(QWidget):
     GAP = 6
     MAX_GAP = 18
 
-    def __init__(self, tracks: list, parent: QWidget | None = None) -> None:
+    def __init__(self, tracks: list, parent: QWidget | None = None, *,
+                 rows: int | None = None) -> None:
         super().__init__(parent)
         self._tracks = [t for t in tracks if getattr(t, "thumbnail", "")]
         self._theme = theming.manager().current_effective()
+        # the hero (tide 4) wants one row across the page
+        self.ROWS = int(rows) if rows else type(self).ROWS
         self._hover = -1
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
@@ -912,377 +796,6 @@ class RecentStrip(QWidget):
         p.end()
 
 
-class WeekPanel(QWidget):
-    """The hero's right side: the week at a glance (a bar per day, the
-    streak, artists new to you) and the songs on repeat. Local history
-    only (see view.week_summary)."""
-
-    track_clicked = Signal(object)      # Track
-
-    def __init__(self, week: dict, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        from .. import scale as _scale
-        row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(_scale.px(32))
-
-        week_col = QVBoxLayout()
-        week_col.setContentsMargins(0, 0, 0, 0)
-        week_col.setSpacing(_scale.px(6))
-        week_col.addWidget(self._dim("this week"))
-        self.chart = _WeekChart(week.get("minutes", [0.0] * 7),
-                                week.get("days", [""] * 7))
-        week_col.addWidget(self.chart)
-        streak = int(week.get("streak", 0) or 0)
-        if streak >= 2:
-            week_col.addWidget(self._dim("{} days in a row", streak))
-        new = list(week.get("new") or [])
-        if new:
-            shown = ", ".join(new[:2]) + (f" +{len(new) - 2}" if len(new) > 2 else "")
-            lbl = self._dim("new to you: {}", shown)
-            lbl.setToolTip(", ".join(new))
-            week_col.addWidget(lbl)
-        week_col.addStretch(1)
-        row.addLayout(week_col)
-
-        repeat = list(week.get("repeat") or [])
-        if repeat:
-            rep_col = QVBoxLayout()
-            rep_col.setContentsMargins(0, 0, 0, 0)
-            rep_col.setSpacing(_scale.px(6))
-            rep_col.addWidget(self._dim("on repeat"))
-            self.repeat_rows: list[_RepeatRow] = []
-            for track, plays in repeat:
-                r = _RepeatRow(track, plays)
-                r.clicked.connect(self.track_clicked.emit)
-                rep_col.addWidget(r)
-                self.repeat_rows.append(r)
-            rep_col.addStretch(1)
-            row.addLayout(rep_col)
-
-    def _dim(self, words: str, *names) -> QLabel:
-        """A dim line of tide's words; ``names`` go in as written."""
-        lbl = theming.say(QLabel(), words, *names)
-        lbl.setProperty("class", "dim")
-        lbl.setTextFormat(Qt.PlainText)
-        return lbl
-
-
-class Hero(QWidget):
-    """Greeting + keep-listening. All local data — renders instantly and
-    for every source, which is why it leads the page.
-
-    modern: the page's one big moment — the greeting at display size, the
-    art at 128px, the block on its own surface. brutalist: the bold
-    greeting and 72px art it has always had, no surface.
-
-    The body is three zones: keep listening, the recently-played covers
-    (which take the spare width), and the week. Too narrow for all three
-    on one line, the week drops under the other two."""
-
-    resume_clicked = Signal()
-    track_clicked = Signal(object)      # Track
-    radio_clicked = Signal(object)      # Track
-    likes_clicked = Signal()
-
-    ART = 72
-    ART_MODERN = 128
-
-    TEXT_MAX = 340          # keep-listening column, so the covers get the rest
-
-    def __init__(self, greeting: str, stats_line, last_track,
-                 *, can_resume: bool, show_likes: bool,
-                 week: dict | None = None, recent: list | None = None,
-                 name: str = "", parent: QWidget | None = None) -> None:
-        # ``greeting`` is tide's words and ``name`` the account's, as
-        # written. ``stats_line`` is a string, or (text, *names) the same way.
-        super().__init__(parent)
-        from .. import scale as _scale
-        self._theme = theming.manager().current_effective()
-        modern = getattr(self._theme, "aesthetic", "") == "modern"
-        self._modern = modern
-        self._greeting = greeting
-        self._art_url = ""
-        # (label, raw) to re-case: what isn't tide's own words (the song).
-        # tide's words are put on with theming.say, which re-cases them.
-        self._texts: list[tuple[QLabel, str]] = []
-        self.week_panel = None
-        self.recent_strip = None
-        self._body = None
-        self._wide: bool | None = None
-
-        title = QLabel()
-        if name:
-            theming.say(title, greeting + ", {}", name)
-        else:
-            theming.say(title, greeting)
-        self._title = title
-        self._face_title(modern)
-        title.setTextFormat(Qt.PlainText)
-
-        head_row = QHBoxLayout()
-        self._head_row = head_row
-        head_row.setContentsMargins(0, 0, 0, 0)
-        head_row.addWidget(title, stretch=1)
-        if stats_line:
-            words, names = ((stats_line, ()) if isinstance(stats_line, str)
-                            else (stats_line[0], tuple(stats_line[1:])))
-            stats = theming.say(QLabel(), words, *names)
-            stats.setProperty("class", "dim")
-            stats.setTextFormat(Qt.PlainText)
-            head_row.addWidget(stats, alignment=Qt.AlignBottom)
-
-        col = QVBoxLayout(self)
-        self._col = col
-        self._face_layout(modern)
-        col.addLayout(head_row)
-
-        if last_track is not None:
-            # Only reserve the art slot when there's art to put in it — a
-            # thumbnail-less history entry otherwise renders as a mute
-            # 72px indent that reads like a layout bug.
-            self._art = None
-            self._art_url = last_track.thumbnail or ""
-            if self._art_url:
-                self._art_px = _scale.px(self.ART_MODERN if modern else self.ART)
-                self._art = QLabel()
-                self._art.setFixedSize(self._art_px, self._art_px)
-                self._art.setCursor(Qt.PointingHandCursor)
-                self._art.mousePressEvent = (       # type: ignore[assignment]
-                    lambda ev: self.track_clicked.emit(last_track))
-                art_cache.cache().image_loaded.connect(self._on_art)
-                img = art_cache.cache().request(self._art_url, None)
-                if img is not None:
-                    self._set_art(img)
-
-            keep = theming.say(QLabel(), "keep listening")
-            keep.setProperty("class", "dim")
-            keep.setTextFormat(Qt.PlainText)
-            track_text = (f"{last_track.artists} — {last_track.title}"
-                          if last_track.artists else last_track.title)
-            track_lbl = QLabel(theming.styled_case(track_text))
-            track_lbl.setTextFormat(Qt.PlainText)
-            track_lbl.setWordWrap(True)
-            self._texts.append((track_lbl, track_text))
-
-            btns = QHBoxLayout()
-            btns.setSpacing(2)
-            if can_resume:
-                b = BracketButton("resume")
-                b.clicked.connect(self.resume_clicked.emit)
-                btns.addWidget(b)
-            else:
-                b = BracketButton("play")
-                b.clicked.connect(lambda: self.track_clicked.emit(last_track))
-                btns.addWidget(b)
-            r = BracketButton("radio")
-            r.clicked.connect(lambda: self.radio_clicked.emit(last_track))
-            btns.addWidget(r)
-            if show_likes:
-                lk = BracketButton("shuffle likes")
-                lk.clicked.connect(self.likes_clicked.emit)
-                btns.addWidget(lk)
-            btns.addStretch(1)
-
-            self._text_box = QWidget()
-            text_col = QVBoxLayout(self._text_box)
-            text_col.setContentsMargins(0, 0, 0, 0)
-            text_col.setSpacing(2)
-            text_col.addWidget(keep)
-            text_col.addWidget(track_lbl)
-            text_col.addLayout(btns)
-            text_col.addStretch(1)
-
-            # keep listening | recently played (the spare width) | the week
-            if recent:
-                self.recent_strip = RecentStrip(recent)
-                self.recent_strip.track_clicked.connect(self.track_clicked.emit)
-                self._recent_box = QWidget()
-                rcol = QVBoxLayout(self._recent_box)
-                rcol.setContentsMargins(0, 0, 0, 0)
-                rcol.setSpacing(_scale.px(6))
-                head = theming.say(QLabel(), "recently played")
-                head.setProperty("class", "dim")
-                head.setTextFormat(Qt.PlainText)
-                rcol.addWidget(head)
-                rcol.addWidget(self.recent_strip)
-                rcol.addStretch(1)
-            if week:
-                self.week_panel = WeekPanel(week)
-                self.week_panel.track_clicked.connect(self.track_clicked.emit)
-            self._body = QGridLayout()
-            self._body.setContentsMargins(0, 0, 0, 0)
-            self._body.setHorizontalSpacing(_scale.px(24))
-            self._body.setVerticalSpacing(_scale.px(14))
-            self._fit_text_box()
-            self._place(wide=True)
-            col.addLayout(self._body)
-
-        theming.manager().theme_changed.connect(self._on_theme)
-
-    def set_corner(self, widget: QWidget) -> None:
-        """Seat ``widget`` at the right end of the greeting's line (the
-        page's [refresh], when the hero is the page's title)."""
-        if widget.parent() is self and self._head_row.indexOf(widget) >= 0:
-            return
-        self._head_row.addWidget(widget, alignment=Qt.AlignVCenter)
-        widget.show()
-
-    def release_corner(self, widget: QWidget) -> None:
-        """Let go of a widget set_corner seated, before it moves on."""
-        self._head_row.removeWidget(widget)
-
-    # ---- body layout ----
-
-    def _fit_text_box(self) -> None:
-        from .. import scale as _scale
-        box = getattr(self, "_text_box", None)
-        if box is not None and self.recent_strip is not None:
-            box.setMaximumWidth(_scale.px(self.TEXT_MAX))
-
-    def _min_wide(self) -> int:
-        """Width the body needs for all three zones on one line: the
-        keep-listening card, three covers, the week."""
-        from .. import scale as _scale
-        need = 0
-        if self._art is not None:
-            need += self._art_px + 12
-        need += _scale.px(220)
-        if self.recent_strip is not None:
-            need += 3 * self.recent_strip._tile() + _scale.px(24)
-        if self.week_panel is not None:
-            need += self.week_panel.sizeHint().width() + _scale.px(24)
-        m = self._col.contentsMargins()
-        return need + m.left() + m.right()
-
-    def is_wide(self) -> bool:
-        return bool(self._wide)
-
-    def _place(self, *, wide: bool) -> None:
-        """(Re)seat the zones in the body grid. Wide: one line. Narrow:
-        art + keep listening + covers on top, the week under them."""
-        body = self._body
-        if body is None or wide == self._wide:
-            return
-        self._wide = wide
-        for w in (self._art, getattr(self, "_text_box", None),
-                  getattr(self, "_recent_box", None), self.week_panel):
-            if w is not None:
-                body.removeWidget(w)
-        for c in range(4):
-            body.setColumnStretch(c, 0)
-        art = self._art
-        if art is not None:
-            body.addWidget(art, 0, 0, Qt.AlignTop)
-        body.addWidget(self._text_box, 0, 1, Qt.AlignTop)
-        if self.recent_strip is not None:
-            body.addWidget(self._recent_box, 0, 2)
-            body.setColumnStretch(2, 1)
-        else:
-            body.setColumnStretch(1, 1)
-        if self.week_panel is not None:
-            if wide:
-                body.addWidget(self.week_panel, 0, 3, Qt.AlignTop | Qt.AlignRight)
-            else:
-                body.addWidget(self.week_panel, 1, 0, 1, 4,
-                               Qt.AlignTop | Qt.AlignLeft)
-
-    def minimumSizeHint(self):  # noqa: N802
-        # The one-line body's minimum would hold the page open at its
-        # width, and the hero would never get narrow enough to reflow.
-        from PySide6.QtCore import QSize
-        from .. import scale as _scale
-        hint = super().minimumSizeHint()
-        return QSize(min(hint.width(), _scale.px(320)), hint.height())
-
-    def resizeEvent(self, ev) -> None:  # noqa: N802
-        super().resizeEvent(ev)
-        if self._body is not None:
-            self._place(wide=self.width() >= self._min_wide())
-
-    # ---- faces ----
-
-    def _face_title(self, modern: bool) -> None:
-        title = self._title
-        # modern: size and weight come from the app sheet (QLabel.display).
-        # brutalist: the bold, six points up, as its own widget sheet — a
-        # setFont() loses to the app sheet's font rule on the next
-        # repolish (a theme flip), a widget sheet does not.
-        title.setProperty("class", "display" if modern else None)
-        if modern:
-            title.setStyleSheet("")
-        else:
-            title.setStyleSheet(
-                f"font-weight: bold; font-size: {self.font().pointSize() + 6}pt;")
-        st = title.style()
-        st.unpolish(title)
-        st.polish(title)
-
-    def _face_layout(self, modern: bool) -> None:
-        from .. import scale as _scale
-        if modern:
-            pad = _scale.px(16)
-            self._col.setContentsMargins(pad, pad, pad, pad)
-            self._col.setSpacing(_scale.px(12))
-        else:
-            self._col.setContentsMargins(0, 0, 0, 0)
-            self._col.setSpacing(8)
-
-    def _on_theme(self, theme) -> None:
-        """Follow the live theme: text case, the personality's face, the
-        art's size and corners, the surface colours."""
-        from .. import scale as _scale
-        self._theme = theme
-        modern = getattr(theme, "aesthetic", "") == "modern"
-        if modern != self._modern:
-            self._modern = modern
-            self._face_title(modern)
-            self._face_layout(modern)
-        for label, raw in self._texts:
-            label.setText(theming.styled_case(raw, theme))
-        art = getattr(self, "_art", None)
-        if art is not None:
-            self._art_px = _scale.px(self.ART_MODERN if modern else self.ART)
-            art.setFixedSize(self._art_px, self._art_px)
-            img = art_cache.cache().get(self._art_url) if self._art_url else None
-            if img is not None:
-                self._set_art(img)
-        if self._body is not None:
-            self._fit_text_box()
-            self._place(wide=self.width() >= self._min_wide())
-        self.update()
-
-    def _set_art(self, img) -> None:
-        if self._art is None:
-            return
-        pix = QPixmap.fromImage(img).scaled(
-            self._art_px, self._art_px,
-            Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-        radius = theming.effective_radius_px(self._theme)
-        if radius > 0:
-            rounded = QPixmap(pix.size())
-            rounded.fill(Qt.transparent)
-            painter = QPainter(rounded)
-            painter.setRenderHint(QPainter.Antialiasing, True)
-            path = QPainterPath()
-            path.addRoundedRect(QRectF(rounded.rect()), radius, radius)
-            painter.setClipPath(path)
-            painter.drawPixmap(0, 0, pix)
-            painter.end()
-            pix = rounded
-        self._art.setPixmap(pix)
-
-    def paintEvent(self, ev) -> None:
-        if self._modern:
-            p = QPainter(self)
-            p.setRenderHint(QPainter.Antialiasing, True)
-            radius = theming.effective_radius_px(self._theme) * 2
-            p.setPen(_qcolor(self._theme, "outline", "#1affffff"))
-            p.setBrush(_qcolor(self._theme, "surface_1", "#0dffffff"))
-            p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5),
-                              radius, radius)
-        super().paintEvent(ev)
-
-    def _on_art(self, url: str, img) -> None:
-        if url and url == getattr(self, "_art_url", "") and img is not None:
-            self._set_art(img)
+# The hero lives in its own module now (tide 4); home and the tests reach
+# it here as they always did.
+from .hero import Hero, NowState, fmt_minutes as _fmt_minutes  # noqa: E402,F401

@@ -152,6 +152,9 @@ def week_summary(entries, now: float | None = None) -> dict | None:
       repeat   up to 3 (Track, plays) for the most-played songs this week
       new      first artists heard for the first time this week, when the
                history reaches back far enough to tell (two weeks)
+      new_art  artist -> the cover of the first song heard by them
+      total    minutes listened in the 7 days
+      top      the artist played most in the 7 days ("" when none)
     """
     import datetime as _dt
     from collections import Counter
@@ -163,6 +166,9 @@ def week_summary(entries, now: float | None = None) -> dict | None:
     latest: dict = {}
     dates: set = set()
     first_seen: dict[str, float] = {}
+    first_art: dict[str, tuple[float, str]] = {}
+    artist_plays: Counter = Counter()
+    artist_names: dict[str, str] = {}
     oldest = now
     for e in entries:
         when = float(e.played_at or 0.0)
@@ -175,9 +181,15 @@ def week_summary(entries, now: float | None = None) -> dict | None:
         if artist:
             key = artist.lower()
             first_seen[key] = min(first_seen.get(key, when), when)
+            art = e.thumbnail or ""
+            if art and when <= first_art.get(key, (float("inf"), ""))[0]:
+                first_art[key] = (when, art)
         back = (today - day).days
         if 0 <= back < 7:
             secs[6 - back] += max(0, int(e.duration_seconds or 0))
+            if artist:
+                artist_plays[artist.lower()] += 1
+                artist_names.setdefault(artist.lower(), artist)
             if e.video_id:
                 plays[e.video_id] += 1
                 latest.setdefault(e.video_id, e)
@@ -201,8 +213,13 @@ def week_summary(entries, now: float | None = None) -> dict | None:
         new = list(names.values())
     days = [(today - _dt.timedelta(days=6 - i)).strftime("%a")[0].lower()
             for i in range(7)]
+    new_art = {name: first_art[name.lower()][1] for name in new
+               if name.lower() in first_art}
+    top = (artist_names[artist_plays.most_common(1)[0][0]]
+           if artist_plays else "")
     return {"minutes": [s / 60.0 for s in secs], "days": days,
-            "streak": streak, "repeat": repeat, "new": new}
+            "streak": streak, "repeat": repeat, "new": new,
+            "new_art": new_art, "total": sum(secs) / 60.0, "top": top}
 
 
 _RECENT_MAX = 24
@@ -458,6 +475,9 @@ class HomeView(QWidget):
     resume_requested = Signal()               # hero [resume]
     likes_shuffle_requested = Signal()        # hero [shuffle likes]
     play_all_requested = Signal(list)         # a shelf's [play all]: Tracks
+    queue_row_requested = Signal(int)         # hero's up next: play that row
+    queue_open_requested = Signal()           # hero's [open queue]
+    artist_name_requested = Signal(str)       # hero's new-to-you chips
     status_message = Signal(str)
 
     def __init__(self, api_obj: api.Api, settings_provider=None,
@@ -479,6 +499,10 @@ class HomeView(QWidget):
         # many times [refresh] has asked for another draw today
         self._feed_ctx: dict | None = None
         self._roll = 0
+        # what the player is doing (the window's _home_now), for the
+        # hero's left card; it follows along through now_changed
+        self._now_provider = None
+        self._now_pending = False
         self._build_ui()
 
     # ---------- layout ----------
@@ -554,13 +578,12 @@ class HomeView(QWidget):
                   and getattr(self._theme, "aesthetic", "") == "modern")
         btn = self.refresh_btn
         if merged:
-            if btn.parent() is not hero:
+            if not hero.has_corner(btn):
                 self._top.removeWidget(btn)
                 hero.set_corner(btn)
         elif btn.parent() is not self._top_row:
-            old = btn.parent()
-            if isinstance(old, patterns.Hero):
-                old.release_corner(btn)
+            if hero is not None:
+                hero.release_corner(btn)
             self._top.addWidget(btn)
             btn.show()
         self._top_row.setVisible(not merged)
@@ -647,6 +670,46 @@ class HomeView(QWidget):
     def _daily_seed(self) -> int:
         return int(time.strftime("%Y%m%d"))
 
+    # ---------- what's playing, for the hero ----------
+
+    def set_now_provider(self, provider) -> None:
+        """``provider()`` -> hero.NowState: the window's player and queue."""
+        self._now_provider = provider
+
+    def _now(self):
+        if self._now_provider is None:
+            return None
+        try:
+            return self._now_provider()
+        except Exception:
+            return None
+
+    def now_changed(self) -> None:
+        """The player or the queue moved: the hero's left card follows,
+        once per event-loop turn however many signals fired."""
+        if self._hero is None or self._now_pending:
+            return
+        self._now_pending = True
+
+        def run() -> None:
+            self._now_pending = False
+            hero = self._hero
+            if hero is not None:
+                try:
+                    hero.set_now(self._now())
+                except RuntimeError:
+                    pass
+        QTimer.singleShot(0, run)
+
+    def now_position(self, secs: float, duration: float) -> None:
+        """A paused song's spot moved (a seek): the resume card's line."""
+        hero = self._hero
+        if hero is not None and hero.mode() == "resume":
+            try:
+                hero.set_position(secs, duration)
+            except RuntimeError:
+                pass
+
     def _build_hero(self) -> None:
         last_track = None
         week = None
@@ -659,22 +722,19 @@ class HomeView(QWidget):
                 played = recently_played(recent)
         except Exception:
             pass
-        can_resume = False
-        try:
-            can_resume = session_module.load() is not None
-        except Exception:
-            pass
         name = str(getattr(self.api, "account_name", "") or "").split(" ")[0]
         hero = patterns.Hero(
-            _greeting(), _weekly_stats_parts(), last_track,
-            can_resume=can_resume,
+            _greeting(), "", last_track,
             show_likes=(getattr(self.api, "slug", "") == "ytmusic"),
-            week=week, recent=played, name=name,
+            week=week, recent=played, name=name, now=self._now(),
         )
         hero.resume_clicked.connect(self.resume_requested.emit)
         hero.track_clicked.connect(lambda tr: self.play_now_requested.emit(tr, True))
         hero.radio_clicked.connect(self.radio_requested.emit)
         hero.likes_clicked.connect(self.likes_shuffle_requested.emit)
+        hero.queue_row_clicked.connect(self.queue_row_requested.emit)
+        hero.queue_open_clicked.connect(self.queue_open_requested.emit)
+        hero.artist_clicked.connect(self.artist_name_requested.emit)
         self._content_col.insertWidget(0, hero)
         self._hero = hero
         self._sync_top()
@@ -791,6 +851,7 @@ class HomeView(QWidget):
         if pattern == "tap_grid":
             w = patterns.TapGrid(shelf.items)
             w.item_activated.connect(self._dispatch_item)
+            label.add_tail(w.arrows())
         elif pattern == "dense_grid":
             w = patterns.DenseGrid(shelf.items)
             w.item_activated.connect(self._dispatch_item)
@@ -888,6 +949,7 @@ class HomeView(QWidget):
         header.play_all.connect(self.play_all_requested.emit)
         grid = patterns.TapGrid(items)
         grid.item_activated.connect(self._dispatch_item)
+        header.add_tail(grid.arrows())
         self._fresh_col.addWidget(header)
         self._fresh_col.addWidget(grid)
         self._fresh_slot.show()

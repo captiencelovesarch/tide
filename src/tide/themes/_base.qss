@@ -151,6 +151,9 @@ QPushButton#BracketButton[activeState="true"] { color: @accent; }
 QPushButton#BracketButton[role="pill"] { background: @surface_1; padding: 6px 14px; }
 QPushButton#BracketButton[role="pill"]:hover { background: @surface_2; }
 QPushButton#BracketButton[role="pill"][activeState="true"] { background: @surface_2; color: @accent; }
+QPushButton#BracketButton[cta="true"] { background: @fg; color: @bg; padding: 6px 16px; }
+QPushButton#BracketButton[cta="true"]:hover { background: @accent; color: @bg; }
+QPushButton#BracketButton[cta="true"]:pressed { background: @accent; color: @bg; }
 QPushButton#BracketButton[role="icon"],
 QPushButton#BracketButton[role="transport"] { padding: 6px; }
 QPushButton#BracketButton[role="row"] { text-align: left; padding: 8px 12px; }

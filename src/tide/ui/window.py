@@ -969,6 +969,18 @@ class MainWindow(QMainWindow):
         self.explore_view.resume_requested.connect(self._on_hero_resume)
         self.explore_view.likes_shuffle_requested.connect(self._on_likes_shuffle)
         self.explore_view.play_all_requested.connect(self._play_all)
+        # the hero's left card follows the player: where you left off
+        # while paused, the next songs while playing
+        self.explore_view.set_now_provider(self._home_now)
+        self.explore_view.queue_row_requested.connect(self._play_index)
+        self.explore_view.queue_open_requested.connect(
+            lambda: self._switch_view("queue"))
+        self.explore_view.artist_name_requested.connect(self._open_artist_by_name)
+        for sig in (self.queue.current_changed, self.queue.modes_changed,
+                    self.queue.radio_state_changed, self.queue.rowsInserted,
+                    self.queue.rowsRemoved, self.queue.rowsMoved,
+                    self.queue.modelReset, self.player.state_changed):
+            sig.connect(self._home_now_changed)
         self.explore_view.status_message.connect(self._set_status)
         # Mount explore as the home-view bottom half, below the search bar.
         self._home_explore_slot.addWidget(self.explore_view, stretch=1)
@@ -2377,13 +2389,13 @@ class MainWindow(QMainWindow):
         self._push_view(7)
 
     def _open_artist_by_name(self, name: str) -> None:
-        """Album view fires this with an artist name string. Look up the top
-        match in the background and open the first hit."""
+        """Album view and the home hero fire this with an artist name. Look
+        up the top match in the background and open the first hit."""
         if not name:
             return
         from PySide6.QtCore import QObject as _QO, QThread as _QT, Signal as _QSig
         class _LookupWorker(_QO):
-            found = _QSig(object)
+            found = _QSig(object, str)
             failed = _QSig(str)
             def __init__(self, api_obj, name):
                 super().__init__()
@@ -2392,22 +2404,18 @@ class MainWindow(QMainWindow):
             def run(self):
                 try:
                     arts = self.api.search_artists(self.name, limit=1)
-                    self.found.emit(arts[0] if arts else None)
+                    self.found.emit(arts[0] if arts else None, self.name)
                 except Exception as e:
                     self.failed.emit(str(e))
         thread = _QT()
         worker = _LookupWorker(self.api, name)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
-        def on_found(entry):
-            if entry is not None:
-                self._open_artist_entry(entry)
-            else:
-                self.statusBar().showMessage(
-                    theming.phrase("no artist found for {!r}", name))
-        worker.found.connect(on_found)
-        worker.failed.connect(lambda m: self.statusBar().showMessage(
-                theming.phrase("artist lookup failed: {}", m)))
+        # Bound methods, not closures: a closure tied to a worker signal runs
+        # on the worker's thread, and opening the artist page from there
+        # crashed tide (its cover fetch touches the GUI thread's network).
+        worker.found.connect(self._on_artist_lookup_found)
+        worker.failed.connect(self._on_artist_lookup_failed)
         worker.found.connect(thread.quit)
         worker.failed.connect(thread.quit)
         thread.finished.connect(thread.deleteLater)
@@ -2416,6 +2424,17 @@ class MainWindow(QMainWindow):
         self._artist_lookup_worker = worker
         qthreads.retain(thread, worker)
         thread.start()
+
+    def _on_artist_lookup_found(self, entry, name: str) -> None:
+        if entry is not None:
+            self._open_artist_entry(entry)
+        else:
+            self.statusBar().showMessage(
+                theming.phrase("no artist found for {!r}", name))
+
+    def _on_artist_lookup_failed(self, message: str) -> None:
+        self.statusBar().showMessage(
+            theming.phrase("artist lookup failed: {}", message))
 
     def open_song_page(self, track: api.Track | None) -> None:
         """The v1.5 watch panel. Reachable from the now-playing label and
@@ -2930,7 +2949,7 @@ class MainWindow(QMainWindow):
     def _on_save_queue_as_playlist(self) -> None:
         """The queue as a draft playlist. Mixed-source queues save the
         tracks the target source can hold and say how many that was."""
-        tracks = list(self.queue.tracks())
+        tracks = list(self.queue.tracks)
         if not tracks:
             self.statusBar().showMessage(theming.phrase("queue is empty"))
             return
@@ -2954,6 +2973,46 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(
                 theming.phrase(f"saving {kept} of {total} tracks ({src.name})"))
         self._create_playlist_with(src, None, video_ids=ids)
+
+    def _home_now(self):
+        """What the home hero needs from the player and the queue."""
+        from .home.hero import NowState
+        q = self.queue
+        cur = q.current
+        state = getattr(self.player, "state", None)
+        playing = state in (PlayState.PLAYING, PlayState.LOADING)
+        upcoming: list = []
+        more = 0
+        if cur is not None:
+            tracks = q.tracks
+            if q.shuffle_enabled:
+                nxt = q.peek_next()     # commits the pick, like the up-next line
+                if nxt is not None:
+                    upcoming = [(q.row_of(nxt.video_id), nxt)]
+                left = sum(1 for i, t in enumerate(tracks) if i != q.current_index
+                           and t.video_id not in getattr(q, "_played_vids", set()))
+                more = max(0, left - len(upcoming))
+            else:
+                start = q.current_index + 1
+                upcoming = [(i, tracks[i]) for i in range(start, min(len(tracks), start + 3))]
+                more = max(0, len(tracks) - start - len(upcoming))
+        duration = 0.0
+        try:
+            duration = float(self.player.duration or 0.0)
+        except Exception:
+            pass
+        if cur is not None and duration <= 0:
+            duration = float(getattr(cur, "duration_seconds", 0) or 0)
+        return NowState(track=cur, playing=playing,
+                        position=float(getattr(self, "_last_position", 0.0) or 0.0),
+                        duration=duration, index=q.current_index, count=q.rowCount(),
+                        shuffle=q.shuffle_enabled, radio=q.radio_enabled,
+                        upcoming=upcoming, more=more)
+
+    def _home_now_changed(self, *_args) -> None:
+        view = getattr(self, "explore_view", None)
+        if view is not None:
+            view.now_changed()
 
     def _on_hero_resume(self) -> None:
         """Hero [resume]: the session was already restored into the queue at
@@ -3446,6 +3505,8 @@ class MainWindow(QMainWindow):
 
     def _on_position(self, secs: float) -> None:
         self._last_position = secs
+        if self.explore_view.isVisible():
+            self.explore_view.now_position(secs, float(self.player.duration or 0.0))
         self.progress.setPosition(secs)
         self._waveform.set_position(secs)
         self._update_time_label(secs, self.player.duration)
@@ -6076,28 +6137,12 @@ class MainWindow(QMainWindow):
         thread = QThread()
         worker = _ResolveWorker(current)
         worker.moveToThread(thread)
-        saved_pos = snapshot.position_seconds
-
-        def _on_resolved(video_id: str, ref: object) -> None:
-            if not self._current or self._current.video_id != video_id:
-                return
-            if isinstance(ref, StreamRef):
-                self.player.load_ref(ref)
-            else:
-                self.player.load_url(str(ref))
-            self._refresh_speed_support()
-            self.player.pause()
-            if saved_pos > 1.0:
-                QTimer.singleShot(300, lambda: self.player.seek(saved_pos))
-            self.play_btn.setEnabled(True)
-            self._refresh_nav_buttons()
-            self.statusBar().showMessage(
-                theming.phrase("restored session · paused at {}", _mmss(saved_pos)))
-
+        self._restore_pos = snapshot.position_seconds
         thread.started.connect(worker.run)
-        worker.resolved.connect(_on_resolved)
-        worker.failed.connect(lambda _v, msg: self.statusBar().showMessage(
-            theming.phrase("couldn't restore stream: {}", msg)))
+        # Bound methods so the stream loads on the GUI thread; a closure
+        # here would run on the worker's thread.
+        worker.resolved.connect(self._on_restore_resolved)
+        worker.failed.connect(self._on_restore_failed)
         worker.resolved.connect(thread.quit)
         worker.failed.connect(thread.quit)
         thread.finished.connect(thread.deleteLater)
@@ -6105,6 +6150,27 @@ class MainWindow(QMainWindow):
         self._resolve_worker = worker
         qthreads.retain(thread, worker)
         thread.start()
+
+    def _on_restore_resolved(self, video_id: str, ref: object) -> None:
+        if not self._current or self._current.video_id != video_id:
+            return
+        saved_pos = getattr(self, "_restore_pos", 0.0)
+        if isinstance(ref, StreamRef):
+            self.player.load_ref(ref)
+        else:
+            self.player.load_url(str(ref))
+        self._refresh_speed_support()
+        self.player.pause()
+        if saved_pos > 1.0:
+            QTimer.singleShot(300, lambda: self.player.seek(saved_pos))
+        self.play_btn.setEnabled(True)
+        self._refresh_nav_buttons()
+        self.statusBar().showMessage(
+            theming.phrase("restored session · paused at {}", _mmss(saved_pos)))
+
+    def _on_restore_failed(self, _video_id: str, message: str) -> None:
+        self.statusBar().showMessage(
+            theming.phrase("couldn't restore stream: {}", message))
 
     # ---------- lifecycle ----------
 

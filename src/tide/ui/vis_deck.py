@@ -1427,58 +1427,107 @@ class VisEngine(QObject):
 
 # ---------- tiles ----------
 
-def _perimeter(rect: QRectF) -> float:
-    return 2.0 * (rect.width() + rect.height())
+def _corner_radius(rect: QRectF, radius: float) -> float:
+    """the corner radius a rounded rect actually gets (Qt caps it at half
+    the short side)."""
+    return max(0.0, min(float(radius), rect.width() / 2.0, rect.height() / 2.0))
 
 
-def _perim_point(rect: QRectF, s: float) -> QPointF:
-    """the point ``s`` px along the rect's outline, clockwise from the top left."""
+def _runs(rect: QRectF, r: float) -> tuple:
+    """the outline in pieces, clockwise from the top edge: four straight
+    edges and, when rounded, the quarter arcs between them. a line is
+    ("line", length, start, direction), an arc ("arc", length, centre,
+    start angle)."""
+    left, top, right, bottom = rect.left(), rect.top(), rect.right(), rect.bottom()
     w, h = rect.width(), rect.height()
-    s %= _perimeter(rect)
-    if s < w:
-        return QPointF(rect.left() + s, rect.top())
-    s -= w
-    if s < h:
-        return QPointF(rect.right(), rect.top() + s)
-    s -= h
-    if s < w:
-        return QPointF(rect.right() - s, rect.bottom())
-    s -= w
-    return QPointF(rect.left(), rect.bottom() - s)
+    q = math.pi * r / 2.0
+    return (
+        ("line", w - 2 * r, (left + r, top), (1.0, 0.0)),
+        ("arc", q, (right - r, top + r), -math.pi / 2),
+        ("line", h - 2 * r, (right, top + r), (0.0, 1.0)),
+        ("arc", q, (right - r, bottom - r), 0.0),
+        ("line", w - 2 * r, (right - r, bottom), (-1.0, 0.0)),
+        ("arc", q, (left + r, bottom - r), math.pi / 2),
+        ("line", h - 2 * r, (left, bottom - r), (0.0, -1.0)),
+        ("arc", q, (left + r, top + r), math.pi),
+    )
 
 
-def _perim_param(rect: QRectF, pt: QPointF) -> float:
-    """where on the outline a point (projected onto the nearest edge) sits."""
-    w, h = rect.width(), rect.height()
-    x = min(max(pt.x(), rect.left()), rect.right()) - rect.left()
-    y = min(max(pt.y(), rect.top()), rect.bottom()) - rect.top()
-    d = {"top": y, "right": w - x, "bottom": h - y, "left": x}
-    edge = min(d, key=d.get)
-    if edge == "top":
-        return x
-    if edge == "right":
-        return w + y
-    if edge == "bottom":
-        return w + h + (w - x)
-    return 2 * w + h + (h - y)
+def _perimeter(rect: QRectF, radius: float = 0.0) -> float:
+    r = _corner_radius(rect, radius)
+    return 2.0 * (rect.width() + rect.height()) - 8.0 * r + 2.0 * math.pi * r
 
 
-def _perim_polyline(rect: QRectF, a: float, b: float) -> QPolygonF:
+def _perim_point(rect: QRectF, s: float, radius: float = 0.0) -> QPointF:
+    """the point ``s`` px along the outline, clockwise from the start of
+    the top edge (the top left corner when the corners are square)."""
+    r = _corner_radius(rect, radius)
+    L = _perimeter(rect, r)
+    s = s % L if L > 0 else 0.0
+    runs = _runs(rect, r)
+    for kind, length, (ox, oy), d in runs:
+        if s < length:
+            if kind == "line":
+                return QPointF(ox + d[0] * s, oy + d[1] * s)
+            a = d + s / r
+            return QPointF(ox + r * math.cos(a), oy + r * math.sin(a))
+        s -= length
+    _kind, _length, (ox, oy), _d = runs[0]
+    return QPointF(ox, oy)
+
+
+def _perim_param(rect: QRectF, pt: QPointF, radius: float = 0.0) -> float:
+    """where on the outline a point (moved to the nearest edge, or onto a
+    rounded corner's arc) sits."""
+    r = _corner_radius(rect, radius)
+    left, top, right, bottom = rect.left(), rect.top(), rect.right(), rect.bottom()
+    x = min(max(pt.x(), left), right)
+    y = min(max(pt.y(), top), bottom)
+    runs = _runs(rect, r)
+    starts = []
+    acc = 0.0
+    for run in runs:
+        starts.append(acc)
+        acc += run[1]
+    if r > 0:
+        cx = left + r if x < left + r else (right - r if x > right - r else None)
+        cy = top + r if y < top + r else (bottom - r if y > bottom - r else None)
+        if cx is not None and cy is not None:
+            # in a rounded corner: the nearest outline point is on its arc
+            for i, (kind, length, centre, a0) in enumerate(runs):
+                if kind == "arc" and centre == (cx, cy):
+                    off = (math.atan2(y - cy, x - cx) - a0) % (2 * math.pi)
+                    off = 0.0 if off > math.pi * 1.25 else min(off, math.pi / 2)
+                    return starts[i] + r * off
+    d = {0: y - top, 2: right - x, 4: bottom - y, 6: x - left}
+    i = min(d, key=d.get)
+    _kind, length, (ox, oy), (dx, dy) = runs[i]
+    along = (x - ox) * dx + (y - oy) * dy
+    return starts[i] + min(max(along, 0.0), length)
+
+
+def _perim_polyline(rect: QRectF, a: float, b: float, radius: float = 0.0) -> QPolygonF:
     """the outline from ``a`` to ``b`` (a <= b, either may wrap), with the
-    corners it passes as real vertices."""
-    w, h = rect.width(), rect.height()
-    L = _perimeter(rect)
-    corners = (0.0, w, w + h, 2 * w + h)
-    params = [a]
+    corners it passes as real vertices, and rounded corners as short
+    steps along their arcs."""
+    r = _corner_radius(rect, radius)
+    L = _perimeter(rect, r)
+    knots = []
+    acc = 0.0
+    for kind, length, _o, _d in _runs(rect, r):
+        knots.append(acc)
+        if kind == "arc" and length > 0:
+            n = max(4, int(math.ceil(length / 2.0)))
+            knots.extend(acc + length * i / n for i in range(1, n))
+        acc += length
+    params = {a, b}
     k0 = math.floor(a / L) if L > 0 else 0
     for k in (k0, k0 + 1):
-        for c in corners:
+        for c in knots:
             cp = c + k * L
             if a < cp < b:
-                params.append(cp)
-    params.append(b)
-    params.sort()
-    return QPolygonF([_perim_point(rect, x) for x in params])
+                params.add(cp)
+    return QPolygonF([_perim_point(rect, x, r) for x in sorted(params)])
 
 
 def paint_outline(p: QPainter, rect: QRectF, origin: QPointF, f: Frame) -> None:
@@ -1499,8 +1548,10 @@ def paint_outline(p: QPainter, rect: QRectF, origin: QPointF, f: Frame) -> None:
         p.setPen(QPen(_alpha(pal.dim, 120), 1.0))
         p.drawRect(rect)
     if f.ripples:
-        L = _perimeter(rect)
-        s0 = _perim_param(rect, origin)
+        # the comets ride the same outline the frame is drawn on, so in
+        # the glow look they bend round its rounded corners
+        L = _perimeter(rect, radius)
+        s0 = _perim_param(rect, origin, radius)
         tail = 0.22 * L
         chunks = 4
         for age, strength in f.ripples[-2:]:
@@ -1516,7 +1567,7 @@ def paint_outline(p: QPainter, rect: QRectF, origin: QPointF, f: Frame) -> None:
                     # chunk i runs from the head back toward the origin
                     a0 = head - sign * seg * i
                     a1 = head - sign * seg * (i + 1)
-                    pts = _perim_polyline(rect, min(a0, a1), max(a0, a1))
+                    pts = _perim_polyline(rect, min(a0, a1), max(a0, a1), radius)
                     k = 1.0 - i / chunks
                     alpha = 255 * fade * k
                     if glow:

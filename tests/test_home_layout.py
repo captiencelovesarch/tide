@@ -241,28 +241,45 @@ class RecentStripTest(_Base):
 class HeroLayoutTest(_Base):
     def _hero(self, recent=8, week=True) -> patterns.Hero:
         w = {"minutes": [10.0] * 7, "days": list("smtwtfs"), "streak": 3,
-             "repeat": [], "new": []} if week else None
+             "repeat": [(t, 4) for t in _tracks(3)], "new": ["someone"],
+             "new_art": {}, "total": 70.0, "top": "a"} if week else None
         last = HistoryEntry(video_id="now", title="now", artists="a",
                             thumbnail="https://art/now").to_track()
         return self._keep(patterns.Hero(
-            "hello", "", last, can_resume=True, show_likes=False,
-            week=w, recent=_tracks(recent)))
+            "hello", "", last, show_likes=False, week=w, recent=_tracks(recent)))
 
-    def test_wide_puts_the_three_zones_on_one_line(self) -> None:
+    def test_wide_puts_the_cards_side_by_side(self) -> None:
+        theming.manager().apply("nord")
         h = self._hero()
-        self._size(h, 1800, 300)
+        self._size(h, 1800, 420)
         self.assertTrue(h.is_wide())
-        self.assertEqual(h._recent_box.y(), h._text_box.y())
-        self.assertLess(h._recent_box.x(), h.week_panel.x())
-        self.assertGreater(h.recent_strip.width(), 400)     # the middle is used
+        self.assertEqual(h._cont_box.y(), h._week_box.y())
+        self.assertLess(h._cont_box.x(), h._week_box.x())
+        self.assertEqual(h.recent_strip.ROWS, 1)
 
-    def test_narrow_drops_the_week_under(self) -> None:
+    def test_narrow_stacks_the_cards(self) -> None:
+        theming.manager().apply("nord")
         h = self._hero()
-        self._size(h, 700, 400)
+        self._size(h, 700, 700)
         self.assertFalse(h.is_wide())
-        self.assertGreater(h.week_panel.y(), h._text_box.y())
-        self._size(h, 1800, 300)
+        self.assertGreater(h._week_box.y(), h._cont_box.y())
+        self._size(h, 1800, 420)
         self.assertTrue(h.is_wide())
+
+    def test_brutalist_runs_three_columns_when_wide(self) -> None:
+        theming.manager().apply("brutalist-mono")
+        try:
+            h = self._hero()
+            self._size(h, 1500, 400)
+            self.assertEqual(h._layout_mode, "three")
+            self.assertLess(h._week_box.x(), h.listing.x())
+            self._size(h, 900, 600)
+            self.assertEqual(h._layout_mode, "two")
+            self.assertGreater(h.listing.y(), h._week_box.y())
+            self._size(h, 500, 900)
+            self.assertEqual(h._layout_mode, "one")
+        finally:
+            theming.manager().apply("nord")
 
     def test_minimum_width_does_not_hold_the_page_open(self) -> None:
         h = self._hero()

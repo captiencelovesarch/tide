@@ -218,6 +218,18 @@ class BracketButton(QPushButton):
         self._repolish()
         self._update_text()
 
+    def setCta(self, on: bool) -> None:
+        """The one thing to press in a group (modern): a filled pill in
+        the foreground colour, its text and icon in the background's.
+        brutalist keeps its brackets."""
+        on = bool(on)
+        if on == getattr(self, "_cta", False):
+            return
+        self._cta = on
+        self.setProperty("cta", on)
+        self._repolish()
+        self._update_text()
+
     def setCurrent(self, on: bool) -> None:
         """The rail's active view (modern: surface + accent)."""
         on = bool(on)
@@ -448,7 +460,7 @@ class BracketButton(QPushButton):
         want = base
         # modern's hover and press faces are translucent; brutalist fills
         # them, so the icon goes back to the ink drawn for the fill.
-        on_fill = self._primary or (
+        on_fill = self._primary or (getattr(self, "_cta", False) and self._modern()) or (
             not self._modern() and (self.isDown() or self.underMouse()))
         if not on_fill and legibility.active():
             r = self.rect()
@@ -608,7 +620,7 @@ class BracketButton(QPushButton):
             self._label_hidden and self._icon is not None and svg is None)
 
         if svg is not None:
-            if self._primary:
+            if self._primary or getattr(self, "_cta", False):
                 ink = self._tok("bg", "#000")
             elif self._active_state or self._current:
                 ink = self._tok("accent", "#d4b95e")

@@ -5,7 +5,15 @@ notch moves a target and the page glides to it, a frame at a time, on the
 screen's own refresh rate. Notches add up, so a fast spin travels far and
 still lands softly.
 
+The glide is a critically damped spring: the page picks up speed over the
+first few frames, peaks, and settles on the target without passing it. A
+notch that lands mid-glide adds to the target and keeps the speed already
+there, so spinning the wheel is one continuous motion. (The first version
+eased exponentially, which starts at full speed: every notch kicked the
+page, and a spin read as a jump per notch.)
+
     smooth_scroll.install(scroll_area)
+    smooth_scroll.glide_by(scroll_area, dx=page)    # arrows, keys
 
 What it leaves alone:
   * touchpads: anything with a scroll phase (fingers down, moving, up),
@@ -33,11 +41,14 @@ from PySide6.QtWidgets import QAbstractScrollArea, QApplication
 
 from . import motion
 
-# How fast the page closes on its target: each TAU_S it covers ~63% of
-# what is left. 0.075 lands a single notch in about a fifth of a second.
-TAU_S = 0.075
-# Closer than this to the target and the glide is done.
+# The spring's stiffness (rad/s). A notch peaks in speed 1/OMEGA s in
+# (~45 ms) and is 90% there at ~175 ms, as quick as the old ease. Stiffer
+# lets a spin pulse with every notch again; softer drags behind the wheel.
+OMEGA = 22.0
+# Closer than this to the target, and slower than _DONE_V px/s, and the
+# glide is done.
 _DONE_PX = 0.5
+_DONE_V = 30.0
 # The bars have to sit still this long before scrolling counts as over,
 # and each step holds the "moving" state for a little less than that, so
 # it has lapsed by the time the settling repaint runs.
@@ -97,11 +108,13 @@ def _line_px() -> int:
 
 class _Axis:
     """One scrollbar's glide: where it is (as a float, the bar only holds
-    whole pixels), where it is going, and the last value we wrote."""
+    whole pixels), how fast it is going, where it is going, and the last
+    value we wrote."""
 
     def __init__(self, bar) -> None:
         self.bar = bar
         self.pos = float(bar.value())
+        self.vel = 0.0
         self.target = self.pos
         self.wrote = bar.value()
         self.active = False
@@ -112,6 +125,7 @@ class _Axis:
         bar = self.bar
         if not self.active:
             self.pos = float(bar.value())
+            self.vel = 0.0
             self.target = self.pos
         want = min(float(bar.maximum()),
                    max(float(bar.minimum()), self.target + delta_px))
@@ -127,15 +141,27 @@ class _Axis:
         if bar.value() != self.wrote:
             # someone else moved the bar (a drag, a key, code): theirs now
             self.active = False
+            self.vel = 0.0
             return False
         self.target = min(float(bar.maximum()),
                           max(float(bar.minimum()), self.target))
-        left = self.target - self.pos
-        if abs(left) < _DONE_PX:
-            self.pos = self.target
+        # the exact critically damped step, so an uneven frame (a slow
+        # paint) can't make it wobble: x is the distance past the target
+        x = self.pos - self.target
+        v = self.vel
+        w = OMEGA
+        e = math.exp(-w * dt)
+        nx = (x + (v + w * x) * dt) * e
+        nv = (v - w * (v + w * x) * dt) * e
+        if x != 0.0 and (nx == 0.0 or (nx > 0.0) != (x > 0.0)):
+            # speed built up by a fast spin would carry it past the
+            # target and back: stop on the target instead of bouncing
+            nx, nv = 0.0, 0.0
+        if abs(nx) < _DONE_PX and abs(nv) < _DONE_V:
+            nx, nv = 0.0, 0.0
             self.active = False
-        else:
-            self.pos += left * (1.0 - math.exp(-dt / TAU_S))
+        self.pos = self.target + nx
+        self.vel = nv
         self.wrote = int(round(self.pos))
         bar.setValue(self.wrote)
         self.wrote = bar.value()
@@ -204,10 +230,39 @@ class SmoothScroll(QObject):
                          * max(bar.singleStep(), _line_px()))
         if not axis.push(-notches * step):
             return False
+        self._run()
+        return True
+
+    def _run(self) -> None:
         if not self._timer.isActive():
             self._last = time.perf_counter()
             self._timer.start(_frame_ms(self._area))
-        return True
+
+    def glide(self, dx: float = 0.0, dy: float = 0.0) -> None:
+        """Move by (dx, dy) px the way a wheel would: a glide where motion
+        is on, one step where it isn't. Moves queue up like notches."""
+        for axis, delta in ((self._h, dx), (self._v, dy)):
+            if not delta:
+                continue
+            if not enabled():
+                axis.active = False
+                axis.vel = 0.0
+                axis.bar.setValue(axis.bar.value() + int(round(delta)))
+            elif axis.push(delta):
+                self._run()
+
+    def glide_to(self, x: float | None = None, y: float | None = None) -> None:
+        """Glide to an absolute bar value (None leaves that axis)."""
+        for axis, want in ((self._h, x), (self._v, y)):
+            if want is None:
+                continue
+            here = axis.target if axis.active else float(axis.bar.value())
+            self.glide(*((want - here, 0.0) if axis is self._h else (0.0, want - here)))
+
+    def target(self, horizontal: bool = False) -> float:
+        """Where the bar is heading (its value when nothing glides)."""
+        axis = self._h if horizontal else self._v
+        return axis.target if axis.active else float(axis.bar.value())
 
     def _moved(self, _value: int = 0) -> None:
         self._coast(True)
@@ -263,6 +318,7 @@ class SmoothScroll(QObject):
         self._timer.stop()
         self._settle.stop()
         self._v.active = self._h.active = False
+        self._v.vel = self._h.vel = 0.0
         self._coast(False)
 
 
@@ -270,3 +326,8 @@ def install(area: QAbstractScrollArea) -> SmoothScroll:
     """Give ``area`` eased wheel scrolling. Safe to call twice."""
     have = area.findChild(SmoothScroll, options=Qt.FindDirectChildrenOnly)
     return have if have is not None else SmoothScroll(area)
+
+
+def glide_by(area: QAbstractScrollArea, dx: float = 0.0, dy: float = 0.0) -> None:
+    """Move ``area`` by (dx, dy) px with the wheel's glide (installs it)."""
+    install(area).glide(dx, dy)

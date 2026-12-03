@@ -85,18 +85,48 @@ class HeroPanelTest(unittest.TestCase):
             [_e("loop", d) for d in (0.1, 0.2, 1)] + [_e("x", 30)]), now=NOW)
         seen = []
         hero = Hero("good afternoon", "", _e("loop", 0.1).to_track(),
-                    can_resume=False, show_likes=False, week=week)
+                    show_likes=False, week=week)
         hero.track_clicked.connect(seen.append)
         self.assertIsNotNone(hero.week_panel)
-        self.assertEqual(len(hero.week_panel.repeat_rows), 1)
-        hero.week_panel.repeat_rows[0].clicked.emit(week["repeat"][0][0])
+        rows = hero.repeat_rows()
+        self.assertEqual(len(rows), 1)
+        rows[0].clicked.emit()
         self.assertEqual([t.video_id for t in seen], ["loop"])
 
     def test_no_week_no_panel(self) -> None:
         from tide.ui.home.patterns import Hero
         hero = Hero("good afternoon", "", _e("a", 0.1).to_track(),
-                    can_resume=False, show_likes=False, week=None)
+                    show_likes=False, week=None)
         self.assertIsNone(hero.week_panel)
+        self.assertEqual(hero.repeat_rows(), [])
+
+    def test_new_artists_open_their_page(self) -> None:
+        from tide.ui.home.patterns import Hero
+        old = [_e(f"o{i}", 20 + i) for i in range(3)]
+        fresh = HistoryEntry(video_id="n", title="new one", artists="brand new",
+                             duration_seconds=200, played_at=NOW - 0.5 * DAY,
+                             thumbnail="https://art/n")
+        week = week_summary(_newest_first(old + [fresh]), now=NOW)
+        self.assertEqual(week["new"], ["brand new"])
+        self.assertEqual(week["new_art"], {"brand new": "https://art/n"})
+        hero = Hero("hi", "", None, week=week)
+        seen = []
+        hero.artist_clicked.connect(seen.append)
+        chips = hero.artist_chips()
+        self.assertEqual(len(chips), 1)
+        chips[0].clicked.emit("brand new") if hasattr(chips[0], "name") \
+            else chips[0].click()
+        self.assertEqual(seen, ["brand new"])
+
+
+class WeekTotalsTest(unittest.TestCase):
+    def test_total_and_top_artist(self) -> None:
+        week = week_summary(_newest_first(
+            [_e("a", 0.1, "otuka", 600), _e("b", 1, "otuka", 600),
+             _e("c", 2, "deftones", 300), _e("old", 30, "deftones", 900)]),
+            now=NOW)
+        self.assertAlmostEqual(week["total"], 25.0)
+        self.assertEqual(week["top"], "otuka")
 
 
 if __name__ == "__main__":

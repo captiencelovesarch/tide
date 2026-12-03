@@ -101,36 +101,44 @@ class HeroTest(_Base):
         with mock.patch("tide.ui.art_cache.cache") as cache:
             cache.return_value.request.return_value = None
             cache.return_value.image_loaded = mock.MagicMock()
-            return self._keep(patterns.Hero("good evening, cap", "about 3h this week",
-                                            _Track(), can_resume=True, show_likes=True))
+            cache.return_value.rounded.return_value = None
+            cache.return_value.scaled.return_value = None
+            week = {"minutes": [10.0] * 7, "days": list("smtwtfs"), "streak": 3,
+                    "repeat": [], "new": [], "total": 70.0, "top": "radiohead"}
+            return self._keep(patterns.Hero("good evening, cap", "", _Track(),
+                                            show_likes=True, week=week))
 
-    def test_modern_hero_is_the_big_moment(self) -> None:
+    def _title(self, h):
+        return h._title
+
+    def test_modern_hero_is_two_cards(self) -> None:
         self._apply("nord")
         h = self._hero()
         self.assertEqual(h._art_px, scale.px(patterns.Hero.ART_MODERN))
         self.assertTrue(h._modern)
-        self.assertGreater(h.layout().contentsMargins().left(), 0)
-        title = next(l for l in h.findChildren(QLabel)
-                     if l.text() == theming.phrase("good evening, cap"))
-        self.assertEqual(title.property("class"), "display")
-        h.resize(600, 220)
+        from tide.ui.home import hero as hero_module
+        self.assertIsInstance(h._cont_box, hero_module._Card)
+        self.assertIsInstance(h._week_box, hero_module._Card)
+        self.assertEqual(self._title(h).text(), theming.phrase("good evening, cap"))
+        self.assertEqual(self._title(h).property("class"), "display")
+        h.resize(1200, 420)
         h.show()
         QTest.qWait(10)
         self.assertFalse(h.grab().toImage().isNull())
 
-    def test_hero_follows_a_theme_flip_and_the_radius(self) -> None:
+    def test_hero_rebuilds_in_the_other_face_and_back(self) -> None:
         self._apply("nord")
         h = self._hero()
         self._apply("brutalist-mono")
         self.assertFalse(h._modern)
         self.assertEqual(h._art_px, scale.px(patterns.Hero.ART))
-        title = next(l for l in h.findChildren(QLabel)
-                     if l.text() == theming.phrase("good evening, cap"))
-        self.assertTrue(title.font().bold())
+        from tide.ui.home import hero as hero_module
+        self.assertNotIsInstance(h._cont_box, hero_module._Card)
+        self.assertIn("bold", self._title(h).styleSheet())
         self._apply("nord")
         self.assertTrue(h._modern)
         self.assertEqual(h._art_px, scale.px(patterns.Hero.ART_MODERN))
-        self.assertEqual(title.property("class"), "display")
+        self.assertEqual(self._title(h).property("class"), "display")
         # the user's corner style reaches the hero through the effective theme
         theming.manager().set_user_override("radius", "12px")
         try:
@@ -139,16 +147,34 @@ class HeroTest(_Base):
         finally:
             theming.manager().set_user_override("radius", None)
 
-    def test_brutalist_hero_is_unchanged(self) -> None:
+    def test_brutalist_hero_has_no_cards(self) -> None:
         self._apply("brutalist-mono")
         h = self._hero()
         self.assertEqual(h._art_px, scale.px(patterns.Hero.ART))
         self.assertFalse(h._modern)
-        self.assertEqual(h.layout().contentsMargins().left(), 0)
-        title = next(l for l in h.findChildren(QLabel)
-                     if l.text() == theming.phrase("good evening, cap"))
-        self.assertIsNone(title.property("class"))
-        self.assertTrue(title.font().bold())
+        from tide.ui.home import hero as hero_module
+        self.assertFalse(h.findChildren(hero_module._Card))
+        self.assertTrue(h.findChildren(hero_module._Rule))
+        self.assertTrue(h.findChildren(hero_module._DayBars))
+        self.assertFalse(h.findChildren(hero_module._BarChart))
+        self.assertIsNone(self._title(h).property("class"))
+
+    def test_the_corner_survives_a_rebuild(self) -> None:
+        from PySide6.QtWidgets import QPushButton
+        self._apply("nord")
+        h = self._hero()
+        btn = self._keep(QPushButton("r"))
+        h.set_corner(btn)
+        self.assertTrue(h.has_corner(btn))
+        self._apply("brutalist-mono")
+        QTest.qWait(5)
+        self.assertTrue(h.has_corner(btn))      # carried over, not deleted
+        h.release_corner(btn)
+        self.assertFalse(h.has_corner(btn))
+        self._apply("nord")
+        QTest.qWait(5)
+        self.assertFalse(h.has_corner(btn))
+        btn.text()                              # still alive
 
 
 class StripOrderTest(unittest.TestCase):
