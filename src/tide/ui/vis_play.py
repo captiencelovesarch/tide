@@ -213,7 +213,7 @@ class LyricsTile(TileMixin, QWidget):
             self.view.set_menu_extra(self._fill_host_menu)
             lay.addWidget(self.view)
         else:
-            label = QLabel(theming.styled_case("lyrics show up here"))
+            label = theming.say(QLabel(), "lyrics show up here")
             label.setAlignment(Qt.AlignCenter)
             label.setProperty("class", "dim")
             lay.addWidget(label)
@@ -317,7 +317,7 @@ class MissingTile(CanvasTile):
         super().__init__(engine, parent)
         self.kind = kind
         label, plugin = MOVED_TILES.get(kind, (kind, "a plugin"))
-        self.message = theming.styled_case(
+        self.message = theming.phrase(
             f"the {label} comes with the {plugin} plugin. it's in the store.")
 
     def paint_overlay(self, p: QPainter, w: float, h: float, f: Frame) -> None:
@@ -433,7 +433,7 @@ class TileGrid(QWidget):
         from .widgets import BracketButton
         plate = _EditPlate(self.engine, tile)
         btn = BracketButton("edit", parent=plate)
-        btn.setToolTip(theming.styled_case("change this tile and its knobs"))
+        theming.say(btn, "change this tile and its knobs", setter="setToolTip")
         btn.setCursor(Qt.PointingHandCursor)
         btn.clicked.connect(lambda _=False, t=tile, b=btn: self._edit_clicked(t, b))
         lay = QVBoxLayout(plate)

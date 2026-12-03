@@ -1191,37 +1191,49 @@ class CentralBg(QWidget):
             return self._fx_compose(rw, rh, layers)
 
         if self._style == "rimlight":
-            # Rim light. The edge falloffs breathe through a slow fbm
-            # field, so the frame reads as lit air pooling at the borders
-            # rather than a vignette stamp; corner blooms stay the light
-            # sources. Deliberately near-static — the noise drifts,
-            # nothing travels.
-            n = self._fbm(ax * 3.6, gy * 3.6, t * 0.5, first=3)
-            wv = 0.14 + 0.20 * pulse           # of height, like the old style
-            wh_ = 0.10 + 0.14 * pulse          # of width
+            # Rim light. Light sits on the four edges and falls away
+            # inward; corner blooms are the light sources. Deliberately
+            # near-static: a slow fbm field breathes through it, nothing
+            # travels.
+            #
+            # It used to be plain exponentials, which never reach zero,
+            # and bass widened them: on a heavy beat the "rim" flooded the
+            # whole frame, and the noise riding on it (0.45..1.55 of the
+            # light) read as cloud in the middle of the window. Now each
+            # edge's light is cut off a set way in (``reach``), so the
+            # middle of the frame is the theme's own background whatever
+            # the bass does; bass makes the rim brighter far more than it
+            # makes it wider, and the noise only shades the rim gently.
+            n = self._fbm(ax * 2.4, gy * 2.4, t * 0.5, first=3)
+            wv = 0.10 + 0.05 * pulse           # falloff, of the height
+            wh_ = 0.07 + 0.035 * pulse         # and of the width
+            reach = 0.34 + 0.05 * pulse        # nothing past this far in
             ux = gx[0]                          # plain 0..1 across the width
-            exl = ux / wh_
-            eyt = ys / wv
-            # The whole frame profile is a sum of 1-D edge falloffs — the
+            dx = np.minimum(ux, 1.0 - ux)       # in from the nearer edge
+            dy = np.minimum(ys, 1.0 - ys)
+            cut_x = np.clip(1.0 - dx / reach, 0.0, 1.0) ** 2
+            cut_y = np.clip(1.0 - dy / reach, 0.0, 1.0) ** 2
+            # The whole frame profile is a sum of 1-D edge falloffs: the
             # exps run on a row and a column, broadcast to 2-D at the add.
-            fx1 = np.exp(-exl) + np.exp(-(1.0 / wh_ - exl))
-            fy1 = np.exp(-eyt) + np.exp(-(1.0 / wv - eyt))
+            fx1 = np.exp(-dx / wh_) * cut_x
+            fy1 = np.exp(-dy / wv) * cut_y
             frame = fy1[:, None] + fx1[None, :]
-            breathe = 0.45 + 1.10 * n
+            breathe = 0.74 + 0.52 * n
             layers.append((frame * breathe * (0.32 + 0.40 * pulse), qb))
-            fx2 = np.exp(-exl * 0.45) + np.exp(-(1.0 / wh_ - exl) * 0.45)
-            fy2 = np.exp(-eyt * 0.45) + np.exp(-(1.0 / wv - eyt) * 0.45)
+            # a wider, fainter skirt under it, cut off at the same place
+            fx2 = np.exp(-dx * 0.55 / wh_) * cut_x
+            fy2 = np.exp(-dy * 0.55 / wv) * cut_y
             layers.append(((fy2[:, None] + fx2[None, :]) * breathe
-                           * (0.06 + 0.09 * pulse), qa))
-            cr = 0.20 + 0.10 * pulse
+                           * (0.05 + 0.06 * pulse), qa))
+            cr = 0.18 + 0.05 * pulse
             crx0 = np.exp(-(xs ** 2) / (cr * cr))
             crx1 = np.exp(-((xs - aspect) ** 2) / (cr * cr))
             cry0 = np.exp(-(ys ** 2) / (cr * cr))
             cry1 = np.exp(-((ys - 1.0) ** 2) / (cr * cr))
             blooms = ((cry0[:, None] + cry1[:, None])
                       * (crx0[None, :] + crx1[None, :]))
-            layers.append((blooms * (0.28 + 0.42 * pulse)
-                           * (0.5 + 0.8 * n), qc))
+            layers.append((blooms * (0.28 + 0.36 * pulse)
+                           * (0.7 + 0.5 * n), qc))
             return self._fx_compose(rw, rh, layers)
 
         if self._style == "halo":

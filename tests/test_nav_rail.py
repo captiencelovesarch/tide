@@ -148,14 +148,15 @@ class CollapseTest(_RailCase):
         for name, b in self.w._nav_buttons.items():
             self.assertEqual(b.text(), "", name)
             self.assertFalse(b.icon().isNull(), name)
-            self.assertEqual(b.toolTip(), name.replace("audio_fx", "fx"), name)
+            self.assertEqual(b.toolTip(),
+                             theming.phrase(name.replace("audio_fx", "fx")), name)
             self.assertEqual(b.property("role"), "icon", name)
         self.assertEqual(self._current(), ["home"])
         with mock.patch("tide.settings.save_fields"):
             self.w.toggle_nav_rail()
         self.assertFalse(s.nav_rail_collapsed)
         self.assertEqual(self.w._nav_frame.width(), wide)
-        self.assertEqual(self.w.nav_home_btn.text(), "home")
+        self.assertEqual(self.w.nav_home_btn.text(), theming.phrase("home"))
         self.assertEqual(self.w.nav_home_btn.property("role"), "row")
 
     def test_no_icons_means_no_collapse(self) -> None:
@@ -165,7 +166,7 @@ class CollapseTest(_RailCase):
             self.w.toggle_nav_rail()
             save.assert_not_called()
         self.assertFalse(s.nav_rail_collapsed)
-        self.assertEqual(self.w.nav_home_btn.text(), "home")
+        self.assertEqual(self.w.nav_home_btn.text(), theming.phrase("home"))
         self.assertIn("nav icons", self.w.statusBar().currentMessage())
 
     def test_collapsed_state_survives_an_icon_set_change_and_brutalist(self) -> None:
@@ -174,7 +175,7 @@ class CollapseTest(_RailCase):
         self.w.apply_nav_icons("classic")          # glyph prefixes: the glyph alone
         self.assertEqual(self.w.nav_home_btn.text(), "⌂")
         self.assertEqual(self.w.nav_home_btn.property("role"), "icon")
-        self.assertEqual(self.w.nav_home_btn.toolTip(), "home")
+        self.assertEqual(self.w.nav_home_btn.toolTip(), theming.phrase("home"))
         theming.manager().apply("brutalist-mono")
         QTest.qWait(20)
         # brutalist folds to the glyph alone, no brackets, tooltip carries the name

@@ -83,13 +83,21 @@ class LyricTracker(QObject):
     timeline_changed = Signal(object)
     # (begin, end) of the break under the playhead, in song time, or None
     break_changed = Signal(object)
+    # the sheet got better (word timing landed): word_line_at answers anew
+    sheet_changed = Signal()
 
     def __init__(self, api_obj, player: "Player", queue: "Queue",
-                 parent: QObject | None = None) -> None:
+                 parent: QObject | None = None, *, words: bool = False) -> None:
         super().__init__(parent)
         self._api = api_obj
         self._player = player
         self._queue = queue
+        # ``words``: ask for word timing too (the mini's ticker lights its
+        # line word by word). Without it the tracker only reads what a
+        # lyrics view already asked for.
+        self._want_words = bool(words)
+        self._sheet: list | None = None     # WordLines, one per timed line
+        self._idx = -1                      # the line under the playhead
 
         self._enabled = False
         self._video_id: str | None = None
@@ -153,6 +161,7 @@ class LyricTracker(QObject):
         # the previous index) so seeks in either direction just work.
         pos = float(secs) + lyric_timing.offset_s()
         idx = bisect_right(self._times, pos) - 1
+        self._idx = idx
         text = self._lines[idx].strip() if idx >= 0 else ""
         self._emit(text or None)
         self._emit_break(self._break_for(idx, pos))
@@ -185,7 +194,19 @@ class LyricTracker(QObject):
         self._break = span
         self.break_changed.emit(span)
 
+    def word_line(self):
+        """The line lyric_changed last announced, with its words' times
+        (lyric_words.WordLine), or None: no lyrics, a blank line, or
+        before the first one."""
+        idx = self._idx
+        if (not self._times or not self._sheet or idx < 0
+                or idx >= len(self._sheet) or self._blank[idx]):
+            return None
+        return self._sheet[idx]
+
     def _clear_sheet(self) -> None:
+        self._sheet = None
+        self._idx = -1
         self._times, self._lines = [], []
         self._track = self._result = None
         self._ends, self._blank, self._next = [], [], []
@@ -198,6 +219,7 @@ class LyricTracker(QObject):
             sheet = lyric_words.line_sheet(
                 list(zip(self._times, self._lines)),
                 list(getattr(self._result, "line_ends", []) or []))
+        self._sheet = list(sheet)
         self._ends = lyric_breaks.real_line_ends(sheet, self._result)
 
     def _on_sheet(self, key: str, sheet) -> None:
@@ -205,6 +227,7 @@ class LyricTracker(QObject):
                 or key != lyric_timing.track_key(self._track)):
             return
         self._set_ends(sheet)
+        self.sheet_changed.emit()
 
     # ---------- internals ----------
 
@@ -256,8 +279,14 @@ class LyricTracker(QObject):
         self._blank = [lyric_breaks.is_blank(line) for line in self._lines]
         self._next = lyric_breaks.next_sung(self._blank)
         # the best sheet known, without starting word timing for it
-        self._set_ends(lyric_timing.service().peek(self._track, result)
-                       if self._track is not None else None)
+        svc = lyric_timing.service()
+        sheet = None
+        if self._track is not None:
+            # sheet_for starts word timing for the song (and answers with
+            # the best sheet so far; the rest arrives through _on_sheet)
+            sheet = (svc.sheet_for(self._track, result) if self._want_words
+                     else svc.peek(self._track, result))
+        self._set_ends(sheet)
         self.timeline_changed.emit((list(self._times), list(self._lines)))
         # No immediate emit: mpv's position ticks are sub-second, so the
         # current line lands on the next tick (and while paused there's

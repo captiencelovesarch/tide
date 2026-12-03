@@ -30,9 +30,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import smooth_scroll
 from ..settings import Settings
 from ..sources import MusicSource, NotSupportedError, registry as source_registry
-from ..theming import status_color, styled_case
+from .. import theming
+from ..theming import status_color
 
 
 class _StatusDot(QFrame):
@@ -83,26 +85,26 @@ class _SourceRow(QFrame):
         self.setFrameShape(QFrame.NoFrame)
 
         self.dot = _StatusDot()
-        self.name_label = QLabel(styled_case(source.name))
+        self.name_label = theming.say(QLabel(), source.name)
         self.name_label.setObjectName("sourceName")
-        self.status_label = QLabel(source.status_text())
+        self.status_label = theming.say(QLabel(), source.status_text())
         self.status_label.setObjectName("sourceStatus")
         self.status_label.setMinimumWidth(220)
 
-        self.gear_btn = QPushButton(styled_case("[settings]"))
+        self.gear_btn = theming.say(QPushButton(), "[settings]")
         self.gear_btn.setObjectName("sourceGear")
         self.gear_btn.setFlat(False)
         self.gear_btn.setMinimumWidth(96)
         self.gear_btn.setCursor(Qt.PointingHandCursor)
         self.gear_btn.clicked.connect(lambda: self.gear_clicked.emit(self.slug))
 
-        self.enable_box = QCheckBox(styled_case("enabled"))
+        self.enable_box = theming.say(QCheckBox(), "enabled")
         self.enable_box.setChecked(enabled)
         self.enable_box.toggled.connect(
             lambda checked: self.enable_toggled.emit(self.slug, checked)
         )
 
-        self.active_radio = QRadioButton(styled_case("make active"))
+        self.active_radio = theming.say(QRadioButton(), "make active")
         self.active_radio.setChecked(is_active)
         self.active_radio.toggled.connect(self._on_radio)
 
@@ -147,7 +149,7 @@ class _SourceRow(QFrame):
         self.active_radio.blockSignals(False)
 
     def refresh_status(self) -> None:
-        self.status_label.setText(self.source.status_text())
+        theming.say(self.status_label, self.source.status_text())
 
     def _refresh_dot(self, enabled: bool) -> None:
         if not enabled:
@@ -174,15 +176,15 @@ class _GenericSourceDialog(QDialog):
         self.setWindowTitle(source.name)
         self._source = source
 
-        heading = QLabel(styled_case(source.name))
+        heading = theming.say(QLabel(), source.name)
         heading.setObjectName("sectionHeading")
 
-        status_lbl = QLabel(styled_case(source.status_text()))
+        status_lbl = theming.say(QLabel(), source.status_text())
         status_lbl.setObjectName("sourceStatus")
         status_lbl.setWordWrap(True)
 
         caps = sorted(source.capabilities) if source.capabilities else ["search only"]
-        caps_lbl = QLabel(styled_case("capabilities · " + ", ".join(caps)))
+        caps_lbl = theming.say(QLabel(), "capabilities · {}", ", ".join(caps))
         caps_lbl.setObjectName("sourceStatus")
         caps_lbl.setWordWrap(True)
 
@@ -194,18 +196,18 @@ class _GenericSourceDialog(QDialog):
         col.addWidget(caps_lbl)
 
         if source.needs_auth and source.is_authenticated():
-            signout_btn = QPushButton(styled_case("[sign out]"))
+            signout_btn = theming.say(QPushButton(), "[sign out]")
             signout_btn.clicked.connect(self._on_signout)
             col.addWidget(signout_btn)
         elif source.needs_auth and getattr(source, "supports_in_app_auth", False):
             # Signed out (or never signed in) but able to re-import in-app.
             # Without this branch the dialog showed no button at all, so a
             # sign-out left the source permanently unusable until restart.
-            signin_btn = QPushButton(styled_case("[sign in]"))
+            signin_btn = theming.say(QPushButton(), "[sign in]")
             signin_btn.clicked.connect(self._on_signin)
             col.addWidget(signin_btn)
         elif not source.needs_auth:
-            note = QLabel(styled_case("public catalog, nothing to configure"))
+            note = theming.say(QLabel(), "public catalog, nothing to configure")
             note.setObjectName("sourceStatus")
             col.addWidget(note)
 
@@ -234,9 +236,9 @@ class _PlaceholderRow(QFrame):
         self.setEnabled(False)
         dot = _StatusDot()
         dot.set_state("off")
-        name = QLabel(styled_case(label))
+        name = theming.say(QLabel(), label)
         name.setObjectName("sourceName")
-        note = QLabel(styled_case(version_note))
+        note = theming.say(QLabel(), version_note)
         note.setObjectName("sourceStatus")
         row = QHBoxLayout()
         row.setContentsMargins(12, 10, 12, 10)
@@ -268,17 +270,18 @@ class SourcePanel(QWidget):
         self._active_group.setExclusive(True)
         self._probe_done.connect(self._on_probe_done)
 
-        heading = QLabel(styled_case("source"))
+        heading = theming.say(QLabel(), "source")
         heading.setObjectName("sectionHeading")
-        sub = QLabel(styled_case(
+        sub = theming.say(
+            QLabel(),
             "the active source drives search, library, and explore. "
-            "enable any to mix into the queue."
-        ))
+            "enable any to mix into the queue.",
+        )
         sub.setObjectName("sectionSub")
         sub.setWordWrap(True)
 
         # Federated search toggle.
-        self.federate_box = QCheckBox(styled_case("federated search (all enabled sources)"))
+        self.federate_box = theming.say(QCheckBox(), "federated search (all enabled sources)")
         self.federate_box.setChecked(bool(settings.federated_search))
         self.federate_box.toggled.connect(self._on_federate_toggle)
 
@@ -296,6 +299,7 @@ class SourcePanel(QWidget):
         rows_wrap = QWidget()
         rows_wrap.setLayout(rows_col)
         scroll = QScrollArea()
+        smooth_scroll.install(scroll)
         scroll.setWidget(rows_wrap)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)

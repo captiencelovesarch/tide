@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import smooth_scroll
 from .. import api, qthreads, theming
 from .card import Card, CardGrid
 from .headings import Heading, line_heading as _line_heading
@@ -105,24 +106,24 @@ class _LibraryTabWorker(QObject):
 
 
 class _PlaylistMutationWorker(QObject):
-    """Rename / delete / remove-track — one shot, reports back a label."""
-    done = Signal(str)              # human label of what happened
+    """Rename / delete / remove-track — one shot. The view owns the words
+    for what happened; a failure carries only the reason ("" = refused)."""
+    done = Signal()
     failed = Signal(str)
 
-    def __init__(self, fn, label: str) -> None:
+    def __init__(self, fn) -> None:
         super().__init__()
         self.fn = fn
-        self.label = label
 
     def run(self) -> None:
         try:
             ok = self.fn()
             if ok:
-                self.done.emit(self.label)
+                self.done.emit()
             else:
-                self.failed.emit(f"{self.label} — source refused")
+                self.failed.emit("")
         except Exception as exc:
-            self.failed.emit(f"{self.label} — {exc}")
+            self.failed.emit(str(exc))
 
 
 _TABS = ("playlists", "songs", "albums", "artists", "following")
@@ -291,6 +292,7 @@ class LibraryView(QWidget):
     def _make_grid_page(self) -> tuple[CardGrid, QScrollArea]:
         grid = CardGrid()
         scroll = QScrollArea()
+        smooth_scroll.install(scroll)
         scroll.setWidget(grid)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
@@ -356,7 +358,7 @@ class LibraryView(QWidget):
                 c = Card(e.title, e.artists, e.thumbnail, e)
                 c.clicked.connect(self.album_requested.emit)
             else:
-                sub = e.subscribers or "artist"
+                sub = e.subscribers or theming.phrase("artist")
                 c = Card(e.name, sub, e.thumbnail, e, circular=True)
                 c.clicked.connect(self.artist_requested.emit)
             grid.add_card(c)
@@ -366,7 +368,7 @@ class LibraryView(QWidget):
             return
         self._tab_loaded.discard(tab)
         self.index_heading.set_label(f"your library · {tab} failed")
-        self.status_message.emit(f"library {tab}: {msg}")
+        self.status_message.emit(theming.phrase("library {}: {}", tab, msg))
 
     # ---------- index ----------
 
@@ -392,9 +394,10 @@ class LibraryView(QWidget):
             key = (win.binding_display("view_source")
                    if hasattr(win, "binding_display") else "")
             key_part = f" ({key})" if key else ""
-            self._playlists_note.setText(theming.styled_case(
-                f"switch active source in [source]{key_part} to one "
-                "with a library, like youtube music or local files."))
+            self._playlists_note.setText(theming.phrase(
+                "switch active source in [source]{} to one "
+                "with a library, like youtube music or local files.",
+                key_part))
             self._playlists_note.show()
             return
         self.index_heading.set_label("loading…")
@@ -421,13 +424,13 @@ class LibraryView(QWidget):
         self._playlists_grid.clear()
         self._playlist_count = len(items)
         for p in items:
-            c = Card(p.title or "", p.description or "playlist", p.thumbnail, p)
+            c = Card(p.title or "", p.description or theming.phrase("playlist"), p.thumbnail, p)
             c.clicked.connect(self.open_playlist)
             self._playlists_grid.add_card(c)
 
     def _on_playlists_failed(self, msg: str) -> None:
         self.index_heading.set_label("library load failed")
-        self.status_message.emit(f"library: {msg}")
+        self.status_message.emit(theming.phrase("library: {}", msg))
 
     # ---------- songs tab interactions ----------
 
@@ -445,10 +448,10 @@ class LibraryView(QWidget):
             return
         menu = QMenu(self.songs_list)
         menu.setAttribute(Qt.WA_DeleteOnClose)
-        a_play = QAction("play now", menu)
-        a_next = QAction("play next", menu)
-        a_add = QAction("add to queue", menu)
-        a_radio = QAction("start radio from here", menu)
+        a_play = QAction(theming.phrase("play now"), menu)
+        a_next = QAction(theming.phrase("play next"), menu)
+        a_add = QAction(theming.phrase("add to queue"), menu)
+        a_radio = QAction(theming.phrase("start radio from here"), menu)
         for a in (a_play, a_next, a_add, a_radio):
             menu.addAction(a)
         a_play.triggered.connect(lambda: self.play_now_requested.emit(tr, False))
@@ -463,10 +466,10 @@ class LibraryView(QWidget):
         self._detail_gen += 1
         self._current_entry = entry
         self.tracks_list.clear()
-        self.detail_heading.set_label(f"{entry.title} · loading…")
+        self.detail_heading.set_label("{} · loading…", entry.title)
         self._refresh_edit_buttons()
         self.stack.setCurrentIndex(1)
-        self.status_message.emit(theming.styled_case(f"loading {entry.title}…"))
+        self.status_message.emit(theming.phrase("loading {}…", entry.title))
 
         thread = QThread()
         worker = _PlaylistDetailWorker(self.api, entry.playlist_id, self._detail_gen)
@@ -501,7 +504,7 @@ class LibraryView(QWidget):
             return   # straggler for a playlist the user already left
         self._current_detail = detail
         marker = self._list_marker()
-        self.detail_heading.set_label(f"{detail.title} · {len(detail.tracks)}")
+        self.detail_heading.set_label("{} · {}", detail.title, len(detail.tracks))
         self.tracks_list.clear()
         for tr in detail.tracks:
             artist = theming.styled_case(tr.artists or "")
@@ -514,13 +517,13 @@ class LibraryView(QWidget):
             item = QListWidgetItem(label)
             item.setData(Qt.UserRole, tr)
             self.tracks_list.addItem(item)
-        self.status_message.emit(theming.styled_case(f"{detail.title} · {len(detail.tracks)} tracks"))
+        self.status_message.emit(theming.phrase("{} · {} tracks", detail.title, len(detail.tracks)))
 
     def _on_detail_failed(self, gen: int, msg: str) -> None:
         if gen != self._detail_gen:
             return
         self.detail_heading.set_label("playlist load failed")
-        self.status_message.emit(f"playlist: {msg}")
+        self.status_message.emit(theming.phrase("playlist: {}", msg))
 
     def _show_index(self) -> None:
         # Back to the index invalidates any fetch still in flight, so it
@@ -530,39 +533,46 @@ class LibraryView(QWidget):
 
     # ---------- playlist mutations (v1.5) ----------
 
-    def _spawn_mutation(self, fn, label: str, *, and_then=None) -> None:
+    def _spawn_mutation(self, fn, text: str, *args, and_then=None) -> None:
+        """``text`` is tide's words (a format string), ``args`` the names."""
         thread = QThread()
-        worker = _PlaylistMutationWorker(fn, label)
+        worker = _PlaylistMutationWorker(fn)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
-        worker.done.connect(lambda text: self._on_mutation_done(text, and_then))
-        worker.failed.connect(self.status_message.emit)
+        worker.done.connect(lambda: self._on_mutation_done(text, args, and_then))
+        worker.failed.connect(
+            lambda reason: self._on_mutation_failed(text, args, reason))
         worker.done.connect(thread.quit)
         worker.failed.connect(thread.quit)
         thread.finished.connect(thread.deleteLater)
         qthreads.retain(thread, worker)
         thread.start()
 
-    def _on_mutation_done(self, text: str, and_then) -> None:
-        self.status_message.emit(theming.styled_case(text))
+    def _on_mutation_done(self, text: str, args: tuple, and_then) -> None:
+        self.status_message.emit(theming.phrase(text, *args))
         if and_then is not None:
             and_then()
+
+    def _on_mutation_failed(self, text: str, args: tuple, reason: str) -> None:
+        self.status_message.emit(theming.phrase(
+            text + " — {}", *args, reason or theming.phrase("source refused")))
 
     def _on_rename_playlist(self) -> None:
         entry = self._current_entry
         if entry is None or not self._can_edit_playlists():
             return
         new_title, ok = QInputDialog.getText(
-            self, "rename playlist", "new name:", text=entry.title)
+            self, theming.phrase("rename playlist"), theming.phrase("new name:"),
+            text=entry.title)
         new_title = (new_title or "").strip()
         if not ok or not new_title or new_title == entry.title:
             return
         pid = entry.playlist_id
         entry.title = new_title
-        self.detail_heading.set_label(f"{new_title} · …")
+        self.detail_heading.set_label("{} · …", new_title)
         self._spawn_mutation(
             lambda: self.api.edit_playlist_remote(pid, title=new_title),
-            f"renamed to {new_title}",
+            "renamed to {}", new_title,
             and_then=self.reload_playlists)
 
     def _on_delete_playlist(self) -> None:
@@ -570,15 +580,16 @@ class LibraryView(QWidget):
         if entry is None or not self._can_edit_playlists():
             return
         answer = QMessageBox.question(
-            self, "delete playlist",
-            f"delete “{entry.title}” from your library?\nthis can't be undone.",
+            self, theming.phrase("delete playlist"),
+            theming.phrase("delete “{}” from your library?\nthis can't be undone.",
+                           entry.title),
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if answer != QMessageBox.Yes:
             return
         pid = entry.playlist_id
         self._spawn_mutation(
             lambda: self.api.delete_playlist_remote(pid),
-            f"deleted {entry.title}",
+            "deleted {}", entry.title,
             and_then=lambda: (self._show_index(), self.reload_playlists()))
 
     def _is_liked_songs(self) -> bool:
@@ -594,7 +605,7 @@ class LibraryView(QWidget):
         vid = track.video_id
         self._spawn_mutation(
             lambda: (self.api.rate_song(vid, False), True)[1],
-            f"removed {track.title} from liked songs",
+            "removed {} from liked songs", track.title,
             and_then=lambda: self.open_playlist(entry))
 
     def _on_remove_from_playlist(self, track: api.Track) -> None:
@@ -604,7 +615,7 @@ class LibraryView(QWidget):
         pid = entry.playlist_id
         self._spawn_mutation(
             lambda: self.api.remove_from_playlist(pid, [track]),
-            f"removed {track.title}",
+            "removed {}", track.title,
             and_then=lambda: self.open_playlist(entry))
 
     # ---------- track interactions ----------
@@ -624,11 +635,11 @@ class LibraryView(QWidget):
             return
         menu = QMenu(self.tracks_list)
         menu.setAttribute(Qt.WA_DeleteOnClose)
-        a_play = QAction("play now", menu)
-        a_next = QAction("play next", menu)
-        a_add  = QAction("add to queue", menu)
-        a_radio = QAction("start radio from here", menu)
-        a_play_from = QAction("play playlist from here", menu)
+        a_play = QAction(theming.phrase("play now"), menu)
+        a_next = QAction(theming.phrase("play next"), menu)
+        a_add  = QAction(theming.phrase("add to queue"), menu)
+        a_radio = QAction(theming.phrase("start radio from here"), menu)
+        a_play_from = QAction(theming.phrase("play playlist from here"), menu)
         for a in (a_play, a_next, a_add, a_radio, a_play_from):
             menu.addAction(a)
         a_play.triggered.connect(lambda: self.play_now_requested.emit(tr, False))
@@ -641,12 +652,12 @@ class LibraryView(QWidget):
         if (self._can_edit_playlists()
                 and (tr.extras or {}).get("setVideoId")):
             menu.addSeparator()
-            a_remove = QAction("remove from playlist", menu)
+            a_remove = QAction(theming.phrase("remove from playlist"), menu)
             menu.addAction(a_remove)
             a_remove.triggered.connect(lambda: self._on_remove_from_playlist(tr))
         elif self._is_liked_songs():
             menu.addSeparator()
-            a_unlike = QAction("remove from liked songs", menu)
+            a_unlike = QAction(theming.phrase("remove from liked songs"), menu)
             menu.addAction(a_unlike)
             a_unlike.triggered.connect(lambda: self._on_unlike(tr))
         menu.exec(self.tracks_list.viewport().mapToGlobal(pos))

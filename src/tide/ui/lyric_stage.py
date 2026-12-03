@@ -48,6 +48,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImage, QLinearGradient,
+                           QRadialGradient,
                            QPainter, QPainterPath, QPixmap, QRegion, QTextLayout)
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
@@ -71,6 +72,14 @@ STAGGER_MAX = 8
 FEATHER_EM = 0.45           # the wipe's soft edge, in font heights
 FEATHER_STEPS = 6
 DOT_IN_S, DOT_OUT_S = 0.25, 0.35
+# A break's dots build up to the line: each is this much bigger once it
+# has filled, a little, a little more, then big. As the break ends the
+# last one goes this much further and fades out, the count landing on the
+# line. (They used to breathe by 6%, which on a 9 px dot is one pixel.)
+DOT_GROW = (0.22, 0.44, 0.8)
+DOT_POP = 0.5
+DOT_POP_SHARE = 0.6         # the burst is over this far into DOT_OUT_S,
+                            # before the next line slides into its place
 PIX_CACHE = 96
 # (opacity, focus level) by lines away from the sung one; the last entry
 # holds for everything further. Focus: 0 sharp, 1 soft, 2 softer.
@@ -242,6 +251,8 @@ class LyricStage(QWidget):
         self._pt = 22.0
         self._centered = False
         self._sweep_estimates = True
+        self._pad_px = 22           # see set_insets
+        self._edge_px = 56
         # state from the view
         self._idx = -1              # the latest line that has started
         self._lit = -1              # the line drawn as sung (-1 in a break)
@@ -407,12 +418,26 @@ class LyricStage(QWidget):
         return f
 
     def _pad(self) -> float:
-        return float(_scale.px(22))
+        return float(_scale.px(self._pad_px))
+
+    def set_insets(self, *, pad: int | None = None, edge: int | None = None) -> None:
+        """Room at the sides (``pad``) and how far in the lines fade at
+        the top and bottom (``edge``), in px at scale 1. The tab's 22 and
+        56 suit a page; a small panel (the mini player's) passes less so
+        the lines keep their width and more of them are fully there."""
+        if pad is not None and int(pad) != self._pad_px:
+            self._pad_px = max(0, int(pad))
+            self._layout_key = None
+            self._relayout()
+            self._drop_pixmaps()
+        if edge is not None:
+            self._edge_px = max(1, int(edge))
+        self.update()
 
     def _relayout(self) -> None:
         width = float(self.width())
         key = (len(self._sheet), round(width), round(self._pt, 2), self._centered,
-               self.font().family(), len(self._roman))
+               self.font().family(), len(self._roman), self._pad_px)
         if key == self._layout_key:
             return
         self._layout_key = key
@@ -896,7 +921,7 @@ class LyricStage(QWidget):
         dpr = max(1.0, float(self.devicePixelRatioF()))
         ref = self._lit if self._lit >= 0 else self._anchor_block()
         in_break = self._lit < 0
-        edge = float(_scale.px(56))
+        edge = float(_scale.px(self._edge_px))
         still = motion_module.intensity() == motion_module.Intensity.OFF
         swelling = False
         for block in self._blocks:
@@ -928,7 +953,7 @@ class LyricStage(QWidget):
             if opacity <= 0.01:
                 continue
             if block.kind == "note":
-                self._paint_note(p, block, y, opacity, t)
+                self._paint_note(p, block, y, opacity, t, level)
                 continue
             past = dist < 0 and i != self._lit
             live = self._swelling(block, t)
@@ -1136,33 +1161,73 @@ class LyricStage(QWidget):
         left = _smooth((b - t) / DOT_OUT_S)
         return tuple(max(0.0, min(1.0, q * 3.0 - k)) * left for k in range(3))
 
+    def _dot_pop(self, t: float) -> float:
+        """How far through its end the break is, 0..1 over the last
+        DOT_OUT_S: when the third dot bursts."""
+        if self._gap is None:
+            return 0.0
+        out = 1.0 - max(0.0, min(1.0, (float(self._gap[2]) - t) / DOT_OUT_S))
+        return min(1.0, out / DOT_POP_SHARE)
+
     def _draw_dots(self, p: QPainter, y: float, t: float, fills, dim: float,
-                   size: float = 1.0) -> None:
+                   size: float = 1.0, *, soft: float = 0.0,
+                   pop: float = 0.0) -> None:
         """Three dots centred on ``y``: ``dim`` opaque where unfilled, up
-        to solid and in the sung colour as each fills."""
+        to solid and in the sung colour as each fills, and growing as it
+        does (DOT_GROW). ``soft`` blurs them (px), like a line that far
+        from the sung one. ``pop`` (0..1) is the break ending: the last
+        dot swells on past its size and fades out."""
         d = self._row_h * 0.26
-        gap = d * 0.75
+        gap = d * 0.85
         pad = self._pad()
         left = pad + ((max(60.0, self.width() - 2 * pad) - (3 * d + 2 * gap)) / 2.0
                       if self._centered else 0.0)
-        breath = 1.0 if motion_module.intensity() == motion_module.Intensity.OFF else \
-            1.0 + 0.06 * (1.0 - abs(((t * 0.8) % 2.0) - 1.0) * 2.0)
+        moving = motion_module.intensity() != motion_module.Intensity.OFF
         p.save()
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setPen(Qt.NoPen)
         for k, fill in enumerate(fills):
-            p.setOpacity(dim + (1.0 - dim) * fill)
-            p.setBrush(_mix(self._coming, self._sung, fill))
-            r = d / 2.0 * size * (breath if 0.0 < fill < 1.0 else 1.0)
-            p.drawEllipse(QPointF(left + d / 2.0 + k * (d + gap), y), r, r)
+            opacity = dim + (1.0 - dim) * fill
+            colour = _mix(self._coming, self._sung, fill)
+            grow = DOT_GROW[k] * _smooth(fill) if moving else 0.0
+            r = d / 2.0 * size * (1.0 + grow)
+            if k == 2 and pop > 0.0 and moving:
+                # the burst: full size whatever the others are doing, on
+                # outward, and gone by the time the line starts
+                r = d / 2.0 * (1.0 + DOT_GROW[2] + DOT_POP * _smooth(pop))
+                opacity = (1.0 - pop) ** 1.5
+                colour = QColor(self._sung)
+            if opacity <= 0.004 or r <= 0.05:
+                continue
+            centre = QPointF(left + d / 2.0 + k * (d + gap), y)
+            p.setOpacity(opacity)
+            if soft > 0.05:
+                # a blurred disc: solid inside, fading out over the blur's
+                # reach on both sides of the edge
+                reach = 1.5 * soft
+                outer = r + reach
+                brush = QRadialGradient(centre, outer)
+                clear = QColor(colour)
+                clear.setAlpha(0)
+                brush.setColorAt(0.0, colour)
+                brush.setColorAt(max(0.0, (r - reach) / outer), colour)
+                brush.setColorAt(1.0, clear)
+                p.setBrush(brush)
+                p.drawEllipse(centre, outer, outer)
+            else:
+                p.setBrush(colour)
+                p.drawEllipse(centre, r, r)
         p.restore()
 
     def _paint_note(self, p: QPainter, block: _Block, y: float, opacity: float,
-                    t: float) -> None:
+                    t: float, level: int = 0) -> None:
         """A ♪ line: three dots. In the break it sits in, they are the
-        break's dots and fill as it passes."""
-        fills = self._dot_fills(t) if block.index == self._gap_note() else (0.0, 0.0, 0.0)
-        self._draw_dots(p, y + block.h / 2.0, t, fills, opacity)
+        break's dots and fill as it passes. Out of focus by ``level``,
+        like any line that far from the sung one."""
+        mine = block.index == self._gap_note()
+        fills = self._dot_fills(t) if mine else (0.0, 0.0, 0.0)
+        soft = BLUR_EM[min(level, len(BLUR_EM) - 1)] * self._row_h
+        self._draw_dots(p, y + block.h / 2.0, t, fills, opacity, soft=soft)
 
     def _paint_dots(self, p: QPainter, now: float, t: float) -> None:
         """A break with no ♪ line of its own: three dots where the next
@@ -1174,7 +1239,8 @@ class LyricStage(QWidget):
         if open_ <= 0.01 or not (0 <= nxt < len(self._blocks)):
             return
         y = self._y_of(self._blocks[nxt], now) - self._dots_h() * 0.62
-        self._draw_dots(p, y, t, self._dot_fills(t), 0.35 * open_, open_)
+        self._draw_dots(p, y, t, self._dot_fills(t), 0.35 * open_, open_,
+                        pop=self._dot_pop(t))
 
     # ------------------------------------------------------------ the mouse
 

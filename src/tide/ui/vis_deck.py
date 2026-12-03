@@ -863,7 +863,7 @@ def paint_deck(p: QPainter, r: QRectF, f: Frame, mv: MapView | None,
                 p.drawRect(QRectF(x0, tape.top(), tape.right() - x0, tape.height()))
             p.restore()
             if x0 + 8 < tape.right() - 40:
-                text.add(x0 + 8, tape.top() + 14, theming.styled_case("analyzing…"),
+                text.add(x0 + 8, tape.top() + 14, theming.phrase("analyzing…"),
                          pal.dim, size=0.85)
 
     # beats: ticks sliding in toward the playhead
@@ -1773,21 +1773,21 @@ class DeckTile(CanvasTile):
         mv = e.mv
         p.setPen(pal.fg)
         if info is not None and info.trusted and info.bpm:
-            label = theming.styled_case(f"{info.bpm:.0f} bpm")
+            label = theming.phrase(f"{info.bpm:.0f} bpm")
             p.drawText(QPointF(self.PAD, y), label)
             x = self.PAD + fm.horizontalAdvance(label) + 14
             cell = max(6.0, fm.ascent() * 0.7)
             x += paint_beat_counter(p, x, cy, cell, info, f) + 14
             if info.bar is not None:
                 p.setPen(pal.dim)
-                p.drawText(QPointF(x, y), theming.styled_case(f"bar {info.bar}"))
+                p.drawText(QPointF(x, y), theming.phrase(f"bar {info.bar}"))
         elif mv is not None and e.position is not None:
             p.setPen(pal.dim)
-            p.drawText(QPointF(self.PAD, y), theming.styled_case("free time · hits only"))
+            p.drawText(QPointF(self.PAD, y), theming.phrase("free time · hits only"))
         else:
             p.setPen(pal.dim)
             label = "live" if e.playing else ("paused" if e.title else "nothing playing")
-            p.drawText(QPointF(self.PAD, y), theming.styled_case(label))
+            p.drawText(QPointF(self.PAD, y), theming.phrase(label))
         pos = e.position if e.position is not None else e.player_pos
         dur = e.duration or (mv.duration if mv is not None and mv.map.complete else 0.0)
         if pos is not None:

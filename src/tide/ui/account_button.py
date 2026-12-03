@@ -65,6 +65,8 @@ class AccountButton(BracketButton):
         if not changed:
             return
         self._signed_in, self._name = signed_in, name
+        # a first name is not tide's words, "account" and "sign in" are
+        self.setVerbatim(bool(signed_in and name))
         self.setLabel(short_name(name) if signed_in else SIGNED_OUT_LABEL)
         self._sync_tip()
         self._restyle()
@@ -87,10 +89,13 @@ class AccountButton(BracketButton):
 
     def _sync_tip(self) -> None:
         if self._signed_in:
-            tip = f"signed in as {self._name}" if self._name else "signed in to youtube music"
+            if self._name:
+                tip = theming.phrase("signed in as {}", self._name)
+            else:
+                tip = theming.phrase("signed in to youtube music")
         else:
-            tip = "sign in to youtube music"
-        self.setToolTip(theming.styled_case(tip))
+            tip = theming.phrase("sign in to youtube music")
+        self.setToolTip(tip)
 
     # ---------- face ----------
 
@@ -170,13 +175,13 @@ class AccountButton(BracketButton):
 
     def build_menu(self) -> QMenu:
         """The signed-in menu: who this is, and sign out."""
-        case = theming.styled_case
         menu = QMenu(self)
-        who = QAction(case(self._name or "youtube music"), menu)
+        who = QAction(theming.styled_case(self._name) if self._name
+                      else theming.phrase("youtube music"), menu)
         who.setEnabled(False)
         menu.addAction(who)
         menu.addSeparator()
-        out = QAction(case("sign out"), menu)
+        out = QAction(theming.phrase("sign out"), menu)
         out.triggered.connect(lambda _c=False: self.sign_out_requested.emit())
         menu.addAction(out)
         return menu

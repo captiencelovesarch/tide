@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from . import smooth_scroll
 from .. import config, qthreads, store, theming
 from .flow import FlowLayout, ResponsiveGrid
 from .headings import Heading
@@ -69,6 +70,8 @@ def size_text(n: int) -> str:
 
 
 def _dim(text: str = "") -> QLabel:
+    """a dim line. ``text`` is outside text (a blurb, a plugin's words);
+    tide's own lines go on with ``theming.say`` afterwards."""
     label = QLabel(text)
     label.setProperty("class", "dim")
     label.setWordWrap(True)
@@ -335,24 +338,30 @@ class StoreController(QObject):
 
     def status(self, slug: str) -> str:
         """a line under the button: what went wrong, or the plugin's own."""
+        text, args = self.status_parts(slug)
+        return text.format(*args) if args else text
+
+    def status_parts(self, slug: str) -> tuple[str, tuple]:
+        """``status`` as (tide's words, the outside values in them), so the
+        page can case the words and leave a path or a plugin's own line be."""
         if slug in self._errors:
-            return self._errors[slug]
+            return self._errors[slug], ()
         rec = self.host.record(slug)
         if rec is None:
-            return ""
+            return "", ()
         entry = self.entry(slug)
         if rec.manifest.origin == "yours" and entry is not None:
             # a folder of yours with the store's slug wins over the store's,
             # and the store never writes over it, so there's no update button
             if store.newer(entry.version, rec.manifest.version):
-                return (f"the store has {entry.version}, but tide is using your own copy "
-                        f"({rec.manifest.version}) in {rec.manifest.path}. move that folder "
-                        "out and restart tide to update")
-            return (f"your own copy in {rec.manifest.path} is the one tide uses; "
-                    "remove it to get the store's")
+                return ("the store has {}, but tide is using your own copy "
+                        "({}) in {}. move that folder out and restart tide to update",
+                        (entry.version, rec.manifest.version, rec.manifest.path))
+            return ("your own copy in {} is the one tide uses; "
+                    "remove it to get the store's", (rec.manifest.path,))
         if rec.running:
-            return rec.detail or "on"
-        return rec.blocked() or (rec.status if rec.status != "on" else "off")
+            return ("{}", (rec.detail,)) if rec.detail else ("on", ())
+        return rec.blocked() or (rec.status if rec.status != "on" else "off"), ()
 
     def progress_of(self, slug: str) -> tuple[int, int]:
         return self._progress.get(slug, (0, 0))
@@ -526,7 +535,10 @@ class StoreController(QObject):
         if settings is not None:
             from .. import presets
             fallback = presets.drop_theme(settings, slug)
-        self.toast(f"removed {name}" + (f". using {fallback} again" if fallback else ""))
+        if fallback:
+            self.toast("removed {}. using {} again", args=(name, fallback))
+        else:
+            self.toast("removed {}", args=(name,))
         self.theme_state_changed.emit("")
         self._count_updates()
         return True
@@ -628,7 +640,7 @@ class StoreController(QObject):
         self.host.uninstalled(slug)
         self._removed = removed
         QTimer.singleShot(UNDO_MS + 1000, lambda r=removed: self._finish_undo(r))
-        self.toast(f"uninstalled {name}", "undo", lambda r=removed: self.undo(r))
+        self.toast("uninstalled {}", "undo", lambda r=removed: self.undo(r), args=(name,))
         self.state_changed.emit(slug)
         self._count_updates()
         return removed
@@ -656,15 +668,17 @@ class StoreController(QObject):
         self._removed = None
 
     def toast(self, text: str, action_label: str | None = None,
-              on_action: Callable | None = None) -> None:
+              on_action: Callable | None = None, *, args: tuple = ()) -> None:
+        """``text`` is tide's words, ``args`` the names in it: the toast
+        cases the words and leaves the names as they are."""
         if self._toast is not None:
-            self._toast(text, action_label, on_action)
+            self._toast(text.format(*args) if args else text, action_label, on_action)
             return
         win = getattr(self.host, "window", None)
         if win is not None and hasattr(win, "toast_host"):
             from .toast import show_toast
-            show_toast(win.toast_host(), text, action_label=action_label, on_action=on_action,
-                       lifetime_ms=UNDO_MS)
+            show_toast(win.toast_host(), text, *args, action_label=action_label,
+                       on_action=on_action, lifetime_ms=UNDO_MS)
 
     # ---- pictures ----
 
@@ -891,7 +905,7 @@ class InstalledMark(QWidget):
             renderer.render(p)
             p.end()
             self.icon.setPixmap(pix)
-        self.text = _dim(theming.styled_case("installed"))
+        self.text = theming.say(_dim(), "installed")
         row.addWidget(self.icon)
         row.addWidget(self.text)
         row.addStretch(1)
@@ -906,7 +920,7 @@ class OfficialBadge(QWidget):
         super().__init__(parent)
         side = max(12, self.fontMetrics().ascent())
         self.setFixedSize(side, side)
-        self.setToolTip(theming.styled_case("official"))
+        theming.say(self, "official", setter="setToolTip")
         theming.manager().theme_changed.connect(self._on_theme)
 
     def _on_theme(self, *_args) -> None:
@@ -949,9 +963,18 @@ class AuthorLine(QWidget):
         row.addWidget(self.badge, 0, Qt.AlignVCenter)
         row.addStretch(1)
 
-    def set_author(self, text: str, official: bool) -> None:
-        self.text.setText(text)
+    def set_author(self, text: str, official: bool, *args) -> None:
+        """``text`` is tide's words (a format string for ``args``)."""
+        theming.say(self.text, text, *args)
         self.badge.setVisible(official)
+
+    def set_credit(self, author: str, official: bool, note: str = "") -> None:
+        """the author's name, or "someone"; ``note`` is tide's, after a dot."""
+        if author:
+            tail = note.replace("{", "{{").replace("}", "}}")
+            self.set_author("{} · " + tail if note else "{}", official, author)
+        else:
+            self.set_author(f"someone · {note}" if note else "someone", official)
 
     def official(self) -> bool:
         return not self.badge.isHidden()
@@ -1014,7 +1037,7 @@ class PluginButton(QWidget):
         show_mark = self._compact and kind == "installed"
         self.mark.setVisible(show_mark)
         self.why.setVisible(kind == "cant")
-        self.why.setText(label if kind == "cant" else "")
+        theming.say(self.why, label if kind == "cant" else "")
         self.button.setVisible(not busy and not show_mark and kind != "cant")
 
     def kind(self) -> str:
@@ -1041,9 +1064,8 @@ class StoreCard(QFrame):
         self.banner.set_art(name, banner, motion, icon, icon_file)
         self.name = QLabel(theming.styled_case(name))
         self.name.setTextFormat(Qt.PlainText)
-        who = author or "someone"
         self.author = AuthorLine()
-        self.author.set_author(f"{who} · {note}" if note else who, official)
+        self.author.set_credit(author, official, note)
         self.blurb = _dim(blurb)
         # always three lines tall (a mono font needs the third), so the
         # buttons in a row line up
@@ -1203,7 +1225,7 @@ class ThemeButton(QWidget):
             line = "in use"
         else:
             line = ""
-        self.note.setText(line)
+        theming.say(self.note, line)
         self.note.setVisible(bool(line))
         self._row.setVisible(not busy and (kind != "cant"))
 
@@ -1224,7 +1246,7 @@ class ThemeCard(QFrame):
         self.name = QLabel(theming.styled_case(entry.name if entry else slug))
         self.name.setTextFormat(Qt.PlainText)
         self.author = AuthorLine()
-        self.author.set_author((entry.author if entry else "") or "someone",
+        self.author.set_credit(entry.author if entry else "",
                                bool(entry and entry.official))
         self.blurb = _dim(entry.blurb if entry else "")
         self.blurb.setFixedHeight(self.blurb.fontMetrics().lineSpacing() * 3 + 2)
@@ -1306,10 +1328,9 @@ class FeaturedTile(QFrame):
             return
         entry, label, note = pick
         self.slug = entry.slug
-        self.label.setText(theming.styled_case(label))
+        theming.say(self.label, label)
         self.name.set_label(entry.name)
-        who = entry.author or "someone"
-        self.author.set_author(who, entry.official)
+        self.author.set_credit(entry.author, entry.official)
         self.note.setText(note)
         self.banner.set_art(entry.name, entry.banner_full or entry.banner, entry.banner_motion,
                             entry.icon)
@@ -1347,7 +1368,7 @@ class _GridPage(QWidget):
         self.filter = "all"
         self.heading = Heading("plugins")
         self.search = QLineEdit()
-        self.search.setPlaceholderText("search plugins")
+        theming.say(self.search, "search plugins", setter="setPlaceholderText")
         self.search.setClearButtonEnabled(True)
         self.search.setMaximumWidth(260)
         self.search.textChanged.connect(lambda _t: self.rebuild())
@@ -1375,7 +1396,7 @@ class _GridPage(QWidget):
         self.broken_head = Heading("couldn't read", 34)
         self.broken = _dim()
         self.broken.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.trust = _dim(self.PLUGIN_TRUST)
+        self.trust = theming.say(_dim(), self.PLUGIN_TRUST)
 
         body = QWidget()
         col = QVBoxLayout(body)
@@ -1392,6 +1413,7 @@ class _GridPage(QWidget):
         col.addStretch(1)
         col.addWidget(self.trust)
         scroll = QScrollArea()
+        smooth_scroll.install(scroll)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidget(body)
@@ -1457,19 +1479,21 @@ class _GridPage(QWidget):
         ctl = self._ctl
         self.grid.clear()
         if ctl.index is None and not ctl.offline:
-            self.line.setText("looking for the store..." if ctl.fetching() else "")
+            line = "looking for the store..." if ctl.fetching() else ""
         elif ctl.offline:
             mine = "the themes you have" if self.filter == "themes" else "your plugins"
-            self.line.setText(f"{ctl.offline}. {mine} still work.")
+            line = f"{ctl.offline}. {mine} still work."
         else:
-            self.line.setText("")
+            line = ""
         if getattr(ctl.host, "paused_run", False):
-            self.line.setText("plugins are off for this run (tide --no-plugins). "
-                              "what you install starts next launch.")
-        self.line.setVisible(bool(self.line.text()))
+            line = ("plugins are off for this run (tide --no-plugins). "
+                    "what you install starts next launch.")
+        theming.say(self.line, line)
+        self.line.setVisible(bool(line))
         themes_only = self.filter == "themes"
-        self.search.setPlaceholderText("search themes" if themes_only else "search plugins")
-        self.trust.setText(self.THEME_TRUST if themes_only else self.PLUGIN_TRUST)
+        theming.say(self.search, "search themes" if themes_only else "search plugins",
+                    setter="setPlaceholderText")
+        theming.say(self.trust, self.THEME_TRUST if themes_only else self.PLUGIN_TRUST)
         pick = ctl.featured()
         show_pick = pick is not None and self.filter == "all" and not self.search.text().strip()
         self.featured.show_pick(pick if show_pick else None)
@@ -1501,20 +1525,21 @@ class _GridPage(QWidget):
                     self.grid.add(ThemeCard(ctl, t.slug))
                     shown += 1
         if shown:
-            self.empty.setText("")
+            empty = ""
         elif self.search.text().strip():
-            self.empty.setText("nothing matches that.")
+            empty = "nothing matches that."
         elif self.filter == "updates":
-            self.empty.setText("everything's up to date.")
+            empty = "everything's up to date."
         elif self.filter == "installed":
-            self.empty.setText("nothing installed yet.")
+            empty = "nothing installed yet."
         elif themes_only and ctl.index is not None:
-            self.empty.setText("no themes in the store yet.")
+            empty = "no themes in the store yet."
         elif ctl.index is None:
-            self.empty.setText("")
+            empty = ""
         else:
-            self.empty.setText("nothing here yet.")
-        self.empty.setVisible(bool(self.empty.text()))
+            empty = "nothing here yet."
+        theming.say(self.empty, empty)
+        self.empty.setVisible(bool(empty))
         # plugin folders whose plugin.toml didn't parse, so a typo isn't silent
         broken = [] if themes_only else (getattr(ctl.host, "broken", []) or [])
         self.broken.setText("\n".join(f"{path}: {why}" for path, why in broken))
@@ -1545,7 +1570,7 @@ class SettingsForm(QWidget):
             if d.help_url:
                 row = QHBoxLayout()
                 row.addWidget(w, 1)
-                helper = QPushButton("get one  →")
+                helper = theming.say(QPushButton(), "get one  →")
                 helper.clicked.connect(lambda _c=False, url=d.help_url:
                                        QDesktopServices.openUrl(QUrl(url)))
                 row.addWidget(helper)
@@ -1741,7 +1766,7 @@ class PluginPage(QWidget):
         self.blurb.setWordWrap(True)
         self.blurb.setTextFormat(Qt.PlainText)
         self.about = _dim()
-        self.needs_head = _dim("needs")
+        self.needs_head = theming.say(_dim(), "needs")
         self.needs = QVBoxLayout()
         self.needs.setSpacing(4)
         self.can = _dim()
@@ -1749,9 +1774,10 @@ class PluginPage(QWidget):
         self.repo_btn = BracketButton("read the code")
         self.repo_btn.clicked.connect(self._open_repo)
         self._repo = ""
-        self.forget = QCheckBox("forget my settings")
+        self.forget = theming.say(QCheckBox(), "forget my settings")
         self.reload_btn = BracketButton("reload")
-        self.reload_btn.setToolTip("stop it, read its plugin.toml and code again, start it")
+        theming.say(self.reload_btn, "stop it, read its plugin.toml and code again, start it",
+                    setter="setToolTip")
         self.reload_btn.clicked.connect(self._reload)
         self.button_row = QHBoxLayout()
         self.button: PluginButton | None = None
@@ -1809,6 +1835,7 @@ class PluginPage(QWidget):
         col.addWidget(self.more)
         col.addStretch(1)
         scroll = QScrollArea()
+        smooth_scroll.install(scroll)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidget(body)
@@ -1844,8 +1871,10 @@ class PluginPage(QWidget):
         name = entry.name if entry is not None else m.name
         self.name.set_label(name)
         if entry is not None:
-            who = entry.author or "someone"
-            self.author.set_author(f"by {who}", entry.official)
+            if entry.author:
+                self.author.set_author("by {}", entry.official, entry.author)
+            else:
+                self.author.set_author("by someone", entry.official)
             self.blurb.setText(entry.blurb)
             self.about.setText(entry.about)
             # the icon tile, for themes that drop pictures
@@ -1853,9 +1882,11 @@ class PluginPage(QWidget):
             head = store.Preview("image", entry.banner_full or entry.banner)
             self.previews.set_items(name, (head,) + tuple(entry.previews))
             self._repo = entry.repo
-            installed = f" · you have {m.version}" if m is not None and m.version != entry.version \
-                else ""
-            self.facts.setText(f"version {entry.version}{installed} · {size_text(entry.size)}")
+            if m is not None and m.version != entry.version:
+                theming.say(self.facts, "version {} · you have {} · {}",
+                            entry.version, m.version, size_text(entry.size))
+            else:
+                theming.say(self.facts, "version {} · {}", entry.version, size_text(entry.size))
             uses = entry.uses
             needs = entry.needs
         else:
@@ -1866,14 +1897,14 @@ class PluginPage(QWidget):
             self.banner.set_art(name, None, None, None, icon if icon.is_file() else None)
             self.previews.set_items(name, ())
             self._repo = ""
-            self.facts.setText(f"version {m.version} · in {m.path}")
+            theming.say(self.facts, "version {} · in {}", m.version, m.path)
             uses = m.uses
             needs = ()
         self.about.setVisible(bool(self.about.text()))
         self.banner.setHidden(not self.previews.isHidden())
         self.repo_btn.setVisible(bool(self._repo))
         self._fill_needs(needs)
-        self.can.setText(can_line(uses))
+        theming.say(self.can, can_line(uses))
         if self.button is not None:
             self.button_row.removeWidget(self.button)
             self.button.setParent(None)
@@ -1940,7 +1971,8 @@ class PluginPage(QWidget):
         kind = self._ctl.state(slug)[0]
         self.forget.setVisible(kind in ("installed", "update"))
         self.reload_btn.setVisible(kind == "yours")
-        self.status.setText(self._ctl.status(slug))
+        text, args = self._ctl.status_parts(slug)
+        theming.say(self.status, text, *args)
         self.status.setVisible(bool(self.status.text()))
         # a plugin that came or went gets its settings form built or dropped
         has_form = self.form is not None
@@ -2012,7 +2044,8 @@ class UpdateDot(QWidget):
 
     def set_count(self, n: int) -> None:
         self.setVisible(n > 0)
-        self.setToolTip(f"{n} update{'s' if n != 1 else ''} waiting" if n else "")
+        theming.say(self, ("{} updates waiting" if n != 1 else "{} update waiting") if n else "",
+                    n, setter="setToolTip")
         self._place()
 
     def paintEvent(self, _ev) -> None:  # noqa: N802

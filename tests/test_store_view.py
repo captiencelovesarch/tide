@@ -14,7 +14,7 @@ import shiboken6
 from PySide6.QtWidgets import QApplication
 
 from test_store import StoreBase
-from tide import store
+from tide import store, theming
 from tide.ui import store_view
 from tide.ui.store_view import PluginPage, StoreController, StoreView
 
@@ -296,7 +296,7 @@ class WidgetTests(ViewBase):
         self.assertEqual([card.slug for card in grid.cards()], ["demo"])
         grid.set_filter("installed")
         self.assertEqual(grid.cards(), [])
-        self.assertEqual(grid.empty.text(), "nothing installed yet.")
+        self.assertEqual(grid.empty.text(), theming.phrase("nothing installed yet."))
         grid.set_filter("all")
         grid.search.setText("glow")
         self.assertEqual([card.slug for card in grid.cards()], ["other"])
@@ -307,7 +307,7 @@ class WidgetTests(ViewBase):
         self.fetched(c)
         view = self.widget(StoreView(c))
         card = view.grid.cards()[0]
-        self.assertEqual(card.button.button.text().strip("[]"), "install")
+        self.assertEqual(card.button.button.text().strip("[]"), theming.phrase("install"))
         card.button.button.click()
         self.assertTrue(card.button.bar.isVisibleTo(card))
         self.assertTrue(_wait(lambda: c.state("demo")[0] == "installed"))
@@ -324,7 +324,7 @@ class WidgetTests(ViewBase):
         view = self.widget(StoreView(c))
         tile = view.grid.featured
         self.assertFalse(tile.isHidden())
-        self.assertEqual(tile.label.text(), "plugin of the week")
+        self.assertEqual(tile.label.text(), theming.phrase("plugin of the week"))
         self.assertEqual(tile.note.text(), "the one to try")
 
     def test_offline_line(self):
@@ -333,7 +333,7 @@ class WidgetTests(ViewBase):
         view = self.widget(StoreView(c))
         self.fetched(c)
         self.assertEqual(view.grid.line.text(),
-                         "couldn't reach the store. your plugins still work.")
+                         theming.phrase("couldn't reach the store. your plugins still work."))
 
     def test_plugin_page_settings_apply_live(self):
         code_start = ("ctx.settings_changed.connect(lambda keys: EVENTS.append("
@@ -351,8 +351,8 @@ class WidgetTests(ViewBase):
         needs = [page.needs.itemAt(i).widget().text() for i in range(page.needs.count())]
         self.assertEqual(needs, ["✓ a shell", "✗ a unicorn: sudo pacman -S unicorn"])
         self.assertTrue(page.can.text().startswith(
-            "can see and control what's playing, talk to the network."))
-        self.assertEqual(page.author.text.text(), "by captience")
+            theming.phrase("can see and control what's playing, talk to the network.")))
+        self.assertEqual(page.author.text.text(), theming.phrase("by {}", "captience"))
         self.assertTrue(page.author.official())
 
         self.installed(c)
@@ -382,7 +382,7 @@ class WidgetTests(ViewBase):
         page = self.widget(PluginPage(c))
         page.show_plugin("mine")
         self.assertFalse(page.reload_btn.isHidden())
-        self.assertEqual(page.author.text.text(), "not from the store")
+        self.assertEqual(page.author.text.text(), theming.phrase("not from the store"))
         self.assertFalse(page.author.official())
 
     def test_the_page_ends_with_more_plugins(self):
@@ -446,11 +446,11 @@ class DialogTests(unittest.TestCase):
         self.addCleanup(lambda: shiboken6.isValid(dlg) and dlg.revert() is None
                         and shiboken6.delete(dlg))
         names = [dlg._tabs.tabText(i) for i in range(dlg._tabs.count())]
-        self.assertEqual(names[-2:], ["plugins", "about"])
-        page = dlg._tabs.widget(names.index("plugins"))
+        self.assertEqual(names[-2:], [theming.phrase("plugins"), theming.phrase("about")])
+        page = dlg._tabs.widget(names.index(theming.phrase("plugins")))
         texts = [lab.text() for lab in page.findChildren(QLabel)]
         self.assertEqual(len(texts), 1)
-        self.assertTrue(texts[0].startswith("plugins live in the store now"))
+        self.assertTrue(texts[0].startswith(theming.phrase("plugins live in the store now")))
 
 
 if __name__ == "__main__":

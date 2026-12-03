@@ -43,7 +43,8 @@ from PySide6.QtWidgets import (
 # PySide6 doesn't export it (PYSIDE-1135), so mirror the C++ value.
 QWIDGETSIZE_MAX = (1 << 24) - 1
 
-from .. import audio_capture, backdrops, glyphs, settings as settings_module, theming
+from .. import (audio_capture, backdrops, glyphs, lyric_timing,
+                settings as settings_module, theming)
 from ..lyric_tracker import LyricTracker
 from ..player import PlayState
 from . import art_cache, motion as motion_module, scale as _scale, text_fx
@@ -275,7 +276,7 @@ class MiniPlayer(QWidget):
         self.art = AlbumArt(260)
         self.art.set_framed(False)      # big art over the gradient — no box
         self.art.setCursor(Qt.PointingHandCursor)
-        self.art.setToolTip("back to full")
+        theming.say(self.art, "back to full", setter="setToolTip")
         self.art.clicked.connect(self._request_exit)
         # Art ⇄ visualizer flip: page 1 hosts a visualizer canvas that can
         # stand in for the art tile. _Canvas paints transparently and picks
@@ -329,6 +330,11 @@ class MiniPlayer(QWidget):
         # for the ticker line while the song is between lines.
         self._ticker_break: tuple | None = None
         self._ticker_dots = None
+        # The line while it is sung: the words light up one after another
+        # (karaoke_line.SweepLine, laid over the label, which then holds
+        # the height and nothing else).
+        self._ticker_sweep = None
+        self._ticker_sweep_anim = None
         fg.addWidget(self.title_lbl)
         fg.addWidget(self.artist_lbl)
         fg.addWidget(self.ticker_lbl)
@@ -361,8 +367,11 @@ class MiniPlayer(QWidget):
         self.next_btn = BracketButton("next", _g("next"))
         self.repeat_btn = BracketButton(_g("repeat"), _g("repeat"))
         self.like_btn = BracketButton(_g("like_off"), _g("like_off"))
-        self.shuffle_btn.setToolTip("shuffle")
-        self.repeat_btn.setToolTip("repeat: off / all / one")
+        theming.say(self.shuffle_btn, "shuffle", setter="setToolTip")
+        theming.say(self.repeat_btn, "repeat: off / all / one", setter="setToolTip")
+        # The one you reach for: the filled circle the main bar's play
+        # button wears (modern), a size up from the buttons beside it.
+        self.play_btn.setPrimary(True)
         for btn in (self.shuffle_btn, self.prev_btn, self.play_btn,
                     self.next_btn, self.repeat_btn, self.like_btn):
             btn.setFocusPolicy(Qt.NoFocus)
@@ -383,13 +392,14 @@ class MiniPlayer(QWidget):
         self.lyrics_btn.setFocusPolicy(Qt.NoFocus)
         self.time_lbl = QLabel("0:00")
         self.time_lbl.setTextFormat(Qt.PlainText)
+        self.time_lbl.setAlignment(Qt.AlignCenter)
         self.time_lbl.setProperty("class", "dim")
         # Glyph-only ([📌] like the ♡ button): a text label here out-measures
         # the art and widens the whole window in bracket-style themes.
         self.pin_btn = BracketButton("pin", "📌")
         self.pin_btn.setIconKey("pin")
         self.pin_btn.setFocusPolicy(Qt.NoFocus)
-        self.pin_btn.setToolTip("keep on top of other windows")
+        theming.say(self.pin_btn, "keep on top of other windows", setter="setToolTip")
         self.exit_btn = BracketButton("expand", glyphs.glyph("fullscreen"))
         self.exit_btn.setFocusPolicy(Qt.NoFocus)
         bottom.addWidget(self.lyrics_btn)
@@ -462,11 +472,14 @@ class MiniPlayer(QWidget):
 
         # Private synced-lyric feed for the ticker. NOT window._lyric_tracker
         # — that one's enable state belongs to the Discord settings.
+        # words=True: it asks for word timing too, so the ticker can light
+        # its line word by word like the lyrics tab's sung line.
         self._tracker = LyricTracker(window.api, window.player, window.queue,
-                                     parent=self)
+                                     parent=self, words=True)
         self._tracker.start_wire()
         self._tracker.lyric_changed.connect(self._on_ticker_line)
         self._tracker.break_changed.connect(self._on_ticker_break)
+        self._tracker.sheet_changed.connect(self._on_ticker_sheet)
 
         # Escape is a fixed exit affordance — deliberately NOT rebindable.
         QShortcut(QKeySequence(Qt.Key_Escape), self, self._request_exit)
@@ -671,7 +684,7 @@ class MiniPlayer(QWidget):
             self._raw_title = ""
             self._raw_artist = ""
             self._art_url = None
-            self.title_lbl.setText(theming.styled_case("nothing playing"))
+            self.title_lbl.setText(theming.phrase("nothing playing"))
             self.artist_lbl.setText("")
             self.art.setImage(None)
             self.central_bg.set_art(None)
@@ -785,9 +798,110 @@ class MiniPlayer(QWidget):
     def _on_ticker_h_value(self, value) -> None:
         self.ticker_lbl.setFixedHeight(int(value))
 
+    # ---------- ticker: the line lighting up as it is sung ----------
+
+    def _ticker_word_line(self, raw: str):
+        """The word-timed line behind the ticker's text, in the theme's
+        case, or None when the line is just shown whole: no word times,
+        or estimated ones with the sweep for those switched off."""
+        try:
+            line = self._tracker.word_line()
+        except Exception:
+            return None
+        if line is None or not line.words:
+            return None
+        if " ".join(line.text.split()) != " ".join(raw.split()):
+            return None             # the tracker has moved on
+        if line.timing == "line":
+            from . import lyrics as lyrics_module
+            if not lyrics_module._list_sweep_on:
+                return None
+        from ..lyric_words import Word, WordLine
+        case = theming.styled_case
+        return WordLine(line.start, line.end, case(line.text),
+                        tuple(Word(w.start, w.end, case(w.text))
+                              for w in line.words), line.timing)
+
+    def _hide_ticker_sweep(self) -> None:
+        if self._ticker_sweep_anim is not None:
+            self._ticker_sweep_anim.stop()
+            self._ticker_sweep_anim = None
+        if self._ticker_sweep is not None and not self._ticker_sweep.isHidden():
+            self._ticker_sweep.hide()
+            self._ticker_sweep.set_line(None)
+
+    def _show_ticker_sweep(self, line, animate: bool) -> bool:
+        """Put ``line`` up on the sweep. False when it doesn't fit in the
+        ticker's rows (the label then shows it elided, as before)."""
+        from .karaoke_line import SweepLine
+        from .lyrics import line_tones
+        sweep = self._ticker_sweep
+        if sweep is None:
+            sweep = self._ticker_sweep = SweepLine(self.ticker_lbl)
+            sweep.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            sweep.set_plain(True)
+            sweep.hide()
+        # measured below, before it is ever shown: it needs the theme's
+        # font now, or it measures in the default one and wraps differently
+        # once it paints
+        sweep.ensurePolished()
+        theme = theming.manager().current_effective()
+        dim = QColor(theme.token("dim", "#6f6f6f") if theme else "#6f6f6f")
+        if self._brutal:
+            lit = QColor(theme.token("accent", "#d4b95e") if theme else "#d4b95e")
+        else:
+            lit = line_tones(theme)[0]
+        font = self.ticker_lbl.font()
+        pt = font.pointSizeF()
+        if pt <= 0:
+            from PySide6.QtGui import QFontInfo
+            pt = QFontInfo(font).pointSizeF()
+        sweep.set_look(fg=dim, accent=lit, modern=not self._brutal, pt=pt)
+        sweep.set_left_aligned(bool(self._brutal))
+        sweep.set_snug(not self._brutal)
+        sweep.set_line(line)
+        width = max(1, self.art.width())
+        one = self._ticker_line_height()
+        need = sweep.heightForWidth(width)
+        if need > one * _TICKER_MAX_LINES + 2:
+            self._hide_ticker_sweep()
+            return False
+        h = max(one, need)
+        self._set_ticker_height(h, animate)
+        # the label keeps the room; the sweep draws the words
+        motion_module._cancel_prior(self, "scramble/ticker")
+        self.ticker_lbl.setText("")
+        sweep.setGeometry(0, 0, width, h)
+        sweep.report_position(getattr(self._window, "_last_position", 0.0)
+                              + lyric_timing.offset_s())
+        if self._ticker_sweep_anim is not None:
+            self._ticker_sweep_anim.stop()
+            self._ticker_sweep_anim = None
+        fade = animate and motion_module.intensity() != motion_module.Intensity.OFF
+        sweep.set_opacity(0.0 if fade else 1.0)
+        sweep.show()
+        sweep.raise_()
+        if fade:
+            # the new line eases in, then its words start to light
+            self._ticker_sweep_anim = motion_module.value_lerp(
+                0.0, 1.0, on_update=sweep.set_opacity,
+                dur=motion_module.dur("short"), owner=self, kind="ticker_sweep")
+        return True
+
+    def _on_ticker_sheet(self) -> None:
+        """Word timing landed for the song that's playing: the line that
+        is up can start lighting word by word."""
+        if (self.isVisible() and self._raw_ticker
+                and bool(self._settings().mini_ticker)):
+            self._apply_ticker_text(self._raw_ticker, animate=False)
+
     def _apply_ticker_text(self, raw: str, animate: bool) -> None:
         if self._ticker_break is not None:
             raw = ""            # the dots have the line
+        line = self._ticker_word_line(raw) if raw else None
+        if line is not None and self._show_ticker_sweep(line, animate):
+            return
+        self._hide_ticker_sweep()
         if raw:
             shown, h = self._ticker_fit(theming.styled_case(raw))
         else:
@@ -821,6 +935,8 @@ class MiniPlayer(QWidget):
         self._update_time(secs, duration)
         if self._ticker_dots is not None and self._ticker_dots.isVisible():
             self._ticker_dots.report_position(secs)
+        if self._ticker_sweep is not None and self._ticker_sweep.isVisible():
+            self._ticker_sweep.report_position(secs + lyric_timing.offset_s())
         if self._lyrics_open and self.lyrics_panel is not None:
             if abs(secs - self._last_lyrics_pos) >= 0.25:
                 self._last_lyrics_pos = secs
@@ -837,11 +953,26 @@ class MiniPlayer(QWidget):
         self.ring.set_progress(self._window._last_position, secs)
 
     def _update_time(self, pos: float, dur: float) -> None:
-        # Elapsed only: the ring/thin bar already shows the proportion, and
-        # the full "m:ss / m:ss" out-measures the art — it would widen the
-        # whole window (and differently per theme font). Full time on hover.
-        self.time_lbl.setText(_mmss(pos))
-        self.time_lbl.setToolTip(f"{_mmss(pos)} / {_mmss(dur)}")
+        # Where you are and how long the song is. It used to be the
+        # elapsed time alone (a stopwatch): from when the buttons beside it
+        # were bracketed words and the full form widened the window. They
+        # are icons now and it fits with room to spare.
+        text = f"{_mmss(pos)} / {_mmss(dur)}" if dur > 0 else _mmss(pos)
+        if text == self.time_lbl.text():
+            return
+        if len(text) != len(self.time_lbl.text()):
+            # hold the width for this many digits, so the row doesn't
+            # shuffle as the seconds change
+            fm = QFontMetrics(self.time_lbl.font())
+            self.time_lbl.setMinimumWidth(
+                fm.horizontalAdvance("".join("0" if c.isdigit() else c
+                                             for c in text)) + 2)
+        self.time_lbl.setText(text)
+        left = max(0.0, dur - pos)
+        if dur > 0:
+            theming.say(self.time_lbl, "{} left", _mmss(left), setter="setToolTip")
+        else:
+            self.time_lbl.setToolTip("")
 
     # ---------- personality ----------
 
@@ -1040,7 +1171,11 @@ class MiniPlayer(QWidget):
             from .lyrics import LyricsView
             # The mini is ~300px wide: undo most of the size step so the
             # default lands where the mini's lyrics always were.
-            panel = LyricsView(self._window.api, font_scale=_LYRICS_FONT_SCALE)
+            # stage: the lyrics tab's painted list (the word-by-word
+            # sweep, held words, lines out of focus by distance, the
+            # break's dots), not the plain label list
+            panel = LyricsView(self._window.api, font_scale=_LYRICS_FONT_SCALE,
+                               stage=True)
             for chrome in (panel.heading, panel.karaoke_check, panel.plugin_row,
                            panel.plugin_status):
                 chrome.hide()
@@ -1350,8 +1485,8 @@ class MiniPlayer(QWidget):
         # reached it: a filled pin in the accent says "on" there.
         self.pin_btn.setIconKey("pin_on" if on else "pin")
         self.pin_btn.setActiveState(on)
-        self.pin_btn.setToolTip("pinned on top. click to release" if on
-                                else "keep on top of other windows")
+        theming.say(self.pin_btn, "pinned on top. click to release" if on
+                    else "keep on top of other windows", setter="setToolTip")
         from PySide6.QtGui import QGuiApplication
         platform = QGuiApplication.platformName()
         if platform.startswith("wayland"):
@@ -1438,10 +1573,10 @@ class MiniPlayer(QWidget):
         under its lyric items (LyricsView.set_menu_extra)."""
         s = self._settings()
 
-        backdrop = menu.addMenu(theming.styled_case("backdrop"))
+        backdrop = menu.addMenu(theming.phrase("backdrop"))
         current_style = s.mini_backdrop_style or "follow"
         for label, slug in _BACKDROP_CHOICES:
-            act = QAction(theming.styled_case(label), backdrop)
+            act = QAction(theming.phrase(label), backdrop)
             act.setCheckable(True)
             act.setChecked(slug == current_style)
             act.triggered.connect(
@@ -1450,10 +1585,10 @@ class MiniPlayer(QWidget):
             )
             backdrop.addAction(act)
 
-        progress = menu.addMenu(theming.styled_case("progress"))
+        progress = menu.addMenu(theming.phrase("progress"))
         current_prog = s.mini_progress_style or "ring"
         for label, slug in _PROGRESS_CHOICES:
-            act = QAction(theming.styled_case(label), progress)
+            act = QAction(theming.phrase(label), progress)
             act.setCheckable(True)
             act.setChecked(slug == current_prog)
             act.triggered.connect(
@@ -1469,7 +1604,7 @@ class MiniPlayer(QWidget):
                              ("bass pulse", "mini_pulse"),
                              ("bass resize", "mini_pulse_resize"),
                              ("visualizer tile", "mini_show_visualizer")):
-            act = QAction(theming.styled_case(label), menu)
+            act = QAction(theming.phrase(label), menu)
             act.setCheckable(True)
             act.setChecked(bool(getattr(s, field)))
             act.triggered.connect(
@@ -1479,6 +1614,6 @@ class MiniPlayer(QWidget):
             menu.addAction(act)
 
         menu.addSeparator()
-        exit_act = QAction(theming.styled_case("exit mini player"), menu)
+        exit_act = QAction(theming.phrase("exit mini player"), menu)
         exit_act.triggered.connect(self._request_exit)
         menu.addAction(exit_act)

@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import smooth_scroll
 from .. import auth, settings as settings_module, theming
 from . import settings_schema
 from .headings import Heading, line_heading
@@ -146,20 +147,68 @@ _WIDGET_ATTRS: dict[str, str] = {
 _REREAD_ON_OPEN: frozenset[str] = frozenset({"output_device"})
 
 
+# the words a row was written with, kept next to the text it shows so a
+# change of text case can say them again
+_RAW = Qt.UserRole + 7
+
+# choices whose labels are names, not tide's words: shown as written
+_NAME_CHOICES = frozenset({"theme", "layout"})
+# choices that mix one of tide's rows ("auto") with names (devices)
+_FIRST_ROW_ONLY = frozenset({"output_device", "audio_device"})
+
+
+def _row_said(key: str, value, label: str) -> bool:
+    """Is this choice row tide's words (cased with the theme) or a name?"""
+    if key in _NAME_CHOICES:
+        return False
+    if key in _FIRST_ROW_ONLY or key == "text_case_override":
+        # the case modes name themselves ("UPPERCASE"); devices are names
+        return value == ""
+    return True
+
+
+def _add_row(combo: QComboBox, value, label: str, said: bool = True,
+             *args) -> None:
+    """One combo row. tide's words get the case in force and are kept so
+    a text-case change re-cases them; a name is shown as written. The
+    stored value (item data) is never touched."""
+    if not said:
+        combo.addItem(label, value)
+        return
+    combo.addItem(theming.phrase(label, *args), value)
+    combo.setItemData(combo.count() - 1, (label, args), _RAW)
+
+
+def _recase_rows(combo: QComboBox) -> None:
+    for i in range(combo.count()):
+        raw = combo.itemData(i, _RAW)
+        if not raw:
+            continue
+        now = theming.phrase(raw[0], *raw[1])
+        if now != combo.itemText(i):
+            combo.setItemText(i, now)
+
+
 class _RereadCombo(QComboBox):
     """A combo whose rows come from a provider that is asked again every
     time the list opens. The pick survives; a device that dropped off the
     list stays as the current row until something else is chosen."""
 
-    def __init__(self, rows) -> None:
+    def __init__(self, rows, key: str = "") -> None:
         super().__init__()
         self._rows = rows
+        self._key = key
+
+    def _raw_label(self, i: int) -> str:
+        raw = self.itemData(i, _RAW)
+        return raw[0] if raw else self.itemText(i)
 
     def reread(self) -> None:
         rows = list(self._rows())
         current = self.currentData()
-        current_label = self.currentText()
-        have = [(self.itemData(i), self.itemText(i)) for i in range(self.count())]
+        current_label = self._raw_label(self.currentIndex())
+        have = [(self.itemData(i), self._raw_label(i))
+                for i in range(self.count())]
         if rows == have:
             return
         if current is not None and current not in {v for v, _l in rows}:
@@ -168,7 +217,8 @@ class _RereadCombo(QComboBox):
         try:
             self.clear()
             for value, label in rows:
-                self.addItem(label, value)
+                _add_row(self, value, label,
+                         _row_said(self._key, value, label))
             idx = self.findData(current)
             if idx >= 0:
                 self.setCurrentIndex(idx)
@@ -270,8 +320,9 @@ def remove_plugin_button(entry: dict) -> None:
 
 
 def _plugins_moved() -> QLabel:
-    label = QLabel("plugins live in the store now: the plugins button in the rail, "
-                   "above settings. their settings are on each plugin's page.")
+    label = theming.say(
+        QLabel(), "plugins live in the store now: the plugins button in the "
+        "rail, above settings. their settings are on each plugin's page.")
     label.setProperty("class", "dim")
     label.setWordWrap(True)
     return label
@@ -291,6 +342,7 @@ def _page(*items) -> QScrollArea:
             col.addLayout(item)
     col.addStretch(1)
     scroll = QScrollArea()
+    smooth_scroll.install(scroll)
     scroll.setWidget(content)
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(QScrollArea.NoFrame)
@@ -453,6 +505,8 @@ class SettingsPage(QWidget):
             tab: [] for tab in settings_schema.TABS
         }
         forms: dict[tuple[str, str], QFormLayout] = {}
+        # tab index -> the words it was written with, re-said on a case change
+        self._tab_words: dict[int, str] = {}
         for desc in self._descs:
             widget = self._make_widget(desc)
             self._widgets[desc.key] = widget
@@ -470,7 +524,7 @@ class SettingsPage(QWidget):
             if desc.kind == "bool":
                 form.addRow("", row)     # the toggle carries its own label
             else:
-                form.addRow(f"{desc.label}:", row)
+                form.addRow(theming.say(QLabel(), f"{desc.label}:"), row)
 
         tabs = QTabWidget()
         tabs.setDocumentMode(True)
@@ -485,13 +539,16 @@ class SettingsPage(QWidget):
                 items.append(forms[(tab, section)])
                 items.extend(self._section_chrome(tab, section))
             items.extend(self._tab_chrome(tab))
-            tabs.addTab(_page(*items), tab)
+            tabs.addTab(_page(*items), theming.phrase(tab))
+            self._tab_words[tabs.count() - 1] = tab
         # Plugins moved to the store page in 3.0 (ui/store_view.py), their
         # settings with them. The tab stays one line long so people who
         # look here find them.
-        tabs.addTab(_page(_plugins_moved()), "plugins")
+        tabs.addTab(_page(_plugins_moved()), theming.phrase("plugins"))
+        self._tab_words[tabs.count() - 1] = "plugins"
         # About is page chrome, not options — its own quiet tab.
-        tabs.addTab(_page(*self._about_items()), "about")
+        tabs.addTab(_page(*self._about_items()), theming.phrase("about"))
+        self._tab_words[tabs.count() - 1] = "about"
         tabs.tabBar().setUsesScrollButtons(True)
         tabs.tabBar().setExpanding(False)
         # a narrow window scrolls the tabs; the themes style tool buttons
@@ -514,15 +571,17 @@ class SettingsPage(QWidget):
         # The pending bar: up while something differs from the last
         # save. Buttons are deferred out of the click emission: a save
         # can restyle the whole window (a personality flip).
-        self.save_btn = QPushButton("save")
+        self.save_btn = theming.say(QPushButton(), "save")
         self.save_btn.clicked.connect(
             lambda: QTimer.singleShot(0, self._on_save))
-        self.revert_btn = QPushButton("revert")
-        self.revert_btn.setToolTip("put back everything since the last save (esc)")
+        self.revert_btn = theming.say(QPushButton(), "revert")
+        theming.say(self.revert_btn,
+                    "put back everything since the last save (esc)",
+                    setter="setToolTip")
         self.revert_btn.clicked.connect(
             lambda: QTimer.singleShot(0, self.revert))
-        self.bar_label = _dim(QLabel(
-            "unsaved changes. leaving settings saves them."))
+        self.bar_label = _dim(theming.say(
+            QLabel(), "unsaved changes. leaving settings saves them."))
         bar = QFrame()
         bar.setObjectName("settingsBar")
         bar_row = QHBoxLayout(bar)
@@ -541,21 +600,31 @@ class SettingsPage(QWidget):
         root.addWidget(self.heading)
         root.addWidget(tabs, stretch=1)
         root.addWidget(bar)
+        # tab names and combo rows aren't widgets say() can follow
+        theming.manager().theme_changed.connect(self._recase_chrome)
+
+    def _recase_chrome(self, _theme=None) -> None:
+        for index, word in self._tab_words.items():
+            now = theming.phrase(word)
+            if self._tabs.tabText(index) != now:
+                self._tabs.setTabText(index, now)
+        for combo in self.findChildren(QComboBox):
+            _recase_rows(combo)
 
     def _make_widget(self, desc: settings_schema.OptionDesc) -> QWidget:
         kind = desc.kind
         if kind == "bool":
-            w: QWidget = QCheckBox(desc.label)
+            w: QWidget = theming.say(QCheckBox(), desc.label)
             w.toggled.connect(
                 lambda _on=False, k=desc.key: self._on_option_changed(k))
         elif kind == "choice":
             if desc.key in _REREAD_ON_OPEN:
-                w = _RereadCombo(lambda d=desc: self._choice_rows(d))
+                w = _RereadCombo(lambda d=desc: self._choice_rows(d), desc.key)
             else:
                 w = QComboBox()
             _narrow_combo(w)
             for value, label in self._choice_rows(desc):
-                w.addItem(label, value)
+                _add_row(w, value, label, _row_said(desc.key, value, label))
             w.currentIndexChanged.connect(
                 lambda _i=0, k=desc.key: self._on_option_changed(k))
         elif kind == "int":
@@ -563,7 +632,7 @@ class SettingsPage(QWidget):
             w = QSpinBox()
             w.setRange(int(spec.get("min", 0)), int(spec.get("max", 9999)))
             if spec.get("special"):
-                w.setSpecialValueText(spec["special"])
+                theming.say(w, spec["special"], setter="setSpecialValueText")
             if spec.get("suffix"):
                 w.setSuffix(spec["suffix"])
             w.valueChanged.connect(
@@ -572,7 +641,8 @@ class SettingsPage(QWidget):
             spec = _STR_SPECS.get(desc.key, {})
             w = QLineEdit()
             if spec.get("placeholder"):
-                w.setPlaceholderText(spec["placeholder"])
+                theming.say(w, spec["placeholder"],
+                            setter="setPlaceholderText")
             if spec.get("password"):
                 w.setEchoMode(QLineEdit.Password)
             w.textChanged.connect(
@@ -591,7 +661,7 @@ class SettingsPage(QWidget):
         else:
             raise ValueError(f"{desc.key}: unknown kind {kind!r}")
         if desc.tooltip:
-            w.setToolTip(desc.tooltip)
+            theming.say(w, desc.tooltip, setter="setToolTip")
         return w
 
     # ---------- personality-aware theme picking ----------
@@ -646,7 +716,7 @@ class SettingsPage(QWidget):
         try:
             combo.clear()
             for value, label in rows:
-                combo.addItem(label, value)
+                _add_row(combo, value, label, False)    # theme names
             # Requested slug, else the pick in flight, else the opening
             # theme — landing anywhere else would turn a list rebuild
             # into a theme change nobody asked for.
@@ -669,21 +739,21 @@ class SettingsPage(QWidget):
         extras: list[QWidget] = []
         if desc.key == "font_family_override":
             # 2.3: the live browser — search, each face in itself, a sample.
-            self.font_browse_btn = QPushButton("browse  →")
+            self.font_browse_btn = theming.say(QPushButton(), "browse  →")
             self.font_browse_btn.setFlat(True)
-            self.font_browse_btn.setToolTip(
-                "search every font, each drawn in its own face, with a "
-                "sample line")
+            theming.say(self.font_browse_btn,
+                        "search every font, each drawn in its own face, "
+                        "with a sample line", setter="setToolTip")
             self.font_browse_btn.clicked.connect(
                 lambda: QTimer.singleShot(0, self._open_font_browser))
             extras.append(self.font_browse_btn)
         marker: QLabel | None = None
         if desc.per_preset:
-            marker = QLabel("·per personality·")
+            marker = theming.say(QLabel(), "·per personality·")
             marker.setProperty("class", "dim")
-            marker.setToolTip(
-                "flips with the personality preset — each side remembers "
-                "its own value")
+            theming.say(marker,
+                        "flips with the personality preset — each side "
+                        "remembers its own value", setter="setToolTip")
             self._preset_markers[desc.key] = marker
         if not extras and marker is None:
             return widget
@@ -705,9 +775,9 @@ class SettingsPage(QWidget):
         own face, bundled fonts pinned up top, editable."""
         picker = QComboBox()
         _narrow_combo(picker)
-        picker.addItem("from theme", "")
+        _add_row(picker, "", "from theme")
         for f in ("IBM Plex Mono", "JetBrains Mono", "Inter"):
-            picker.addItem(f"{f} · bundled", f)
+            _add_row(picker, f, "{} · bundled", True, f)
         try:
             from PySide6.QtGui import QFont, QFontDatabase
             from PySide6.QtWidgets import QListView
@@ -763,7 +833,8 @@ class SettingsPage(QWidget):
             # Personality leads — everything below is a detail of it.
             return self._personality_chrome()
         if tab == "sources":
-            return [_dim(QLabel(
+            return [_dim(theming.say(
+                QLabel(),
                 "sign-ins, folders and per-source on/off switches live "
                 "on the sources page (the nav rail's [source] tab). a "
                 "plugin's sources keep their knobs on its plugin page."
@@ -773,9 +844,12 @@ class SettingsPage(QWidget):
     def _section_prelude(self, tab: str, section: str) -> list[QWidget]:
         if (tab, section) == ("windows", "mini player"):
             mini_key = self._binding_text("mini_mode", "ctrl+m")
+            # key names go in the text (not as arguments) so "normal"
+            # writes them as keys: Ctrl+M
             opener = ("clicking the now-playing art"
                       + (f" or {mini_key}" if mini_key else ""))
-            self.mini_blurb = _dim(QLabel(
+            self.mini_blurb = _dim(theming.say(
+                QLabel(),
                 f"the small frameless window. open it by {opener}. "
                 "everything here is also on the mini's own right-click menu."
             ))
@@ -784,17 +858,20 @@ class SettingsPage(QWidget):
 
     def _section_chrome(self, tab: str, section: str) -> list:
         if (tab, section) == ("integrations", "play reporting"):
-            report_explainer = _dim(QLabel(
+            report_explainer = _dim(theming.say(
+                QLabel(),
                 "on: when a song starts, tide sends the same play event the "
                 "yt music web player sends. it goes to your own account and "
                 "nowhere else, and your history and recommendations pick up "
                 "what you play in tide. off: tide reports nothing, and the "
                 "only traffic is fetching the music."
             ))
-            self.taste_btn = QPushButton("tune recommendations  →")
+            self.taste_btn = theming.say(QPushButton(),
+                                         "tune recommendations  →")
             self.taste_btn.setFlat(True)
             self.taste_btn.clicked.connect(self._on_open_taste)
-            taste_blurb = _dim(QLabel(
+            taste_blurb = _dim(theming.say(
+                QLabel(),
                 "pick the artists youtube music should treat as your taste. "
                 "this steers home shelves and radio."
             ))
@@ -816,11 +893,13 @@ class SettingsPage(QWidget):
             fx_open = (f"open the full panel with {fx_key} (or the [fx] nav "
                        "tab)" if fx_key
                        else "open the full panel from the [fx] nav tab")
-            self.fx_blurb = _dim(QLabel(
+            self.fx_blurb = _dim(theming.say(
+                QLabel(),
                 "10-band eq + reverb + loudness norm + the rest of the rack.\n"
                 f"{fx_open}, or use the [fx] popover on the now-playing strip."
             ))
-            self.audio_fx_open_btn = QPushButton("open audio fx panel  →")
+            self.audio_fx_open_btn = theming.say(QPushButton(),
+                                                 "open audio fx panel  →")
             self.audio_fx_open_btn.clicked.connect(self._on_open_audio_fx)
             col = QVBoxLayout()
             col.setSpacing(6)
@@ -829,7 +908,8 @@ class SettingsPage(QWidget):
             return [fx_heading, col]
         if tab == "sources":
             session_heading = Heading("youtube music session", 34)
-            self.refresh_session_btn = QPushButton("refresh session")
+            self.refresh_session_btn = theming.say(QPushButton(),
+                                                   "refresh session")
             self.refresh_session_btn.clicked.connect(self._on_refresh_session)
             # Inline state row: at rest → "checking browsers…" → outcome.
             # The window also toasts; the row keeps the answer next to
@@ -838,13 +918,15 @@ class SettingsPage(QWidget):
             refresh_key = self._binding_text("refresh_session", "ctrl+shift+r")
             key_line = (f" {refresh_key} does the same thing without opening "
                         "settings." if refresh_key else "")
-            self.session_blurb = _dim(QLabel(
+            self.session_blurb = _dim(theming.say(
+                QLabel(),
                 "pulls fresh cookies from whichever browser is still signed "
                 "in to youtube music. use it when tide wakes up with "
                 "anonymous results because the saved session expired."
                 f"{key_line}"
             ))
-            self.sign_out_btn = QPushButton("sign out + re-import session")
+            self.sign_out_btn = theming.say(QPushButton(),
+                                            "sign out + re-import session")
             self.sign_out_btn.clicked.connect(self._on_sign_out)
             session_row = QHBoxLayout()
             session_row.addWidget(self.refresh_session_btn)
@@ -865,14 +947,15 @@ class SettingsPage(QWidget):
         plugin buttons through _run_plugin_button's singleShot,
         open_strip_builder internally."""
         tools_heading = Heading("power tools", 34)
-        tools_blurb = _dim(QLabel(
+        tools_blurb = _dim(theming.say(
+            QLabel(),
             "the deep-cut editors. everything they change is previewable, "
             "revertable and saved per-field — no config files, ever."
         ))
-        self.strip_builder_btn = QPushButton("strip builder  →")
-        self.strip_builder_btn.setToolTip(
-            "build your player bar: pick a variant per slot with a live "
-            "miniature preview")
+        self.strip_builder_btn = theming.say(QPushButton(), "strip builder  →")
+        theming.say(self.strip_builder_btn,
+                    "build your player bar: pick a variant per slot with a "
+                    "live miniature preview", setter="setToolTip")
         self.strip_builder_btn.clicked.connect(self._on_open_strip_builder)
         self.plugin_buttons: dict[str, QPushButton] = {}
         tools_row = QHBoxLayout()
@@ -886,12 +969,14 @@ class SettingsPage(QWidget):
         tools_col.addWidget(tools_blurb)
         tools_col.addLayout(tools_row)
         if not any(e["section"] == "power tools" for e in PLUGIN_BUTTONS):
-            tools_col.addWidget(_dim(QLabel(
+            tools_col.addWidget(_dim(theming.say(
+                QLabel(),
                 "the theme, glyph and keymap editors come with the tide "
                 "powertools plugin, in the store.")))
 
         shortcuts_heading = Heading("shortcuts", 34)
-        shortcuts_blurb = _dim(QLabel(
+        shortcuts_blurb = _dim(theming.say(
+            QLabel(),
             "every keyboard shortcut is rebindable. the keymap is global "
             "— muscle memory doesn't flip with the personality."
         ))
@@ -907,9 +992,9 @@ class SettingsPage(QWidget):
         for entry in PLUGIN_BUTTONS:
             if entry["section"] != section:
                 continue
-            btn = QPushButton(f"{entry['label']}  →")
+            btn = theming.say(QPushButton(), f"{entry['label']}  →")
             if entry["tooltip"]:
-                btn.setToolTip(entry["tooltip"])
+                theming.say(btn, entry["tooltip"], setter="setToolTip")
             # deferred past the click emission ([[feedback-pyside-modal]])
             btn.clicked.connect(lambda _c=False, e=entry: self._run_plugin_button(e))
             self.plugin_buttons[entry["label"]] = btn
@@ -932,22 +1017,24 @@ class SettingsPage(QWidget):
         stash. So: dialog chrome, committing through the same
         app.commit_personality_choice as the wizard and chooser."""
         heading = Heading("personality", 34)
-        blurb = _dim(QLabel(
+        blurb = _dim(theming.say(
+            QLabel(),
             "tide is two players sharing one library. each side remembers "
             "its own theme, layout, glyphs and tweaks — flipping back "
             "brings yours back exactly as you left them."
         ))
         self.personality_picker = QComboBox()
         _narrow_combo(self.personality_picker)
-        self.personality_picker.setToolTip(
-            "flips the whole look at once: theme, layout, motion, corners, "
-            "nav icons, backdrops, sounds and glyphs.")
+        theming.say(self.personality_picker,
+                    "flips the whole look at once: theme, layout, motion, "
+                    "corners, nav icons, backdrops, sounds and glyphs.",
+                    setter="setToolTip")
         self.personality_picker.activated.connect(self._on_personality_picked)
         self._sync_personality_picker()
-        self.chooser_btn = QPushButton("choose your tide  →")
-        self.chooser_btn.setToolTip(
-            "reopen the full-screen chooser — a live preview of both, "
-            "side by side.")
+        self.chooser_btn = theming.say(QPushButton(), "choose your tide  →")
+        theming.say(self.chooser_btn,
+                    "reopen the full-screen chooser — a live preview of "
+                    "both, side by side.", setter="setToolTip")
         self.chooser_btn.clicked.connect(self._on_open_chooser)
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -972,15 +1059,16 @@ class SettingsPage(QWidget):
             picker.clear()
             for preset_id in PANE_ORDER:
                 definition = presets.BUILTINS[preset_id]
-                picker.addItem(f"{definition.label} · {definition.blurb}",
-                               preset_id)
+                _add_row(picker, preset_id,
+                         f"{definition.label} · {definition.blurb}")
             active = str(getattr(self._settings, "preset", "") or "")
             idx = picker.findData(active)
             if idx < 0:
                 # Pre-adoption / hand-edited config: don't claim a
                 # personality the app never applied. The row goes away
                 # on the first real pick.
-                picker.insertItem(0, "— not picked yet —", "")
+                picker.insertItem(0, theming.phrase("— not picked yet —"), "")
+                picker.setItemData(0, ("— not picked yet —", ()), _RAW)
                 idx = 0
             picker.setCurrentIndex(idx)
         finally:
@@ -1119,11 +1207,12 @@ class SettingsPage(QWidget):
 
     def _about_items(self) -> list:
         from .. import __version__
-        title = QLabel(f"tide  v{__version__}")
+        title = theming.say(QLabel(), "tide  v{}", __version__)
         title.setStyleSheet("font-weight: 600;")
-        tagline = QLabel("one music player, two personalities.")
+        tagline = theming.say(QLabel(), "one music player, two personalities.")
         tagline.setProperty("class", "dim")
-        credits = QLabel(
+        credits = theming.say(
+            QLabel(),
             "built on:  pyside6 · mpv · ytmusicapi · yt-dlp · cryptography\n"
             "fonts:     ibm plex mono · ibm plex sans  (ofl)\n"
             "licensed:  gpl-3.0-or-later"
@@ -1132,13 +1221,13 @@ class SettingsPage(QWidget):
         credits.setWordWrap(True)
         credits.setStyleSheet("font-family: monospace;")
         credits.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.repo_btn = QPushButton("github  →")
+        self.repo_btn = theming.say(QPushButton(), "github  →")
         self.repo_btn.setFlat(True)
         self.repo_btn.clicked.connect(
             lambda: QDesktopServices.openUrl(
                 QUrl("https://github.com/captiencelovesarch/tide"))
         )
-        self.issues_btn = QPushButton("report a bug  →")
+        self.issues_btn = theming.say(QPushButton(), "report a bug  →")
         self.issues_btn.setFlat(True)
         self.issues_btn.clicked.connect(
             lambda: QDesktopServices.openUrl(
@@ -1428,17 +1517,20 @@ class SettingsPage(QWidget):
 
     def _do_sign_out(self) -> None:
         ok = QMessageBox.question(
-            self, "tide",
-            "this will sign out of youtube music. you can sign back in any "
-            "time from settings → sources → the youtube music gear. continue?",
+            self, theming.phrase("tide"),
+            theming.phrase(
+                "this will sign out of youtube music. you can sign back in "
+                "any time from settings → sources → the youtube music gear. "
+                "continue?"),
             QMessageBox.Yes | QMessageBox.No,
         )
         if ok != QMessageBox.Yes:
             return
         auth.clear_saved_auth()
         QMessageBox.information(
-            self, "tide",
-            "signed out. re-import from settings → sources whenever you like.",
+            self, theming.phrase("tide"),
+            theming.phrase("signed out. re-import from settings → sources "
+                           "whenever you like."),
         )
 
     def _find_main_window(self):
@@ -1479,12 +1571,12 @@ class SettingsPage(QWidget):
         before tide recorded it show plain "signed in", which must not
         read as a problem."""
         if not auth.have_auth():
-            return "not signed in"
+            return theming.phrase("not signed in")
         remaining = auth.seconds_until_expiry()
         if remaining is None:
-            return "signed in"
+            return theming.phrase("signed in")
         if remaining <= 0:
-            return "signed in · session expired"
+            return theming.phrase("signed in · session expired")
         days = int(remaining // 86400)
         hours = int(remaining // 3600)
         if days >= 1:
@@ -1495,22 +1587,26 @@ class SettingsPage(QWidget):
             # Under an hour "0h" reads like a bug — count minutes, and
             # round anything under one up so it never says "0m".
             when = f"{max(1, int(remaining // 60))}m"
-        return f"signed in · expires in {when}"
+        return theming.phrase("signed in · expires in {}", when)
 
     def _on_refresh_session(self) -> None:
         win = self._find_main_window()
         if win is None:
             # No MainWindow parent (tests) — nothing to delegate to,
             # nothing will emit completion.
-            self.refresh_session_status.setText("couldn't reach the main window")
+            self.refresh_session_status.setText(
+                theming.phrase("couldn't reach the main window"))
             return
         self.refresh_session_btn.setEnabled(False)
-        self.refresh_session_status.setText("checking browsers…")
+        self.refresh_session_status.setText(
+            theming.phrase("checking browsers…"))
         win.refresh_session_manual()
 
     def _on_refresh_session_finished(self, ok: bool, message: str) -> None:
         self.refresh_session_btn.setEnabled(True)
-        self.refresh_session_status.setText(message)
+        # the window sends tide's words as written in the source; a
+        # browser's name in them gets its capital from phrase
+        self.refresh_session_status.setText(theming.phrase(message))
 
     def _on_open_taste(self) -> None:
         # Deferred past the click emission ([[feedback-pyside-modal]]).
@@ -1523,8 +1619,10 @@ class SettingsPage(QWidget):
         src = registry().get("ytmusic")
         if src is None or not src.supports("taste"):
             QMessageBox.information(
-                self, "tune recommendations",
-                "youtube music isn't signed in, so there's nothing to tune.")
+                self, theming.phrase("tune recommendations"),
+                theming.phrase(
+                    "youtube music isn't signed in, so there's nothing to "
+                    "tune."))
             return
         dlg = _TasteProfileDialog(src, self)
         dlg.exec()
@@ -1651,12 +1749,13 @@ class _TasteProfileDialog(QDialog):
         from PySide6.QtCore import QObject, QThread, Signal as _Signal
         from PySide6.QtWidgets import QListWidget, QListWidgetItem
         from .. import qthreads
-        self.setWindowTitle("tune recommendations")
+        self.setWindowTitle(theming.phrase("tune recommendations"))
         self.setModal(True)
         scale.fit_dialog(self, 420, 520)
         self._source = source
 
-        blurb = QLabel(
+        blurb = theming.say(
+            QLabel(),
             "check the artists you actually listen to and hit apply. "
             "youtube music rebuilds its recommendations from the "
             "selection. the api doesn't report what's currently selected, "
@@ -1666,19 +1765,20 @@ class _TasteProfileDialog(QDialog):
         blurb.setProperty("class", "dim")
 
         self._filter = QLineEdit()
-        self._filter.setPlaceholderText("filter artists…")
+        theming.say(self._filter, "filter artists…",
+                    setter="setPlaceholderText")
         self._filter.textChanged.connect(self._apply_filter)
 
         self._list = QListWidget()
         self._list.setUniformItemSizes(True)
 
-        self._status = QLabel("loading artists…")
+        self._status = theming.say(QLabel(), "loading artists…")
         self._status.setProperty("class", "dim")
 
-        self._apply_btn = QPushButton("apply")
+        self._apply_btn = theming.say(QPushButton(), "apply")
         self._apply_btn.setEnabled(False)
         self._apply_btn.clicked.connect(self._on_apply)
-        close_btn = QPushButton("close")
+        close_btn = theming.say(QPushButton(), "close")
         close_btn.clicked.connect(self.reject)
         btns = QHBoxLayout()
         btns.addWidget(self._status, stretch=1)
@@ -1715,14 +1815,14 @@ class _TasteProfileDialog(QDialog):
     def _on_loaded(self, artists: list) -> None:
         from PySide6.QtWidgets import QListWidgetItem
         if not artists:
-            self._status.setText("couldn't load the artist list")
+            self._status.setText(theming.phrase("couldn't load the artist list"))
             return
         for name in artists:
             item = QListWidgetItem(str(name))
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(Qt.Unchecked)
             self._list.addItem(item)
-        self._status.setText(f"{len(artists)} artists")
+        self._status.setText(theming.phrase("{} artists", len(artists)))
         self._apply_btn.setEnabled(True)
 
     def _apply_filter(self, text: str) -> None:
@@ -1738,10 +1838,10 @@ class _TasteProfileDialog(QDialog):
                   for i in range(self._list.count())
                   if self._list.item(i).checkState() == Qt.Checked]
         if not picked:
-            self._status.setText("nothing checked, nothing sent")
+            self._status.setText(theming.phrase("nothing checked, nothing sent"))
             return
         self._apply_btn.setEnabled(False)
-        self._status.setText("applying…")
+        self._status.setText(theming.phrase("applying…"))
         source = self._source
 
         class _Applier(QObject):
@@ -1767,6 +1867,6 @@ class _TasteProfileDialog(QDialog):
 
     def _on_applied(self, ok: bool) -> None:
         self._apply_btn.setEnabled(True)
-        self._status.setText(
+        self._status.setText(theming.phrase(
             "applied. recommendations will update" if ok
-            else "youtube refused, try again later")
+            else "youtube refused, try again later"))

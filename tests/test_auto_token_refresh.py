@@ -205,7 +205,7 @@ class ManualRefreshTest(_RefreshTestBase):
         self.assertFalse(self.w.refresh_session_manual())
         self.assertEqual(len(self.stub.calls), 1, "stacked a second worker")
         self.stub.calls[0][0]("firefox")
-        self.assertEqual(self._toast_texts(), ["session refreshed from firefox"])
+        self.assertEqual(self._toast_texts(), ["Session refreshed from firefox"])
         # Attempt finished — the next click may start a fresh one.
         self.assertTrue(self.w.refresh_session_manual())
         self.assertEqual(len(self.stub.calls), 2)
@@ -218,7 +218,7 @@ class ManualRefreshTest(_RefreshTestBase):
             self.stub.calls[0][0]("chromium")
             reload_hook.assert_called_once_with("ytmusic")
         self.assertEqual(self.fake.reloads, 1, "fresh cookies weren't loaded")
-        self.assertEqual(self._toast_texts(), ["session refreshed from chromium"])
+        self.assertEqual(self._toast_texts(), ["Session refreshed from chromium"])
         self.assertEqual(self.outcomes, [(True, "session refreshed from chromium")])
         self.assertNotIn("ytmusic", self.w._auth_expired_toasted)
 
@@ -241,7 +241,7 @@ class ManualRefreshTest(_RefreshTestBase):
         self.w.refresh_session_manual()
         self.stub.calls[0][1]("locked cookie db")
         self.assertEqual(self._toast_texts(),
-                         ["session refresh failed: locked cookie db"])
+                         ["Session refresh failed: locked cookie db"])
         self.assertEqual(self.outcomes,
                          [(False, "session refresh failed: locked cookie db")])
 
@@ -254,7 +254,7 @@ class ManualRefreshTest(_RefreshTestBase):
         self.assertEqual(len(self.stub.calls), 1, "stacked a second worker")
         on_done, _ = self.stub.calls[0]                 # the AUTO callbacks
         on_done("brave")
-        self.assertEqual(self._toast_texts(), ["session refreshed from brave"])
+        self.assertEqual(self._toast_texts(), ["Session refreshed from brave"])
         self.assertEqual(self.outcomes, [(True, "session refreshed from brave")])
         self.assertEqual(self.fake.reloads, 1)
 
@@ -289,7 +289,7 @@ class ManualRefreshTest(_RefreshTestBase):
         self.assertFalse(self.w.refresh_session_manual())
         self.assertEqual(len(self.stub.calls), 1, "stacked a second worker")
         self.stub.calls[0][0]("firefox")
-        self.assertEqual(self._toast_texts(), ["session refreshed from firefox"])
+        self.assertEqual(self._toast_texts(), ["Session refreshed from firefox"])
         self.assertEqual(self.outcomes, [(True, "session refreshed from firefox")])
         self.assertEqual(self.fake.reloads, 1)
         # Attempt finished — flag released, a fresh click starts a new one.
@@ -309,7 +309,8 @@ class SettingsRefreshButtonTest(_RefreshTestBase):
     def test_button_state_cycle(self) -> None:
         dlg = self._dialog()
         try:
-            self.assertEqual(dlg.refresh_session_status.text(), "not signed in")
+            self.assertEqual(dlg.refresh_session_status.text(),
+                             theming.phrase("not signed in"))
             dlg._on_refresh_session()
             self.assertFalse(dlg.refresh_session_btn.isEnabled())
             self.assertEqual(dlg.refresh_session_status.text(), "checking browsers…")
@@ -328,7 +329,7 @@ class SettingsRefreshButtonTest(_RefreshTestBase):
             self.stub.calls[0][0]("")
             self.assertTrue(dlg.refresh_session_btn.isEnabled())
             self.assertIn("no signed-in browser found",
-                          dlg.refresh_session_status.text())
+                          dlg.refresh_session_status.text().lower())
         finally:
             dlg.deleteLater()
 
@@ -345,7 +346,7 @@ class ExpiryLabelTest(_RefreshTestBase):
             dlg = SettingsDialog(settings_module.Settings(), parent=self.w)
         try:
             self.assertEqual(dlg.refresh_session_status.text(),
-                             "signed in · expires in 30m")
+                             theming.phrase("signed in · expires in 30m"))
         finally:
             dlg.deleteLater()
 

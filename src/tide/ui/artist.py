@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import smooth_scroll
 from .. import api, qthreads, theming
 from . import art_cache
 from .card import Card, ShelfRow
@@ -196,6 +197,7 @@ class ArtistView(QWidget):
         content_col.addStretch(1)
 
         scroll = QScrollArea()
+        smooth_scroll.install(scroll)
         scroll.setWidget(content)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
@@ -240,7 +242,7 @@ class ArtistView(QWidget):
     def _on_subscribe_done(self, channel_id: str, subscribed: bool) -> None:
         if channel_id == self._current_cid:
             self.subscribe_btn.setEnabled(True)
-            self.status_message.emit(theming.styled_case(
+            self.status_message.emit(theming.phrase(
                 "subscribed" if subscribed else "unsubscribed"))
 
     def _on_subscribe_failed(self, channel_id: str, msg: str) -> None:
@@ -248,7 +250,8 @@ class ArtistView(QWidget):
             self._subscribed = not self._subscribed
             self._refresh_subscribe_button()
             self.subscribe_btn.setEnabled(True)
-        self.status_message.emit(f"couldn't update subscription: {msg}")
+        self.status_message.emit(
+            theming.phrase("couldn't update subscription: {}", msg))
 
     # ---------- loading ----------
 
@@ -259,7 +262,8 @@ class ArtistView(QWidget):
         self._current_cid = channel_id
         self._art_for_cid = channel_id
         self.heading.set_label("artist · loading…")
-        self.name_label.setText(theming.styled_case(name_hint or "loading…"))
+        self.name_label.setText(theming.styled_case(name_hint) if name_hint
+                                else theming.phrase("loading…"))
         self.subscribe_btn.hide()
         self.subs_label.setText("")
         self.description_label.setText("")
@@ -271,7 +275,7 @@ class ArtistView(QWidget):
             self._fetch_avatar(channel_id, thumbnail_hint)
         else:
             self._set_avatar_placeholder()
-        self.status_message.emit(theming.styled_case("loading artist…"))
+        self.status_message.emit(theming.phrase("loading artist…"))
 
         thread = QThread()
         worker = _ArtistWorker(self.api, channel_id)
@@ -289,19 +293,20 @@ class ArtistView(QWidget):
 
     def _on_done(self, detail: api.ArtistDetail | None) -> None:
         if detail is None:
-            self._on_failed("artist not found")
+            self._on_failed(theming.phrase("artist not found"))
             return
         if self._current_cid != detail.channel_id:
             return
         self._current = detail
 
-        self.heading.set_label(f"artist · {detail.name}")
+        self.heading.set_label("artist · {}", detail.name)
         self.name_label.setText(theming.styled_case(detail.name))
         meta_parts = [p for p in (
-            f"{detail.subscribers} subscribers" if detail.subscribers else "",
-            f"{detail.monthly_listeners} monthly listeners" if detail.monthly_listeners else "",
+            theming.phrase("{} subscribers", detail.subscribers) if detail.subscribers else "",
+            theming.phrase("{} monthly listeners", detail.monthly_listeners)
+            if detail.monthly_listeners else "",
         ) if p]
-        self.subs_label.setText(theming.styled_case("  ·  ".join(meta_parts)))
+        self.subs_label.setText("  ·  ".join(meta_parts))
         self.description_label.setText(theming.styled_case(detail.description or ""))
         self.description_label.setVisible(bool(detail.description))
 
@@ -325,26 +330,26 @@ class ArtistView(QWidget):
 
         # Albums + singles + related as card shelves
         for ent in detail.albums:
-            self._add_card(self.albums_row, ent.title, ent.year or "album",
+            self._add_card(self.albums_row, ent.title, ent.year or theming.phrase("album"),
                            ent.thumbnail, ent, on_click=self.album_requested.emit)
         self.albums_row.end_with_stretch()
 
         for ent in detail.singles:
-            self._add_card(self.singles_row, ent.title, ent.year or "single",
+            self._add_card(self.singles_row, ent.title, ent.year or theming.phrase("single"),
                            ent.thumbnail, ent, on_click=self.album_requested.emit)
         self.singles_row.end_with_stretch()
 
         for art in detail.related:
-            self._add_card(self.related_row, art.name, "artist",
+            self._add_card(self.related_row, art.name, theming.phrase("artist"),
                            art.thumbnail, art, on_click=self.artist_requested.emit,
                            circular=True)
         self.related_row.end_with_stretch()
 
-        self.status_message.emit(theming.styled_case(f"{detail.name}"))
+        self.status_message.emit(theming.styled_case(detail.name))
 
     def _on_failed(self, msg: str) -> None:
         self.heading.set_label("artist load failed")
-        self.status_message.emit(f"artist: {msg}")
+        self.status_message.emit(theming.phrase("artist: {}", msg))
 
     def _add_card(self, row: ShelfRow, title: str, subtitle: str, thumb: str, payload, *, on_click, circular: bool = False) -> None:
         c = Card(title, subtitle, thumb, payload, circular=circular)
@@ -399,10 +404,10 @@ class ArtistView(QWidget):
             return
         menu = QMenu(self.songs)
         menu.setAttribute(Qt.WA_DeleteOnClose)
-        a_play = QAction("play now", menu)
-        a_next = QAction("play next", menu)
-        a_add = QAction("add to queue", menu)
-        a_radio = QAction("start radio from here", menu)
+        a_play = QAction(theming.phrase("play now"), menu)
+        a_next = QAction(theming.phrase("play next"), menu)
+        a_add = QAction(theming.phrase("add to queue"), menu)
+        a_radio = QAction(theming.phrase("start radio from here"), menu)
         for a in (a_play, a_next, a_add, a_radio):
             menu.addAction(a)
         a_play.triggered.connect(lambda: self.play_now_requested.emit(tr, False))

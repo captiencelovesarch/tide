@@ -78,6 +78,13 @@ _tick_armed: list[bool] = [False]
 # text on it, and between grid rebuilds the answer can't have moved.
 _settled: dict[tuple, tuple] = {}
 _TICK_MS = 16
+# A page on the move (smooth_scroll): until when, and the last ink each run
+# of text was given, by (widget id, ink, rect in the widget). Until then
+# text_ink answers from here: a title sliding over the backdrop asked for a
+# fresh probe on every frame, 80 of them a frame on the home page. A time,
+# not a switch, so nothing can leave it stuck on.
+_coast_until: list[float] = [0.0]
+_coast_ink: dict[tuple, int] = {}
 # A step never covers more than this much time, so a run that hasn't been
 # painted in a while still fades from where it was instead of snapping.
 _MAX_STEP_S = 0.05
@@ -295,6 +302,21 @@ def _tick() -> None:
             pass
 
 
+def coast(seconds: float) -> None:
+    """A page is scrolling: for the next ``seconds`` text_ink keeps each
+    run on the ink it last had. Called on every step of the scroll;
+    whoever calls repaints once after the last one, so the runs settle on
+    the ink for where they stopped. 0 ends it now."""
+    if seconds <= 0:
+        _coast_until[0] = 0.0
+    else:
+        _coast_until[0] = max(_coast_until[0], time.monotonic() + seconds)
+
+
+def coasting() -> bool:
+    return _coast_until[0] > time.monotonic()
+
+
 def text_ink(painter: QPainter, color: QColor, rect, flags: int = 0,
              text: str = "") -> QColor:
     """``ink`` for text about to be drawn with ``painter`` into ``rect``.
@@ -305,6 +327,21 @@ def text_ink(painter: QPainter, color: QColor, rect, flags: int = 0,
     if not isinstance(widget, QWidget) or not active():
         return color
     area = QRect(rect) if isinstance(rect, QRect) else QRectF(rect).toAlignedRect()
+    held = (id(widget), color.rgba(), area.x(), area.y(),
+            area.width(), area.height())
+    if _coast_until[0] and coasting():
+        hit = _coast_ink.get(held)
+        if hit is not None:
+            return color if hit == color.rgba() else QColor.fromRgba(hit)
+    out = _probe_ink(painter, widget, color, area, flags, text)
+    if len(_coast_ink) >= _CACHE_MAX:
+        _coast_ink.clear()
+    _coast_ink[held] = out.rgba()
+    return out
+
+
+def _probe_ink(painter: QPainter, widget: QWidget, color: QColor,
+               area: QRect, flags: int, text: str) -> QColor:
     if text:
         tight = painter.fontMetrics().boundingRect(area, int(flags), text)
         tight = tight.intersected(area)

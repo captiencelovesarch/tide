@@ -195,19 +195,19 @@ class FreshInstallRouteTest(_RouteCase):
         brutalist = step._panes["brutalist"]
         modern = step._panes["modern"]
         self.assertEqual(brutalist._button.text(), "[picked]")  # default pick
-        self.assertEqual(modern._button.text(), "this one")
+        self.assertEqual(modern._button.text(), "This one")   # modern ships as written: sentence case
         modern.clicked.emit("modern")
-        self.assertEqual(modern._button.text(), "picked")
+        self.assertEqual(modern._button.text(), "Picked")
         self.assertEqual(brutalist._button.text(), "[this one]")
 
     def test_the_standalone_dialog_keeps_the_commit_wording(self) -> None:
         dlg = chooser_module.ChooserDialog()
         self._widgets.append(dlg)
         self.assertEqual(dlg.pane("brutalist")._button.text(), "[choose]")
-        self.assertEqual(dlg.pane("modern")._button.text(), "choose")
+        self.assertEqual(dlg.pane("modern")._button.text(), "Choose")
         dlg._move_focus(1)
         self.assertTrue(dlg.pane("modern").is_selected())
-        self.assertEqual(dlg.pane("modern")._button.text(), "choose")
+        self.assertEqual(dlg.pane("modern")._button.text(), "Choose")
 
     def test_going_back_shows_the_carried_pick(self) -> None:
         step = self._step()

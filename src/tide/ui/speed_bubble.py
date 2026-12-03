@@ -128,7 +128,7 @@ class SpeedBubble(QFrame):
         typefaces.tag(self.display, "numbers")
 
         self.reset_btn = BracketButton("reset", parent=self.content)
-        self.reset_btn.setToolTip(theming.styled_case("back to 1×"))
+        theming.say(self.reset_btn, "back to 1×", setter="setToolTip")
         self.reset_btn.clicked.connect(lambda: self.speed_changed.emit(1.0))
 
         self.minus_btn = BracketButton("−", parent=self.content)

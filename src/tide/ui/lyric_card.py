@@ -187,7 +187,7 @@ class CardDialog(QDialog):
         super().__init__(parent)
         from .widgets import BracketButton
         self.setAttribute(Qt.WA_DeleteOnClose)
-        case = theming.styled_case
+        case = theming.phrase
         self.setWindowTitle(case("lyric card"))
         self._lines = list(lines)
         self._start = max(0, min(int(start), len(self._lines) - 1))
@@ -279,18 +279,18 @@ class CardDialog(QDialog):
     def _copy(self) -> None:
         if self._image is not None:
             QApplication.clipboard().setImage(self._image)
-            self._status.setText(theming.styled_case("copied"))
+            self._status.setText(theming.phrase("copied"))
 
     def _save(self) -> None:
         if self._image is None:
             return
         folder = QStandardPaths.writableLocation(QStandardPaths.PicturesLocation) or str(Path.home())
         path, _f = QFileDialog.getSaveFileName(
-            self, theming.styled_case("save the card"),
+            self, theming.phrase("save the card"),
             str(Path(folder) / _file_name(self._title)), "png (*.png)")
         if not path:
             return
         if not path.lower().endswith(".png"):
             path += ".png"
         ok = self._image.save(path, "PNG")
-        self._status.setText(theming.styled_case("saved" if ok else "couldn't save it"))
+        self._status.setText(theming.phrase("saved" if ok else "couldn't save it"))

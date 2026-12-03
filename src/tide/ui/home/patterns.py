@@ -34,6 +34,7 @@ from ... import theming
 from .. import art_cache, legibility
 from ..card import Card, ShelfRow
 from ..flow import FlowLayout, ResponsiveGrid
+from ..headings import Heading
 from ..widgets import BracketButton
 
 
@@ -74,6 +75,7 @@ class CompactTrackRow(QWidget):
         # A ResponsiveGrid column width, once assigned; wins over WIDTH.
         self._tile_w: int | None = None
         self._hover_t = 0.0                    # see Card._set_hover
+        self._lines: tuple | None = None       # see Card._text_lines
         self.setFixedSize(_scale.px(self.WIDTH), _scale.px(self.HEIGHT))
         self.setCursor(Qt.PointingHandCursor)
         if self._thumb_url:
@@ -91,8 +93,14 @@ class CompactTrackRow(QWidget):
         from .. import scale as _scale
         return _scale.px(self.HEIGHT)
 
+    def changeEvent(self, ev) -> None:  # noqa: N802
+        if ev.type() == ev.Type.FontChange:
+            self._lines = None
+        super().changeEvent(ev)
+
     def _on_theme(self, theme) -> None:
         self._theme = theme
+        self._lines = None
         from .. import scale as _scale
         self._thumb_px = _scale.px(self.THUMB)
         width = self._tile_w or _scale.px(self.WIDTH)
@@ -116,6 +124,10 @@ class CompactTrackRow(QWidget):
         super().leaveEvent(ev)
 
     def _set_hover(self, on: bool) -> None:
+        if on:
+            from .. import smooth_scroll
+            if smooth_scroll.gliding():
+                return      # the page is sliding past; see smooth_scroll
         target = 1.0 if on else 0.0
         if getattr(self._theme, "aesthetic", "") != "modern":
             self._hover_t = target
@@ -178,12 +190,20 @@ class CompactTrackRow(QWidget):
 
         thumb_y = (self.height() - self._thumb_px) // 2
         thumb_rect = QRect(x, thumb_y, self._thumb_px, self._thumb_px)
-        pix = art_cache.cache().scaled(
+        dpr = self.devicePixelRatioF()
+        # the cover with its corners already cut: one blit, no clip path
+        resting = art_cache.cache().rounded(
+            self._thumb_url, self._thumb_px, self._thumb_px, dpr,
+            float(radius)) if self._thumb_url and radius > 0 else None
+        pix = resting if resting is not None else (art_cache.cache().scaled(
             self._thumb_url, self._thumb_px, self._thumb_px,
-            self.devicePixelRatioF()) if self._thumb_url else None
+            dpr) if self._thumb_url else None)
         clip = QPainterPath()
-        clip.addRoundedRect(QRectF(thumb_rect), radius, radius)
-        if pix is None:
+        if resting is None:
+            clip.addRoundedRect(QRectF(thumb_rect), radius, radius)
+        if resting is not None:
+            p.drawPixmap(thumb_rect, resting)
+        elif pix is None:
             if modern:
                 p.setPen(Qt.NoPen)
                 p.setBrush(_qcolor(theme, "surface_1", "#0dffffff"))
@@ -227,10 +247,16 @@ class CompactTrackRow(QWidget):
 
         text_x = thumb_rect.right() + 8
         text_w = self.width() - text_x - 2
-        title = fm.elidedText(theming.styled_case(self._title, theme),
-                              Qt.ElideRight, text_w)
-        sub = fm.elidedText(theming.styled_case(self._subtitle, theme),
-                            Qt.ElideRight, text_w)
+        key = (text_w, id(theme))
+        lines = self._lines
+        if lines is None or lines[0] != key:
+            lines = (key,
+                     fm.elidedText(theming.styled_case(self._title, theme),
+                                   Qt.ElideRight, text_w),
+                     fm.elidedText(theming.styled_case(self._subtitle, theme),
+                                   Qt.ElideRight, text_w))
+            self._lines = lines
+        title, sub = lines[1], lines[2]
         line_h = fm.height()
         top = (self.height() - 2 * line_h) // 2
         flags = Qt.AlignVCenter | Qt.AlignLeft
@@ -240,6 +266,57 @@ class CompactTrackRow(QWidget):
         p.drawText(title_rect, flags, title)
         p.setPen(legibility.text_ink(p, dim, sub_rect, flags, sub))
         p.drawText(sub_rect, flags, sub)
+
+
+# ---------- shelf header ----------
+
+
+class ShelfHeader(QWidget):
+    """What sits over a shelf: its title, a dim line on why it's here
+    (``note``, optional), and [play all] when the shelf is songs
+    (``tracks``). With neither it is the plain Heading it replaced."""
+
+    play_all = Signal(list)         # the shelf's Tracks
+    TOP_AIR = 14
+
+    def __init__(self, title: str, *, tracks: list | None = None,
+                 note="", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        from .. import scale as _scale
+        self._tracks = list(tracks or [])
+        # Heading picks its own face: the title size in modern, the dim
+        # dash rule in brutalist
+        self.heading = Heading(title)
+        self.note = None
+        self.play_btn = None
+
+        text = QVBoxLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setSpacing(_scale.px(1))
+        text.addWidget(self.heading)
+        if note:
+            # ``note`` is tide's words: a string, or (text, *names) with
+            # the names filled in as written (theming.phrase)
+            words, names = (note, ()) if isinstance(note, str) else (note[0], note[1:])
+            self.note = theming.say(QLabel(), words, *names)
+            self.note.setProperty("class", "dim")
+            self.note.setTextFormat(Qt.PlainText)
+            self.note.setWordWrap(True)
+            text.addWidget(self.note)
+
+        row = QHBoxLayout(self)
+        # the air between two shelves lives here, over the title
+        row.setContentsMargins(0, _scale.px(self.TOP_AIR), 0, 0)
+        row.setSpacing(_scale.px(8))
+        row.addLayout(text, stretch=1)
+        if self._tracks:
+            self.play_btn = BracketButton("play all")
+            self.play_btn.setRole("pill")
+            theming.say(self.play_btn, "play these {} songs",
+                        len(self._tracks), setter="setToolTip")
+            self.play_btn.clicked.connect(
+                lambda: self.play_all.emit(list(self._tracks)))
+            row.addWidget(self.play_btn, alignment=Qt.AlignBottom)
 
 
 # ---------- patterns ----------
@@ -271,9 +348,14 @@ class TapGrid(QScrollArea):
             row.clicked.connect(self.item_activated.emit)
             self.grid.add(row)
         self.setWidget(self.grid)
-        self.setFixedHeight(
-            self.ROWS * _scale.px(CompactTrackRow.HEIGHT)
-            + (self.ROWS - 1) * _scale.px(4) + _scale.px(14))
+        self.setFixedHeight(self.block_height())
+
+    @classmethod
+    def block_height(cls) -> int:
+        """How tall a tap grid is, whatever is in it."""
+        from .. import scale as _scale
+        return (cls.ROWS * _scale.px(CompactTrackRow.HEIGHT)
+                + (cls.ROWS - 1) * _scale.px(4) + _scale.px(14))
 
     def resizeEvent(self, ev) -> None:
         super().resizeEvent(ev)
@@ -288,7 +370,7 @@ class DenseGrid(ResponsiveGrid):
     item_activated = Signal(object)
     MAX_ITEMS = 14
     THUMB = 84
-    MAX_THUMB = 144
+    MAX_THUMB = 180     # eight tiles still fill a wide page in one row
 
     def __init__(self, items: list, parent: QWidget | None = None) -> None:
         from .. import scale as _scale
@@ -508,8 +590,8 @@ class _WeekChart(QWidget):
         self._theme = theming.manager().current_effective()
         self._fit()
         self.setToolTip("\n".join(
-            f"{d} · {_fmt_minutes(m)}" for d, m in zip(self._day_names(),
-                                                     self._minutes)))
+            f"{theming.phrase(d)} · {_fmt_minutes(m)}"
+            for d, m in zip(self._day_names(), self._minutes)))
         theming.manager().theme_changed.connect(self._on_theme)
 
     def _day_names(self) -> list[str]:
@@ -557,7 +639,7 @@ class _WeekChart(QWidget):
             p.drawRoundedRect(bar_rect, radius, radius)
             day_rect = QRect(x - gap // 2, chart_h + _scale.px(4),
                              bar + gap, label_h)
-            day = theming.styled_case(self._days[i], theme)
+            day = theming.phrase(self._days[i], theme=theme)
             p.setPen(legibility.text_ink(p, fg if i == 6 else dim, day_rect,
                                          Qt.AlignHCenter | Qt.AlignTop, day))
             p.drawText(day_rect, Qt.AlignHCenter | Qt.AlignTop, day)
@@ -588,8 +670,7 @@ class _RepeatRow(QWidget):
         self._sub.setTextFormat(Qt.PlainText)
         self._sub.setProperty("class", "dim")
         self._raw_title = track.title or ""
-        self._raw_sub = f"{track.artists} · {plays} plays" if track.artists \
-            else f"{plays} plays"
+        self._plays = int(plays)
         text = QVBoxLayout()
         text.setContentsMargins(0, 0, 0, 0)
         text.setSpacing(0)
@@ -615,11 +696,15 @@ class _RepeatRow(QWidget):
     def _set_texts(self) -> None:
         from .. import scale as _scale
         width = _scale.px(self.TEXT_W)
-        for label, raw in ((self._title, self._raw_title),
-                           (self._sub, self._raw_sub)):
+        artist = self._track.artists or ""
+        sub = (theming.phrase("{} · {} plays", artist, self._plays,
+                              theme=self._theme) if artist
+               else theming.phrase("{} plays", self._plays, theme=self._theme))
+        for label, text in ((self._title, theming.styled_case(
+                                self._raw_title, self._theme)),
+                            (self._sub, sub)):
             fm = QFontMetrics(label.font())
-            label.setText(fm.elidedText(theming.styled_case(raw, self._theme),
-                                        Qt.ElideRight, width))
+            label.setText(fm.elidedText(text, Qt.ElideRight, width))
 
     def _on_art(self, img) -> None:
         if img is None or img.isNull():
@@ -837,7 +922,6 @@ class WeekPanel(QWidget):
     def __init__(self, week: dict, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         from .. import scale as _scale
-        self._texts: list[tuple[QLabel, str]] = []
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(_scale.px(32))
@@ -851,11 +935,11 @@ class WeekPanel(QWidget):
         week_col.addWidget(self.chart)
         streak = int(week.get("streak", 0) or 0)
         if streak >= 2:
-            week_col.addWidget(self._dim(f"{streak} days in a row"))
+            week_col.addWidget(self._dim("{} days in a row", streak))
         new = list(week.get("new") or [])
         if new:
             shown = ", ".join(new[:2]) + (f" +{len(new) - 2}" if len(new) > 2 else "")
-            lbl = self._dim(f"new to you: {shown}")
+            lbl = self._dim("new to you: {}", shown)
             lbl.setToolTip(", ".join(new))
             week_col.addWidget(lbl)
         week_col.addStretch(1)
@@ -875,18 +959,13 @@ class WeekPanel(QWidget):
                 self.repeat_rows.append(r)
             rep_col.addStretch(1)
             row.addLayout(rep_col)
-        theming.manager().theme_changed.connect(self._on_theme)
 
-    def _dim(self, raw: str) -> QLabel:
-        lbl = QLabel(theming.styled_case(raw))
+    def _dim(self, words: str, *names) -> QLabel:
+        """A dim line of tide's words; ``names`` go in as written."""
+        lbl = theming.say(QLabel(), words, *names)
         lbl.setProperty("class", "dim")
         lbl.setTextFormat(Qt.PlainText)
-        self._texts.append((lbl, raw))
         return lbl
-
-    def _on_theme(self, theme) -> None:
-        for label, raw in self._texts:
-            label.setText(theming.styled_case(raw, theme))
 
 
 class Hero(QWidget):
@@ -911,10 +990,12 @@ class Hero(QWidget):
 
     TEXT_MAX = 340          # keep-listening column, so the covers get the rest
 
-    def __init__(self, greeting: str, stats_line: str, last_track,
+    def __init__(self, greeting: str, stats_line, last_track,
                  *, can_resume: bool, show_likes: bool,
                  week: dict | None = None, recent: list | None = None,
-                 parent: QWidget | None = None) -> None:
+                 name: str = "", parent: QWidget | None = None) -> None:
+        # ``greeting`` is tide's words and ``name`` the account's, as
+        # written. ``stats_line`` is a string, or (text, *names) the same way.
         super().__init__(parent)
         from .. import scale as _scale
         self._theme = theming.manager().current_effective()
@@ -922,26 +1003,33 @@ class Hero(QWidget):
         self._modern = modern
         self._greeting = greeting
         self._art_url = ""
-        self._texts: list[tuple[QLabel, str]] = []   # (label, raw) to re-case
+        # (label, raw) to re-case: what isn't tide's own words (the song).
+        # tide's words are put on with theming.say, which re-cases them.
+        self._texts: list[tuple[QLabel, str]] = []
         self.week_panel = None
         self.recent_strip = None
         self._body = None
         self._wide: bool | None = None
 
-        title = QLabel(theming.styled_case(greeting))
+        title = QLabel()
+        if name:
+            theming.say(title, greeting + ", {}", name)
+        else:
+            theming.say(title, greeting)
         self._title = title
-        self._texts.append((title, greeting))
         self._face_title(modern)
         title.setTextFormat(Qt.PlainText)
 
         head_row = QHBoxLayout()
+        self._head_row = head_row
         head_row.setContentsMargins(0, 0, 0, 0)
         head_row.addWidget(title, stretch=1)
         if stats_line:
-            stats = QLabel(theming.styled_case(stats_line))
+            words, names = ((stats_line, ()) if isinstance(stats_line, str)
+                            else (stats_line[0], tuple(stats_line[1:])))
+            stats = theming.say(QLabel(), words, *names)
             stats.setProperty("class", "dim")
             stats.setTextFormat(Qt.PlainText)
-            self._texts.append((stats, stats_line))
             head_row.addWidget(stats, alignment=Qt.AlignBottom)
 
         col = QVBoxLayout(self)
@@ -967,10 +1055,9 @@ class Hero(QWidget):
                 if img is not None:
                     self._set_art(img)
 
-            keep = QLabel(theming.styled_case("keep listening"))
+            keep = theming.say(QLabel(), "keep listening")
             keep.setProperty("class", "dim")
             keep.setTextFormat(Qt.PlainText)
-            self._texts.append((keep, "keep listening"))
             track_text = (f"{last_track.artists} — {last_track.title}"
                           if last_track.artists else last_track.title)
             track_lbl = QLabel(theming.styled_case(track_text))
@@ -1014,10 +1101,9 @@ class Hero(QWidget):
                 rcol = QVBoxLayout(self._recent_box)
                 rcol.setContentsMargins(0, 0, 0, 0)
                 rcol.setSpacing(_scale.px(6))
-                head = QLabel(theming.styled_case("recently played"))
+                head = theming.say(QLabel(), "recently played")
                 head.setProperty("class", "dim")
                 head.setTextFormat(Qt.PlainText)
-                self._texts.append((head, "recently played"))
                 rcol.addWidget(head)
                 rcol.addWidget(self.recent_strip)
                 rcol.addStretch(1)
@@ -1033,6 +1119,18 @@ class Hero(QWidget):
             col.addLayout(self._body)
 
         theming.manager().theme_changed.connect(self._on_theme)
+
+    def set_corner(self, widget: QWidget) -> None:
+        """Seat ``widget`` at the right end of the greeting's line (the
+        page's [refresh], when the hero is the page's title)."""
+        if widget.parent() is self and self._head_row.indexOf(widget) >= 0:
+            return
+        self._head_row.addWidget(widget, alignment=Qt.AlignVCenter)
+        widget.show()
+
+    def release_corner(self, widget: QWidget) -> None:
+        """Let go of a widget set_corner seated, before it moves on."""
+        self._head_row.removeWidget(widget)
 
     # ---- body layout ----
 

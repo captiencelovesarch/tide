@@ -276,6 +276,7 @@ class _PaneButton(QPushButton):
                  font_family: str = "", font_pt: int = 0,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._theme = theme
         self._bracket = bool(bracket)
         self._font_family = str(font_family or "")
         self._font_pt = int(font_pt or 0)
@@ -289,7 +290,9 @@ class _PaneButton(QPushButton):
         self._apply(theme)
 
     def set_label(self, label: str) -> None:
-        word = str(label or "choose")
+        # a preview shows the theme as it ships, not the user's text case
+        word = theming.phrase(str(label or "choose"), theme=self._theme,
+                              allow_override=False)
         self.setText(f"[{word}]" if self._bracket else word)
 
     def _apply(self, theme) -> None:
@@ -461,7 +464,11 @@ class PersonalityPane(QWidget):
         )
 
     def _label(self, text: str, *, kind: str = "",
-               wrap: bool = False) -> QLabel:
+               wrap: bool = False, own: bool = False) -> QLabel:
+        """``own``: tide's words, cased the way this pane's theme ships."""
+        if own:
+            text = theming.phrase(text, theme=self._theme,
+                                  allow_override=False)
         lab = QLabel(text)
         if kind:
             lab.setObjectName(kind)
@@ -479,9 +486,9 @@ class PersonalityPane(QWidget):
             col.setContentsMargins(*scale.margins(26, 24, 26, 22))
             col.setSpacing(scale.px(10))
 
-        col.addWidget(self._label(self._def.label, kind="paneName"))
+        col.addWidget(self._label(self._def.label, kind="paneName", own=True))
         col.addWidget(self._label(self._def.blurb, kind="panePitch",
-                                  wrap=True))
+                                  wrap=True, own=True))
         col.addStretch(1)
 
         mock = (self._build_modern_mock() if self._preset_id == "modern"
@@ -499,7 +506,7 @@ class PersonalityPane(QWidget):
             traits = traits[:3]
         for trait in traits:
             col.addWidget(self._label(f"{marker}{trait}", kind="paneTrait",
-                                      wrap=True))
+                                      wrap=True, own=True))
 
         col.addStretch(2)
         row = QHBoxLayout()
@@ -781,7 +788,7 @@ class ChooserDialog(QDialog):
                  initial: str = "brutalist") -> None:
         super().__init__(parent)
         self.setObjectName("chooserDialog")
-        self.setWindowTitle("choose your tide")
+        self.setWindowTitle(theming.phrase("choose your tide"))
         self.setWindowFlag(Qt.FramelessWindowHint, True)
         self.setModal(True)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -824,12 +831,12 @@ class ChooserDialog(QDialog):
             f"QWidget#chooserContent {{ background: transparent; }}"
         )
 
-        title = QLabel("choose your tide")
+        title = theming.say(QLabel(), "choose your tide")
         title.setObjectName("chooserTitle")
         title.setAlignment(Qt.AlignCenter)
 
-        sub = QLabel("same library, same songs — two completely "
-                     "different players.")
+        sub = theming.say(QLabel(), "same library, same songs — two completely "
+                          "different players.")
         sub.setObjectName("chooserSub")
         sub.setAlignment(Qt.AlignCenter)
         sub.setWordWrap(True)
@@ -843,10 +850,10 @@ class ChooserDialog(QDialog):
             self._panes[preset_id] = pane
             panes_row.addWidget(pane, 1)
 
-        footer = QLabel(
+        footer = theming.say(
+            QLabel(),
             "you can change your mind any time in settings · appearance."
-            "    ← → to compare · enter to choose · esc to decide later"
-        )
+            "    ← → to compare · enter to choose · esc to decide later")
         footer.setObjectName("chooserFooter")
         footer.setAlignment(Qt.AlignCenter)
         footer.setWordWrap(True)

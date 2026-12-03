@@ -188,6 +188,47 @@ class _ArtCache(QObject):
             self._pix_bytes -= _pix_bytes(old)
         return pix
 
+    def rounded(self, url: str, w: int, h: int, dpr: float = 1.0,
+                radius: float = 0.0) -> QPixmap | None:
+        """``scaled`` squeezed into ``w`` x ``h`` with its corners already
+        cut: ``radius`` px, or a circle when it is negative. A tile that
+        clipped its cover to a rounded path on every paint spent more on
+        the clip than on the cover; this is one plain blit. None until the
+        art is cached, like ``scaled``."""
+        if not url or w <= 0 or h <= 0:
+            return None
+        key = (url, w, h, int(round(dpr * 100)), "r", int(round(radius * 4)))
+        pix = self._pix.get(key)
+        if pix is not None:
+            self._pix.move_to_end(key)
+            return pix
+        src = self.scaled(url, w, h, dpr)
+        if src is None:
+            return None
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QPainter, QPainterPath
+        pix = QPixmap(max(1, round(w * dpr)), max(1, round(h * dpr)))
+        pix.setDevicePixelRatio(dpr)
+        pix.fill(Qt.transparent)
+        rect = QRectF(0, 0, w, h)
+        path = QPainterPath()
+        if radius < 0:
+            path.addEllipse(rect)
+        else:
+            path.addRoundedRect(rect, radius, radius)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        p.setClipPath(path)
+        p.drawPixmap(rect.toRect(), src)
+        p.end()
+        self._pix[key] = pix
+        self._pix_bytes += _pix_bytes(pix)
+        while self._pix_bytes > PIX_BYTES_LIMIT and len(self._pix) > 1:
+            _, old = self._pix.popitem(last=False)
+            self._pix_bytes -= _pix_bytes(old)
+        return pix
+
     def request(self, url: str, callback: Callable[[QImage | None], None] | None = None) -> QImage | None:
         """Get-or-fetch. Returns image immediately if cached, else None and
         invokes ``callback`` later (on GUI thread). Always safe to call.

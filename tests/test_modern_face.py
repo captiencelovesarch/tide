@@ -70,7 +70,7 @@ class _Base(unittest.TestCase):
 class LabelsTest(_Base):
     def test_modern_drops_the_brackets_brutalist_keeps_them(self) -> None:
         self._apply(MODERN)
-        self.assertEqual(self._btn("home").text(), "home")
+        self.assertEqual(self._btn("home").text(), "Home")     # as written: sentence case
         self._apply(BRUTALIST)
         self.assertEqual(self._btn("home").text(), "[home]")
 
@@ -79,14 +79,14 @@ class LabelsTest(_Base):
         # without a glyph fell through to brackets there.
         self._apply(MODERN)
         self.assertEqual(theming.manager().current().t("layout", "control_style"), "glyph")
-        self.assertEqual(self._btn("refresh").text(), "refresh")
+        self.assertEqual(self._btn("refresh").text(), "Refresh")
 
     def test_a_theme_switch_restyles_a_live_button_both_ways(self) -> None:
         self._apply(BRUTALIST)
         b = self._btn("queue")
         self.assertEqual(b.text(), "[queue]")
         self._apply(MODERN)
-        self.assertEqual(b.text(), "queue")
+        self.assertEqual(b.text(), "Queue")
         self.assertEqual(b.role(), "pill")
         self._apply(BRUTALIST)
         self.assertEqual(b.text(), "[queue]")
@@ -109,7 +109,7 @@ class IconsTest(_Base):
         self.assertFalse(b.icon().isNull())
         self.assertEqual(b.text(), "")
         self.assertEqual(b.role(), "icon")
-        self.assertEqual(b.toolTip(), "play")     # the name survives as the tip
+        self.assertEqual(b.toolTip(), "Play")     # the name survives as the tip
 
     def test_the_same_glyph_stays_text_in_brutalist(self) -> None:
         self._apply(BRUTALIST)
@@ -152,7 +152,7 @@ class IconsTest(_Base):
         self.assertEqual(b.text(), "")
         b.setIconKey(None)
         self.assertTrue(b.icon().isNull())
-        self.assertEqual(b.text(), "refresh")
+        self.assertEqual(b.text(), "Refresh")
 
     def test_icon_key_is_inert_in_brutalist(self) -> None:
         self._apply(BRUTALIST)
@@ -167,7 +167,7 @@ class IconsTest(_Base):
         b.setIconKey("back")
         b.setRole("pill")
         self.assertFalse(b.icon().isNull())
-        self.assertEqual(b.text(), "back")
+        self.assertEqual(b.text(), "Back")
 
     def test_sleep_face_strips_the_glyph_and_keeps_the_state(self) -> None:
         self._apply(MODERN)
@@ -263,7 +263,7 @@ class NavRowTest(_Base):
         b = self._btn("home")
         b.setRole("row")
         b.setSvgIcon(nav_icons.svg_text_for("home"))
-        self.assertEqual(b.text(), "home")
+        self.assertEqual(b.text(), "Home")
         self.assertFalse(b.icon().isNull())
         self.assertEqual(b.property("role"), "row")
         b.setCurrent(True)

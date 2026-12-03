@@ -47,6 +47,7 @@ class Toast(QFrame):
         parent: QWidget,
         message: str,
         *,
+        cased: bool = False,
         action_label: str | None = None,
         on_action: Callable[[], None] | None = None,
         lifetime_ms: int = DEFAULT_LIFETIME_MS,
@@ -78,7 +79,7 @@ class Toast(QFrame):
             f"QPushButton#ToastDismiss {{ padding: 0px; }}"
         )
 
-        self._label = QLabel(theming.styled_case(message), self)
+        self._label = QLabel(message if cased else theming.phrase(message), self)
         self._label.setWordWrap(True)
         # heightForWidth is what makes a wrapped label report its REAL height
         # once the toast width is capped below. Without it the label keeps
@@ -97,7 +98,7 @@ class Toast(QFrame):
         layout.addWidget(self._label, stretch=1)
 
         if action_label and on_action:
-            self._action_btn = QPushButton(theming.styled_case(action_label), self)
+            self._action_btn = theming.say(QPushButton(self), action_label)
             self._action_btn.clicked.connect(self._on_action_clicked)
             layout.addWidget(self._action_btn)
             # Toasts with actions don't auto-dismiss.
@@ -106,7 +107,7 @@ class Toast(QFrame):
         self._dismiss_btn = QPushButton("✕", self)
         self._dismiss_btn.setObjectName("ToastDismiss")
         self._dismiss_btn.setFixedSize(24, 24)
-        self._dismiss_btn.setToolTip("dismiss")
+        theming.say(self._dismiss_btn, "dismiss", setter="setToolTip")
         self._dismiss_btn.clicked.connect(self.dismiss)
         layout.addWidget(self._dismiss_btn)
 
@@ -201,6 +202,17 @@ class Toast(QFrame):
         self._slide_out()
 
 
-def show_toast(parent: QWidget, message: str, **kwargs) -> Toast:
-    """Convenience: spawn a toast attached to ``parent``."""
+def show_toast(parent: QWidget, message: str, *names, **kwargs) -> Toast:
+    """Convenience: spawn a toast attached to ``parent``. ``message`` is
+    tide's own words and gets cased here, once. ``names`` fill its {} and
+    are shown as written (theming.phrase)::
+
+        show_toast(host, "session refreshed. restart tide to use it")
+        show_toast(host, "installed {}", plugin.name)
+        show_toast(host, "{}", text_from_a_plugin)
+
+    A caller that has cased the text itself passes ``cased=True``."""
+    if names:
+        message = theming.phrase(message, *names)
+        kwargs["cased"] = True
     return Toast(parent, message, **kwargs)

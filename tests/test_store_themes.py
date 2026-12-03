@@ -661,8 +661,8 @@ class StorePageTests(ThemeStoreBase, ViewBase):
         self.assertEqual(len(grid.theme_cards()), 1)
         grid.search.setText("zzz")
         self.assertEqual(grid.theme_cards(), [])
-        self.assertEqual(grid.empty.text(), "nothing matches that.")
-        self.assertEqual(grid.search.placeholderText(), "search themes")
+        self.assertEqual(grid.empty.text(), theming.phrase("nothing matches that."))
+        self.assertEqual(grid.search.placeholderText(), theming.phrase("search themes"))
         self.assertIn("can't run code", grid.trust.text())
 
     def test_in_use_shows_instead_of_use_it(self):
@@ -676,7 +676,7 @@ class StorePageTests(ThemeStoreBase, ViewBase):
         b = store_view.ThemeButton(c, "midnight")
         self.widget(b)
         self.assertTrue(b.use.isHidden())
-        self.assertEqual(b.note.text(), "in use")
+        self.assertEqual(b.note.text(), theming.phrase("in use"))
         self.assertFalse(b.remove.isHidden())
 
     def test_the_swatch_is_drawn_from_its_colours(self):

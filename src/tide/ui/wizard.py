@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from .. import auth, browser_import as bi, config, qthreads, signin_window
+from .. import auth, browser_import as bi, config, qthreads, signin_window, theming
 
 
 YT_MUSIC_URL = "https://music.youtube.com/"
@@ -115,19 +115,20 @@ class _PasteHeadersDialog(QDialog):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("tide — paste headers")
+        self.setWindowTitle(theming.phrase("tide — paste headers"))
         self.setModal(True)
         self.setMinimumWidth(560)
 
-        info = QLabel(
+        info = theming.say(
+            QLabel(),
             "sign in at music.youtube.com, open devtools (f12) → network, click "
             "any request to music.youtube.com, then copy → copy request headers. "
-            "paste them below."
-        )
+            "paste them below.")
         info.setWordWrap(True)
 
         self._edit = QPlainTextEdit()
-        self._edit.setPlaceholderText("paste request headers here")
+        theming.say(self._edit, "paste request headers here",
+                     setter="setPlaceholderText")
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -151,7 +152,7 @@ class SignInDialog(QDialog):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("tide — sign in")
+        self.setWindowTitle(theming.phrase("tide — sign in"))
         self.setModal(True)
         self.setMinimumWidth(540)
 
@@ -162,16 +163,16 @@ class SignInDialog(QDialog):
         self._has_window = signin_window.available()
         self._window_worker: _WindowWorker | None = None
 
-        self._headline = QLabel(
-            "sign in to youtube music in your browser, then come back and click import."
-        )
+        self._headline = theming.say(
+            QLabel(),
+            "sign in to youtube music in your browser, then come back and click import.")
         self._headline.setWordWrap(True)
 
-        self._step1 = QLabel("1.  open youtube music in your browser and sign in.")
-        self._open_btn = QPushButton("open music.youtube.com")
+        self._step1 = theming.say(QLabel(), "1.  open youtube music in your browser and sign in.")
+        self._open_btn = theming.say(QPushButton(), "open music.youtube.com")
         self._open_btn.clicked.connect(self._on_open)
 
-        self._step2 = QLabel("2.  pick the browser you signed in with.")
+        self._step2 = theming.say(QLabel(), "2.  pick the browser you signed in with.")
         self._picker = QComboBox()
         if self._profiles:
             for p in self._profiles:
@@ -180,8 +181,8 @@ class SignInDialog(QDialog):
             self._picker.addItem("(no supported browser found)")
             self._picker.setEnabled(False)
 
-        self._step3 = QLabel("3.  import your session.")
-        self._import_btn = QPushButton("import")
+        self._step3 = theming.say(QLabel(), "3.  import your session.")
+        self._import_btn = theming.say(QPushButton(), "import")
         self._import_btn.clicked.connect(self._on_import)
         self._import_btn.setEnabled(bool(self._profiles))
 
@@ -191,23 +192,23 @@ class SignInDialog(QDialog):
         if not self._profiles and config.in_flatpak():
             # The sandbox can't see browser profiles unless the user opens
             # it; the readme's flatpak section has the override command.
-            self._status.setText(
+            self._status.setText(theming.phrase(
                 "the flatpak can't read your browser's profile. paste headers "
                 "instead, or let it see your browser with flatpak override "
                 "(the readme has the command) and open this window again."
-            )
+            ))
 
         # Always available, even when no browser profile was found — that's
         # exactly the case the paste path exists for.
-        self._paste_btn = QPushButton("paste headers instead")
+        self._paste_btn = theming.say(QPushButton(), "paste headers instead")
         self._paste_btn.clicked.connect(self._on_paste)
 
-        self._cancel = QPushButton("cancel")
+        self._cancel = theming.say(QPushButton(), "cancel")
         self._cancel.clicked.connect(self.reject)
 
         # The same on every system: a sign-in window tide opens itself (see
         # signin_window). The browser import stays underneath it.
-        self._window_btn = QPushButton("sign in")
+        self._window_btn = theming.say(QPushButton(), "sign in")
         self._window_btn.setDefault(True)
         self._window_btn.clicked.connect(self._on_window)
 
@@ -232,11 +233,11 @@ class SignInDialog(QDialog):
         layout.setContentsMargins(22, 22, 22, 16)
         layout.setSpacing(14)
         if self._has_window:
-            self._headline.setText(
+            theming.say(
+                self._headline,
                 "click sign in. a window opens on google's sign-in page. sign "
                 "in to your account there. the window closes itself when "
-                "you're in, and tide picks up the rest."
-            )
+                "you're in, and tide picks up the rest.")
             row0 = QHBoxLayout()
             row0.addStretch(1)
             row0.addWidget(self._window_btn)
@@ -244,9 +245,11 @@ class SignInDialog(QDialog):
             layout.addLayout(row0)
             if self._profiles:
                 # windows: chrome and edge keep their cookies to themselves
-                other = QLabel("or import from firefox, if you're signed in there:"
-                               if sys.platform == "win32" else
-                               "or import from a browser you're already signed in with:")
+                other = theming.say(
+                    QLabel(),
+                    "or import from firefox, if you're signed in there:"
+                    if sys.platform == "win32" else
+                    "or import from a browser you're already signed in with:")
                 other.setStyleSheet("color: palette(mid);")
                 layout.addSpacing(8)
                 layout.addWidget(other)
@@ -270,24 +273,25 @@ class SignInDialog(QDialog):
         layout.addLayout(bottom)
 
         if not self._profiles and not self._has_window:
-            self._status.setText(
+            self._status.setText(theming.phrase(
                 "no supported browser profile found. sign in to music.youtube.com "
                 "in chromium, chrome, brave, vivaldi, edge, opera or firefox, "
                 "then run tide again."
-            )
+            ))
 
     # ---------- handlers ----------
 
     def _on_open(self) -> None:
         QDesktopServices.openUrl(QUrl(YT_MUSIC_URL))
-        self._status.setText("opened music.youtube.com. sign in there, then click import.")
+        self._status.setText(theming.phrase(
+            "opened music.youtube.com. sign in there, then click import."))
 
     def _on_import(self) -> None:
         profile: bi.BrowserProfile | None = self._picker.currentData()
         if profile is None:
             return
         self._import_btn.setEnabled(False)
-        self._status.setText(f"reading cookies from {profile.label}…")
+        self._status.setText(theming.phrase("reading cookies from {}…", profile.label))
 
         thread = QThread()   # unparented: must be able to outlive the dialog
         worker = _ImportWorker(profile)
@@ -306,10 +310,10 @@ class SignInDialog(QDialog):
     def _on_window(self) -> None:
         self._window_btn.setEnabled(False)
         self._import_btn.setEnabled(False)
-        self._status.setText(
+        self._status.setText(theming.phrase(
             "opening the sign-in window… sign in to your google account "
             "there. it closes itself when you're in."
-        )
+        ))
         thread = QThread()   # unparented: must be able to outlive the dialog
         worker = _WindowWorker()
         worker.moveToThread(thread)
@@ -325,7 +329,7 @@ class SignInDialog(QDialog):
 
     def _on_window_failed(self, msg: str) -> None:
         self._window_worker = None
-        self._status.setText(f"{msg} click sign in to try again.")
+        self._status.setText(theming.phrase("{} click sign in to try again.", msg))
         self._window_btn.setEnabled(True)
         self._import_btn.setEnabled(bool(self._profiles))
 
@@ -341,12 +345,13 @@ class SignInDialog(QDialog):
                 # Not a sign-in problem: the cookies were there and tide
                 # could not read them. Telling them to sign in again would
                 # send them in circles.
-                msg = f"couldn't read {result.profile.label}'s cookies. {result.note}"
+                msg = theming.phrase("couldn't read {}'s cookies. {}",
+                                     result.profile.label, result.note)
             else:
-                msg = (
-                    f"no youtube music session in {result.profile.label}. open "
-                    f"music.youtube.com there, sign in, then click import again."
-                )
+                msg = theming.phrase(
+                    "no youtube music session in {}. open "
+                    "music.youtube.com there, sign in, then click import again.",
+                    result.profile.label)
             self._status.setText(msg)
             self._import_btn.setEnabled(True)
             return
@@ -356,15 +361,15 @@ class SignInDialog(QDialog):
             auth.save_browser_auth(result.cookies, user_agent=result.user_agent,
                                    expires_at=result.expires_at, owned=result.owned)
         except Exception as exc:
-            self._status.setText(f"couldn't save session: {exc}")
+            self._status.setText(theming.phrase("couldn't save session: {}", exc))
             self._import_btn.setEnabled(True)
             self._window_btn.setEnabled(True)
             return
-        self._status.setText("signed in. opening tide…")
+        self._status.setText(theming.phrase("signed in. opening tide…"))
         self.accept()
 
     def _on_failed(self, msg: str) -> None:
-        self._status.setText(f"import failed: {msg}")
+        self._status.setText(theming.phrase("import failed: {}", msg))
         self._import_btn.setEnabled(True)
 
     # ---------- manual paste fallback ----------
@@ -387,7 +392,7 @@ class SignInDialog(QDialog):
         try:
             auth.save_browser_auth(cookies, user_agent=user_agent, expires_at=None)
         except Exception as exc:
-            self._status.setText(f"couldn't save session: {exc}")
+            self._status.setText(theming.phrase("couldn't save session: {}", exc))
             return
-        self._status.setText("signed in from pasted headers. opening tide…")
+        self._status.setText(theming.phrase("signed in from pasted headers. opening tide…"))
         self.accept()

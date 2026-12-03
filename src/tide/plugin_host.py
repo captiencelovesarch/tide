@@ -1222,7 +1222,9 @@ class _Ui:
             log.info("toast: %s", text)
             return
         from .ui.toast import show_toast
-        show_toast(win.toast_host(), text, action_label=action_label, on_action=on_action)
+        # the plugin's own words: an argument, so "as written" leaves them be
+        show_toast(win.toast_host(), "{}", text, action_label=action_label,
+                   on_action=on_action)
 
 
 class _Sources:

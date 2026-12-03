@@ -137,6 +137,21 @@ class BracketButton(QPushButton):
         self._label = label
         self._update_text()
 
+    def setVerbatim(self, on: bool) -> None:
+        """The label isn't tide's own words (a name, a title): show it as
+        written instead of giving it sentence case under "normal"."""
+        self._verbatim = bool(on)
+        self._update_text()
+
+    def _say(self, text: str) -> str:
+        """A label in the case in force (theming.phrase): tide's words
+        get sentence case under "normal", a verbatim label is left be."""
+        if not text:
+            return text
+        if getattr(self, "_verbatim", False):
+            return theming.styled_case(text, getattr(self, "_theme", None))
+        return theming.phrase(text, theme=getattr(self, "_theme", None))
+
     def setGlyph(self, glyph: str | None) -> None:
         self._glyph = glyph
         self._update_text()
@@ -505,16 +520,16 @@ class BracketButton(QPushButton):
         if style == "glyph" and self._glyph:
             base = self._glyph
         elif style == "icon":
-            base = self._label  # full icon-font mode lands when SVG icons ship
+            base = self._say(self._label)  # full icon-font mode lands when SVG icons ship
         else:
-            base = f"[{self._label}]"
+            base = f"[{self._say(self._label)}]"
         # Decorative icon prefix (nav icon set). Prepended to whatever the
         # style chose so it works in bracket / glyph / icon modes alike.
         if self._label_hidden and (self._icon or self._svg_text):
             # Collapsed rail: the glyph prefix alone, or just the SVG.
             self.setText(self._icon or "")
-            if self._label and not self._auto_tooltip and not self.toolTip():
-                self.setToolTip(self._label)
+            if self._label and (self._auto_tooltip or not self.toolTip()):
+                self.setToolTip(self._say(self._label))
                 self._auto_tooltip = True
         elif self._icon:
             self.setText(f"{self._icon} {base}")
@@ -551,13 +566,16 @@ class BracketButton(QPushButton):
         # Text candidate: a glyph without an icon shows as itself (bare); a
         # label shows bare. When the icon carries a glyph face that also
         # leads the label ("zzz 12m" behind a moon), drop that face.
-        base = self._glyph if (self._glyph and svg is None) else self._label
+        from_label = not (self._glyph and svg is None)
+        base = self._label if from_label else self._glyph
         face_stripped = False
         if svg is not None and self._icon_key in glyphs.DEFAULT_PACK:
             face = glyphs.glyph(self._icon_key)
             if face and base.startswith(face):
                 base = base[len(face):].strip()
                 face_stripped = True
+        if from_label and not face_stripped:
+            base = self._say(base)      # tide's words, in the case in force
 
         role = self._role or type(self).DEFAULT_ROLE
         if not role:
@@ -601,7 +619,7 @@ class BracketButton(QPushButton):
         # caller set a richer one (the strip's shortcut tips).
         if text_hidden and self._label and self._label != self._glyph:
             if not self.toolTip() or self._auto_tooltip:
-                self.setToolTip(self._label)
+                self.setToolTip(self._say(self._label))
                 self._auto_tooltip = True
         elif self._auto_tooltip:
             self.setToolTip("")
@@ -783,7 +801,7 @@ class MonoVolume(QWidget):
         self.setMinimumWidth(_scale.px(150))
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("scroll to adjust volume")
+        theming.say(self, "scroll to adjust volume", setter="setToolTip")
 
     def _on_theme(self, theme) -> None:
         self._theme = theme
@@ -1071,7 +1089,7 @@ class AlbumArt(QLabel):
         self.setPixmap(QPixmap())
         # brutalist keeps its bracketed placeholder; modern says it plain.
         modern = getattr(theming.manager().current_effective(), "aesthetic", "") == "modern"
-        self.setText("no art" if modern else "[no art]")
+        self.setText(theming.phrase("no art") if modern else "[no art]")
 
 
 class NowPlayingLabel(QWidget):
@@ -1202,16 +1220,22 @@ class NowPlayingLabel(QWidget):
         """One line's text from its fields, cased. Line 1 joins with an
         em dash; line 2 groups adjacent numbers with " · " and separates
         everything else with a wider dot — the pre-2.3 punctuation."""
-        style = lambda t: theming.styled_case(t, self._theme)  # noqa: E731
+        # title, artist and album are the song's; status, source and the
+        # counts are tide's words.
+        def style(t: str, field: str = "") -> str:
+            if field in ("title", "artist", "album", ""):
+                return theming.styled_case(t, self._theme)
+            return theming.phrase(t, theme=self._theme)
+
         if primary:
-            parts = [self._field_text(f) for f in fields]
+            parts = [style(self._field_text(f), f) for f in fields]
             parts = [t for t in parts if t]
             text = " — ".join(parts)
             if not text:
                 # The line must never go blank while something plays:
                 # fall back to whichever name exists.
-                text = self._title or self._artist
-            return style(text) if text else ""
+                text = style(self._title or self._artist)
+            return text
         groups: list[str] = []
         numbers: list[str] = []
         stats = ("plays", "likes", "year")
@@ -1220,7 +1244,7 @@ class NowPlayingLabel(QWidget):
 
         def flush() -> None:
             if numbers:
-                groups.append(style(" · ".join(numbers)))
+                groups.append(style(" · ".join(numbers), "plays"))
                 numbers.clear()
 
         for f in fields:
@@ -1242,7 +1266,7 @@ class NowPlayingLabel(QWidget):
             flush()
             t = self._field_text(f)
             if t and t != skip:
-                groups.append(style(t))
+                groups.append(style(t, f))
         flush()
         return "  ·  ".join(groups)
 
@@ -1262,9 +1286,11 @@ class NowPlayingLabel(QWidget):
 
     def _refresh_tooltip(self) -> None:
         parts = [self._primary_text()]
-        for extra in (self._album, self._insights, self._status):
+        if self._album:
+            parts.append(self._album)
+        for extra in (self._insights, self._status):
             if extra:
-                parts.append(extra)
+                parts.append(theming.phrase(extra))
         self.setToolTip("\n".join(p for p in parts if p))
 
     def hideEvent(self, ev) -> None:
@@ -1429,7 +1455,7 @@ class NowPlayingLabel(QWidget):
         fm = QFontMetrics(self.font())
 
         if not self._title and not self._status:
-            idle = theming.styled_case("nothing playing", self._theme)
+            idle = theming.phrase("nothing playing", theme=self._theme)
             p.setPen(legibility.text_ink(p, dim, rect, Qt.AlignVCenter | Qt.AlignLeft, idle))
             p.drawText(rect, Qt.AlignVCenter | Qt.AlignLeft, idle)
             return

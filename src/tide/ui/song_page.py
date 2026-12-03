@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import smooth_scroll
 from .. import api, qthreads, theming
 from ..sources.base import Comment, CreditSection, human_count
 from . import art_cache
@@ -207,19 +208,20 @@ class _CommentRow(QWidget):
         theme = theming.manager().current_effective()
         accent = theme.token("accent", "#d4b95e") if theme else "#d4b95e"
 
-        head_bits = [comment.author or "someone"]
+        head_bits = [theming.styled_case(comment.author) if comment.author
+                     else theming.phrase("someone")]
         if comment.time_text:
-            head_bits.append(comment.time_text)
+            head_bits.append(theming.styled_case(comment.time_text))
         likes = human_count(comment.likes)
         if likes:
-            head_bits.append(f"{likes} ♥")
+            head_bits.append(theming.styled_case(f"{likes} ♥"))
         if comment.pinned:
-            head_bits.append("pinned")
+            head_bits.append(theming.phrase("pinned"))
         if comment.hearted:
-            head_bits.append("♥ by artist")
+            head_bits.append(theming.phrase("♥ by artist"))
         if comment.by_uploader:
-            head_bits.append("uploader")
-        head = QLabel(theming.styled_case(" · ".join(head_bits)))
+            head_bits.append(theming.phrase("uploader"))
+        head = QLabel(" · ".join(head_bits))
         head.setProperty("class", "dim")
         head.setTextFormat(Qt.PlainText)
 
@@ -238,7 +240,7 @@ class _CommentRow(QWidget):
         text_col.addWidget(head)
         text_col.addWidget(body)
         if reply_count:
-            more = QLabel(theming.styled_case(f"└ {reply_count} replies"))
+            more = QLabel(theming.phrase("└ {} replies", reply_count))
             more.setProperty("class", "dim")
             more.setTextFormat(Qt.PlainText)
             text_col.addWidget(more)
@@ -401,6 +403,7 @@ class SongPage(QWidget):
         col.setSpacing(10)
         col.addStretch(1)
         scroll = QScrollArea()
+        smooth_scroll.install(scroll)
         scroll.setWidget(inner)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
@@ -419,8 +422,9 @@ class SongPage(QWidget):
     def _add_to_col(col: QVBoxLayout, w: QWidget) -> None:
         col.insertWidget(col.count() - 1, w)
 
-    def _dim_line(self, col: QVBoxLayout, text: str) -> None:
-        lbl = QLabel(theming.styled_case(text))
+    def _dim_line(self, col: QVBoxLayout, text: str, *args) -> None:
+        """A line of tide's words (``text`` is a format string for ``args``)."""
+        lbl = QLabel(theming.phrase(text, *args))
         lbl.setProperty("class", "dim")
         lbl.setWordWrap(True)
         self._add_to_col(col, lbl)
@@ -488,7 +492,7 @@ class SongPage(QWidget):
         img = art_cache.cache().request(self._art_url, None) if url else None
         if img is None:
             modern = getattr(theming.manager().current(), "aesthetic", "") == "modern"
-            self.art.setText("no art" if modern else "[no art]")
+            self.art.setText(theming.phrase("no art" if modern else "[no art]"))
             self.art.setPixmap(QPixmap())
             return
         self._set_art_pixmap(img)
@@ -518,15 +522,15 @@ class SongPage(QWidget):
         likes = human_count(getattr(insights, "likes", 0))
         comments = human_count(getattr(insights, "comment_count", 0))
         if views:
-            parts.append(f"{views} plays")
+            parts.append(theming.phrase("{} plays", views))
         if likes:
-            parts.append(f"{likes} likes")
+            parts.append(theming.phrase("{} likes", likes))
         if comments:
-            parts.append(f"{comments} comments")
+            parts.append(theming.phrase("{} comments", comments))
         year = getattr(insights, "year", "")
         if parts and year:
-            parts.append(year)
-        self.counts_label.setText(theming.styled_case(" · ".join(parts)))
+            parts.append(theming.styled_case(year))
+        self.counts_label.setText(" · ".join(parts))
 
     # ---------- tabs ----------
 
@@ -662,7 +666,7 @@ class SongPage(QWidget):
         hrow = QHBoxLayout(header)
         hrow.setContentsMargins(0, 0, 0, 0)
         hrow.setSpacing(2)
-        sort_lbl = QLabel(theming.styled_case("sort:"))
+        sort_lbl = QLabel(theming.phrase("sort:"))
         sort_lbl.setProperty("class", "dim")
         hrow.addStretch(1)
         hrow.addWidget(sort_lbl)
@@ -757,7 +761,7 @@ class SongPage(QWidget):
     def _on_less(self) -> None:
         if self._track is not None:
             self.dislike_requested.emit(self._track)
-            self.status_message.emit(theming.styled_case("dislike sent"))
+            self.status_message.emit(theming.phrase("dislike sent"))
 
     # ---------- misc ----------
 

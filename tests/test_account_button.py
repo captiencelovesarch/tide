@@ -52,8 +52,8 @@ class ButtonTest(_Case):
         self.btn.sign_out_requested.connect(lambda: self.outs.append(1))
 
     def test_signed_out_it_says_sign_in_and_asks_for_one(self) -> None:
-        self.assertEqual(self.btn.text(), "sign in")
-        self.assertIn("sign in", self.btn.toolTip())
+        self.assertEqual(self.btn.text(), "Sign in")
+        self.assertIn("ign in", self.btn.toolTip())
         self.btn.click()
         self.assertEqual((len(self.ins), len(self.outs)), (1, 0))
 
@@ -88,7 +88,7 @@ class ButtonTest(_Case):
         self.btn.set_account(True, "Sam Example")
         self.btn.set_picture(_picture())
         self.btn.set_account(False)
-        self.assertEqual(self.btn.text(), "sign in")
+        self.assertEqual(self.btn.text(), "Sign in")
         self.assertFalse(self.btn.has_picture())
         self.assertTrue(self.btn.icon().isNull())
         self.btn.set_picture(_picture())        # a late download: ignored
@@ -99,7 +99,7 @@ class ButtonTest(_Case):
         self.assertEqual(short_name("  "), "account")
         self.assertEqual(short_name("Bartholomew-Maximilian Smith"), "bartholomew-m…")
         self.btn.set_account(True, "")
-        self.assertEqual(self.btn.text(), "account")
+        self.assertEqual(self.btn.text(), "Account")
 
     def test_folded_rail_shows_the_picture_alone(self) -> None:
         from tide.ui import nav_icons
@@ -178,7 +178,7 @@ class WindowTest(_Case):
         self.assertEqual(self.w.nav_account_btn.text(), "sam")
         self.yt.signed_in = False
         self.w._refresh_account("ytmusic")
-        self.assertEqual(self.w.nav_account_btn.text(), "sign in")
+        self.assertEqual(self.w.nav_account_btn.text(), "Sign in")
 
     def test_the_picture_comes_through_the_art_cache(self) -> None:
         self.yt.account_photo = "https://example.invalid/sam=s88"
@@ -206,7 +206,7 @@ class WindowTest(_Case):
                 mock.patch("tide.ui.toast.show_toast") as toast:
             self.w.nav_account_btn.build_menu().actions()[-1].trigger()
         out.assert_called_once_with("ytmusic")
-        self.assertEqual(self.w.nav_account_btn.text(), "sign in")
+        self.assertEqual(self.w.nav_account_btn.text(), "Sign in")
         self.assertIn("signed out", toast.call_args[0][1])
 
     def test_sign_in_opens_the_dialog_and_then_asks_who_it_is(self) -> None:

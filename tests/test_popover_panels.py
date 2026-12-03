@@ -170,7 +170,7 @@ class RailFoldAnimationTest(unittest.TestCase):
         self.assertEqual(self.w.nav_home_btn.text(), "")
         QTest.qWait(motion.dur("short") + 150)
         self.assertEqual(self.w._nav_frame.width(), wide)
-        self.assertEqual(self.w.nav_home_btn.text(), "home")
+        self.assertEqual(self.w.nav_home_btn.text(), "Home")
 
     def test_motion_off_folds_instantly(self) -> None:
         motion.set_intensity("off")
@@ -180,7 +180,7 @@ class RailFoldAnimationTest(unittest.TestCase):
         with mock.patch("tide.settings.save_fields"):
             self.w.toggle_nav_rail()
         self.assertEqual(self.w._nav_frame.width(), scale.px(176))
-        self.assertEqual(self.w.nav_home_btn.text(), "home")
+        self.assertEqual(self.w.nav_home_btn.text(), "Home")
 
 
 if __name__ == "__main__":

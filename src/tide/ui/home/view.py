@@ -45,7 +45,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ... import api, history as history_module, qthreads, session as session_module, theming
+from .. import smooth_scroll
+from ... import (api, history as history_module, home_feed, qthreads,
+                 session as session_module, theming)
 from ..card import Card, CardGrid
 from ..headings import Heading, line_heading as _line_heading
 from ..widgets import BracketButton
@@ -98,10 +100,17 @@ def _weekly_stats() -> str:
     """One dim line from the local history: listening time + top artist,
     last 7 days. Duration is the honest estimate we have (history logs
     plays, not listen-through), so the line says what it means: 'about'."""
+    parts = _weekly_stats_parts()
+    return parts[0].format(*parts[1:]) if parts else ""
+
+
+def _weekly_stats_parts() -> tuple:
+    """_weekly_stats as (tide's words, *what goes in them): the artist's
+    name is kept apart so it is shown as written (theming.phrase)."""
     try:
         entries = history_module.read_recent(500)
     except Exception:
-        return ""
+        return ()
     cutoff = time.time() - 7 * 86400
     total = 0
     counts: dict[str, int] = {}
@@ -113,17 +122,16 @@ def _weekly_stats() -> str:
         if first:
             counts[first] = counts.get(first, 0) + 1
     if total <= 0:
-        return ""
+        return ()
     hours, rem = divmod(total, 3600)
     mins = rem // 60
     when = f"{hours}h {mins:02d}m" if hours else f"{mins}m"
     top = max(counts.items(), key=lambda kv: kv[1])[0] if counts else ""
     if len(top) > 24:
         top = top[:24].rstrip() + "…"
-    line = f"about {when} this week"
     if top:
-        line += f" · mostly {top}"
-    return line
+        return ("about {} this week · mostly {}", when, top)
+    return ("about {} this week", when)
 
 
 # How far back the hero's week panel reads, and what it takes to make
@@ -224,17 +232,58 @@ def recently_played(entries, limit: int = _RECENT_MAX) -> list:
 
 
 class _ShelvesWorker(QObject):
+    """The source's home feed. Unless the page is in plain mode it comes
+    back rearranged (home_feed.arrange: what you haven't played first),
+    with ``fed`` carrying what the new-for-you shelf needs just before
+    ``done``."""
+
     done = Signal(int, list)
     failed = Signal(int, str)
+    fed = Signal(int, object)       # {"raw", "shelves", "entries", "taste"}
 
-    def __init__(self, api_obj: api.Api, gen: int) -> None:
+    def __init__(self, api_obj: api.Api, gen: int, *, plain: bool = False) -> None:
         super().__init__()
         self.api = api_obj
         self.gen = gen
+        self.plain = plain
 
     def run(self) -> None:
         try:
-            self.done.emit(self.gen, self.api.get_home(limit=10))
+            shelves = self.api.get_home(limit=15)
+        except Exception as exc:
+            self.failed.emit(self.gen, str(exc))
+            return
+        if not self.plain:
+            try:
+                entries = history_module.read_recent(_WEEK_HISTORY_LINES)
+                taste = home_feed.taste(entries)
+                arranged = home_feed.arrange(shelves, taste)
+                self.fed.emit(self.gen, {"raw": shelves, "shelves": arranged,
+                                         "entries": entries, "taste": taste})
+                shelves = arranged
+            except Exception:
+                pass        # the feed as the source sent it
+        self.done.emit(self.gen, shelves)
+
+
+class _FreshWorker(QObject):
+    """Reads the new-for-you pool from the source (home_feed.gather)."""
+
+    done = Signal(int, list)
+    failed = Signal(int, str)
+
+    def __init__(self, api_obj: api.Api, gen: int, ctx: dict, day: int) -> None:
+        super().__init__()
+        self.api = api_obj
+        self.gen = gen
+        self.ctx = ctx
+        self.day = day
+
+    def run(self) -> None:
+        try:
+            self.done.emit(self.gen, home_feed.gather(
+                self.api, self.ctx["raw"], self.ctx["entries"],
+                self.ctx["taste"], self.day))
         except Exception as exc:
             self.failed.emit(self.gen, str(exc))
 
@@ -305,6 +354,10 @@ _EXTRA_WEIGHTS = {
 }
 
 
+# Fewer items than this and a mosaic can't fill its two rows.
+_MOSAIC_MIN = 11
+
+
 def pick_pattern(title: str, items: list, index: int, seed: int) -> str:
     """Shelf → pattern. Stable names first, then content shape, then a
     seeded rotation so mixed shelves vary by day instead of by chance."""
@@ -319,7 +372,18 @@ def pick_pattern(title: str, items: list, index: int, seed: int) -> str:
     if kinds and kinds <= {"song", "video"}:
         return "tap_grid" if index == 0 else "shelf_row"
     rotation = ("mosaic", "shelf_row", "dense_grid")
-    return rotation[(seed + index) % len(rotation)]
+    pick = rotation[(seed + index) % len(rotation)]
+    if pick == "mosaic" and len(items) < _MOSAIC_MIN:
+        # a feature and a handful of tiles stop two thirds of the way
+        # across a wide page; one full row reads better
+        return "dense_grid"
+    return pick
+
+
+# Between a shelf's title and its tiles. The air between one shelf and the
+# next comes from the title (patterns.ShelfHeader's top margin), so a title
+# sits with its own shelf, not halfway between two.
+_BLOCK_GAP = 6
 
 
 # How long the personalized shelves get before the loading note turns into
@@ -361,11 +425,11 @@ class _RecoNote(QLabel):
         self._timer.stop()
         reason = (reason or "").strip().splitlines()[0:1]
         reason = reason[0][:200] if reason else "unknown error"
-        self.setText(theming.styled_case(
-            f"  failed to load recommended: {reason}"))
+        self.setText(theming.phrase(
+            "  failed to load recommended: {}", reason))
 
     def _paint_frame(self) -> None:
-        self.setText(theming.styled_case("  loading recommendations")
+        self.setText(theming.phrase("  loading recommendations")
                      .replace("  ", f"{_SPIN_FRAMES[self._frame]} ", 1))
 
     def _tick(self) -> None:
@@ -393,6 +457,7 @@ class HomeView(QWidget):
     playlist_requested = Signal(object)       # PlaylistEntry
     resume_requested = Signal()               # hero [resume]
     likes_shuffle_requested = Signal()        # hero [shuffle likes]
+    play_all_requested = Signal(list)         # a shelf's [play all]: Tracks
     status_message = Signal(str)
 
     def __init__(self, api_obj: api.Api, settings_provider=None,
@@ -410,6 +475,10 @@ class HomeView(QWidget):
         self._extras_present: dict[int, list[QWidget]] = {}
         self._charts_band = None
         self._reco_note: _RecoNote | None = None
+        # the new-for-you shelf: what the feed worker handed over, and how
+        # many times [refresh] has asked for another draw today
+        self._feed_ctx: dict | None = None
+        self._roll = 0
         self._build_ui()
 
     # ---------- layout ----------
@@ -424,9 +493,15 @@ class HomeView(QWidget):
         self.back_btn.hide()
         self.refresh_btn = BracketButton("refresh")
         self.refresh_btn.setIconKey("refresh")
-        self.refresh_btn.clicked.connect(self.reload)
+        self.refresh_btn.clicked.connect(self._on_refresh)
 
-        top = QHBoxLayout()
+        theming.say(self.refresh_btn, "refresh, and draw other new songs",
+                    setter="setToolTip")
+        self._hero = None
+        self._top_row = QWidget()
+        top = QHBoxLayout(self._top_row)
+        self._top = top
+        top.setContentsMargins(0, 0, 0, 0)
         top.addWidget(self.heading, stretch=1)
         top.addWidget(self.back_btn)
         top.addWidget(self.refresh_btn)
@@ -434,10 +509,11 @@ class HomeView(QWidget):
         self._content = QWidget()
         self._content_col = QVBoxLayout(self._content)
         self._content_col.setContentsMargins(0, 0, 0, 0)
-        self._content_col.setSpacing(12)
+        self._content_col.setSpacing(_BLOCK_GAP)
         self._make_slots()
 
         scroll = QScrollArea()
+        smooth_scroll.install(scroll)
         scroll.setWidget(self._content)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
@@ -446,31 +522,58 @@ class HomeView(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(*_scale.margins(16, 14, 16, 8))
         root.setSpacing(_scale.px(10))
-        root.addLayout(top)
+        root.addWidget(self._top_row)
         root.addWidget(scroll, stretch=1)
 
     def _make_slots(self) -> None:
-        """[hero] · shelves · extras · stretch. The hero goes in at the
-        top when built; shelves and extras each own a column, so a block
-        lands in its stratum whenever its worker answers."""
+        """[hero] · new for you · shelves · extras · stretch. The hero
+        goes in at the top when built; the others each own a column, so a
+        block lands in its stratum whenever its worker answers."""
         def slot() -> tuple[QWidget, QVBoxLayout]:
             w = QWidget()
             col = QVBoxLayout(w)
             col.setContentsMargins(0, 0, 0, 0)
-            col.setSpacing(12)
+            col.setSpacing(_BLOCK_GAP)
             w.hide()            # an empty slot must not add page spacing
             return w, col
+        self._fresh_slot, self._fresh_col = slot()
         self._shelves_slot, self._shelves_col = slot()
         self._extras_slot, self._extras_col = slot()
+        self._content_col.addWidget(self._fresh_slot)
         self._content_col.addWidget(self._shelves_slot)
         self._content_col.addWidget(self._extras_slot)
         self._content_col.addStretch(1)
 
+    def _sync_top(self) -> None:
+        """modern, with the hero up: its greeting is the page's title, so
+        the "home" row above it goes and [refresh] sits in the hero's
+        corner. Anywhere else (brutalist, plain shelves, a mood page) the
+        row stays as it was."""
+        hero = self._hero
+        merged = (hero is not None and self._mode == "home"
+                  and getattr(self._theme, "aesthetic", "") == "modern")
+        btn = self.refresh_btn
+        if merged:
+            if btn.parent() is not hero:
+                self._top.removeWidget(btn)
+                hero.set_corner(btn)
+        elif btn.parent() is not self._top_row:
+            old = btn.parent()
+            if isinstance(old, patterns.Hero):
+                old.release_corner(btn)
+            self._top.addWidget(btn)
+            btn.show()
+        self._top_row.setVisible(not merged)
+
     def _clear_content(self) -> None:
+        # [refresh] may be riding in the hero, which is about to go
+        self._hero = None
+        self._sync_top()
         self._pending_builds.clear()
         self._extras_present.clear()
         self._charts_band = None
         self._reco_note = None      # deleted with the slots below
+        self._feed_ctx = None
         while self._content_col.count():
             it = self._content_col.takeAt(0)
             w = it.widget()
@@ -492,6 +595,11 @@ class HomeView(QWidget):
         if not self._loaded:
             self.reload()
 
+    def _on_refresh(self) -> None:
+        """[refresh]: reload, and draw other songs for new-for-you."""
+        self._roll += 1
+        self.reload()
+
     def reload(self) -> None:
         self._gen += 1
         self._loaded = False
@@ -504,22 +612,23 @@ class HomeView(QWidget):
             self._build_hero()
 
         if hasattr(self.api, "supports") and not self.api.supports("home"):
-            src_name = theming.styled_case(getattr(self.api, "name", "this source"))
+            src_name = theming.phrase(getattr(self.api, "name", "this source"))
             self.heading.set_label(f"home · no shelves from {src_name}")
-            placeholder = QLabel(theming.styled_case(
+            placeholder = theming.say(
+                QLabel(),
                 "  this source has no home feed. search still works, and "
-                "you can switch sources in [source] (ctrl+7)."
-            ))
+                "you can switch sources in [source] (ctrl+7).")
             placeholder.setWordWrap(True)
             self._append(placeholder)
             self._loaded = True
             return
 
         self.heading.set_label("home · loading…")
-        self.status_message.emit(theming.styled_case("loading home…"))
+        self.status_message.emit(theming.phrase("loading home…"))
         gen = self._gen
-        self._spawn(_ShelvesWorker(self.api, gen),
-                    self._on_shelves, self._on_shelves_failed)
+        worker = _ShelvesWorker(self.api, gen, plain=plain)
+        worker.fed.connect(self._on_feed_context)
+        self._spawn(worker, self._on_shelves, self._on_shelves_failed)
         if not plain:
             self._show_reco_note(gen)
             if self.api.supports("explore"):
@@ -556,18 +665,19 @@ class HomeView(QWidget):
         except Exception:
             pass
         name = str(getattr(self.api, "account_name", "") or "").split(" ")[0]
-        greeting = f"{_greeting()}, {name}" if name else _greeting()
         hero = patterns.Hero(
-            greeting, _weekly_stats(), last_track,
+            _greeting(), _weekly_stats_parts(), last_track,
             can_resume=can_resume,
             show_likes=(getattr(self.api, "slug", "") == "ytmusic"),
-            week=week, recent=played,
+            week=week, recent=played, name=name,
         )
         hero.resume_clicked.connect(self.resume_requested.emit)
         hero.track_clicked.connect(lambda tr: self.play_now_requested.emit(tr, True))
         hero.radio_clicked.connect(self.radio_requested.emit)
         hero.likes_clicked.connect(self.likes_shuffle_requested.emit)
         self._content_col.insertWidget(0, hero)
+        self._hero = hero
+        self._sync_top()
 
     # ---------- shelves ----------
 
@@ -596,7 +706,7 @@ class HomeView(QWidget):
         plain = self._plain_mode()
         seed = self._daily_seed()
         # quick picks leads: youtube puts it a few shelves down, and it's
-        # the one people reach for.
+        # the one people reach for. (home_feed.arrange keeps it there too.)
         shelves = sorted(
             shelves,
             key=lambda s: "quick picks" not in (s.title or "").lower())
@@ -606,7 +716,7 @@ class HomeView(QWidget):
             self._queue_build(
                 lambda s=shelf, p=pattern: self._build_shelf_block(s, p, seed))
         self.status_message.emit(
-            theming.styled_case(f"home · {len(shelves)} shelves"))
+            theming.phrase("home · {} shelves", len(shelves)))
 
     def _on_shelves_failed(self, gen: int, msg: str) -> None:
         if gen != self._gen:
@@ -615,7 +725,7 @@ class HomeView(QWidget):
         if self._reco_note is not None:
             self._reco_note.set_failed(msg)
         self.heading.set_label("home · shelves failed")
-        self.status_message.emit(f"home: {msg}")
+        self.status_message.emit(theming.phrase("home: {}", msg))
 
     def _show_reco_note(self, gen: int) -> None:
         """Spinner in the shelves slot until get_home answers (the extras
@@ -643,7 +753,7 @@ class HomeView(QWidget):
             self._shelves_slot.hide()
 
     def _dim_note(self, text: str) -> None:
-        note = QLabel(theming.styled_case("  " + text))
+        note = theming.say(QLabel(), "  " + text)
         note.setWordWrap(True)
         note.setProperty("class", "dim")
         self._append(note)
@@ -671,8 +781,11 @@ class HomeView(QWidget):
             return
 
     def _build_shelf_block(self, shelf, pattern: str, seed: int) -> None:
-        label = Heading(shelf.title or "shelf")
-        label.setProperty("class", "dim")
+        tracks = [it.track for it in shelf.items if it.track is not None]
+        label = patterns.ShelfHeader(
+            shelf.title or "shelf",
+            tracks=tracks if len(tracks) >= 3 and not self._plain_mode() else None)
+        label.play_all.connect(self.play_all_requested.emit)
         self._append(label)
         w: QWidget
         if pattern == "tap_grid":
@@ -690,6 +803,95 @@ class HomeView(QWidget):
             w = patterns.shelf_row(shelf.items, self._dispatch_item)
         self._append(w)
 
+    # ---------- new for you ----------
+
+    def _on_feed_context(self, gen: int, ctx) -> None:
+        """The feed is in: today's pool from the cache, or read it now."""
+        if gen != self._gen or self._mode != "home" or not isinstance(ctx, dict):
+            return
+        self._feed_ctx = ctx
+        day = home_feed.day_number()
+        slug = str(getattr(self.api, "slug", "") or "")
+        pool = None
+        try:
+            pool = home_feed.load_pool(slug, day)
+        except Exception:
+            pass
+        if pool:
+            self._queue_build(lambda: self._build_fresh(pool))
+            return
+        # the first look of the day reads the pool from the source, a few
+        # seconds: hold the shelf's place so the page doesn't jump
+        self._hold_fresh()
+        self._spawn(_FreshWorker(self.api, gen, ctx, day),
+                    self._on_fresh_pool, self._on_fresh_failed)
+
+    def _clear_fresh(self) -> None:
+        while self._fresh_col.count():
+            w = self._fresh_col.takeAt(0).widget()
+            if w is not None:
+                w.hide()
+                w.deleteLater()
+        self._fresh_slot.hide()
+
+    def _hold_fresh(self) -> None:
+        self._clear_fresh()
+        self._fresh_col.addWidget(patterns.ShelfHeader(
+            "new for you", note="finding songs you haven't played yet…"))
+        gap = QWidget()
+        gap.setFixedHeight(patterns.TapGrid.block_height())
+        self._fresh_col.addWidget(gap)
+        self._fresh_slot.show()
+
+    def _on_fresh_failed(self, gen: int, _msg: str) -> None:
+        if gen == self._gen:
+            self._clear_fresh()
+
+    def _on_fresh_pool(self, gen: int, sources: list) -> None:
+        if not sources:
+            if gen == self._gen:
+                self._clear_fresh()
+            return
+        try:
+            home_feed.save_pool(str(getattr(self.api, "slug", "") or ""),
+                                home_feed.day_number(), sources)
+        except Exception:
+            pass
+        if gen != self._gen or self._mode != "home":
+            return
+        self._queue_build(lambda: self._build_fresh(sources))
+
+    def _build_fresh(self, sources: list) -> None:
+        """The shelf itself: a draw from the pool, songs you've never
+        played, leading the page."""
+        ctx = self._feed_ctx
+        self._clear_fresh()
+        if ctx is None or self._mode != "home":
+            return
+        from ...sources.base import ShelfItem
+        slug = str(getattr(self.api, "slug", "") or "")
+        day = home_feed.day_number()
+        seen = home_feed.load_seen(slug)
+        tracks = home_feed.pick_fresh(
+            sources, ctx["taste"], seen, seed=day * 1000 + self._roll,
+            exclude=home_feed.shown_keys(ctx["shelves"]))
+        if len(tracks) < 4:
+            return
+        try:
+            home_feed.note_seen(slug, tracks, day)
+        except Exception:
+            pass
+        items = [ShelfItem(kind="song", title=tr.title, subtitle=tr.artists,
+                           thumbnail=tr.thumbnail, track=tr) for tr in tracks]
+        header = patterns.ShelfHeader("new for you", tracks=tracks,
+                                      note=home_feed.reason_parts(sources))
+        header.play_all.connect(self.play_all_requested.emit)
+        grid = patterns.TapGrid(items)
+        grid.item_activated.connect(self._dispatch_item)
+        self._fresh_col.addWidget(header)
+        self._fresh_col.addWidget(grid)
+        self._fresh_slot.show()
+
     # ---------- extras ----------
 
     def _add_extra(self, weight: int, title: str | None, body: QWidget) -> None:
@@ -700,9 +902,7 @@ class HomeView(QWidget):
             return
         widgets: list[QWidget] = []
         if title is not None:
-            label = Heading(title)
-            label.setProperty("class", "dim")
-            widgets.append(label)
+            widgets.append(patterns.ShelfHeader(title))
         widgets.append(body)
         idx = sum(len(ws) for w, ws in self._extras_present.items()
                   if w < weight)
@@ -791,7 +991,7 @@ class HomeView(QWidget):
         col.setSpacing(6)
         for title, cats in sections:
             if len(sections) > 1:
-                sub = QLabel(theming.styled_case(str(title)))
+                sub = QLabel(theming.styled_case(str(title)))   # youtube's words
                 sub.setProperty("class", "dim")
                 col.addWidget(sub)
             chips = patterns.ChipRow(cats)
@@ -806,14 +1006,14 @@ class HomeView(QWidget):
         self._mode = "mood"
         self._clear_content()
         self.back_btn.show()
-        self.heading.set_label(f"moods · {cat.title} · loading…")
+        self.heading.set_label("moods · {} · loading…", cat.title)
         self._spawn(_MoodWorker(self.api, cat.title, cat.params, self._gen),
                     self._on_mood, self._on_mood_failed)
 
     def _on_mood(self, gen: int, title: str, playlists: list) -> None:
         if gen != self._gen or self._mode != "mood":
             return
-        self.heading.set_label(f"moods · {title}")
+        self.heading.set_label("moods · {}", title)
         if not playlists:
             self._dim_note("nothing in this category right now.")
             return
@@ -828,7 +1028,7 @@ class HomeView(QWidget):
         if gen != self._gen:
             return
         self.heading.set_label("moods · load failed")
-        self.status_message.emit(f"moods: {msg}")
+        self.status_message.emit(theming.phrase("moods: {}", msg))
 
     def _leave_mood(self) -> None:
         self.reload()
@@ -848,3 +1048,4 @@ class HomeView(QWidget):
 
     def _on_theme(self, theme) -> None:
         self._theme = theme
+        self._sync_top()

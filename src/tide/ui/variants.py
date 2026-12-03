@@ -377,7 +377,7 @@ class KnobVolume(QWidget):
         self.setFixedSize(self.SIZE + 4, self.SIZE + 4)
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("scroll / drag to adjust volume")
+        theming.say(self, "scroll / drag to adjust volume", setter="setToolTip")
         theming.manager().theme_changed.connect(self._on_theme)
 
     def _on_theme(self, theme) -> None:
@@ -852,7 +852,7 @@ class InlineNowLabel(NowPlayingLabel):
         if not self._title and not self._status:
             p.setPen(dim)
             p.drawText(rect, Qt.AlignVCenter | Qt.AlignLeft,
-                       theming.styled_case("nothing playing", self._theme))
+                       theming.phrase("nothing playing", theme=self._theme))
             return
         primary, _ = self._lines()
         font = self._role_font("title")
@@ -876,7 +876,7 @@ class CenteredNowLabel(NowPlayingLabel):
         if not self._title and not self._status:
             p.setPen(dim)
             p.drawText(rect, Qt.AlignCenter,
-                       theming.styled_case("nothing playing", self._theme))
+                       theming.phrase("nothing playing", theme=self._theme))
             return
         # line1 (default title) · line2 (default artist · album)
         line1, line2 = self._lines()
@@ -932,7 +932,7 @@ class HeadlineNowLabel(NowPlayingLabel):
         if not self._title and not self._status:
             p.setPen(dim)
             p.drawText(rect, Qt.AlignVCenter | Qt.AlignLeft,
-                       theming.styled_case("nothing playing", self._theme))
+                       theming.phrase("nothing playing", theme=self._theme))
             return
 
         title_font = self._title_font()

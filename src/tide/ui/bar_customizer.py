@@ -191,7 +191,7 @@ class LongPress(QObject):
     def _context_menu(self, global_pos: QPoint) -> None:
         menu = QMenu(self._host)
         menu.setAttribute(Qt.WA_DeleteOnClose, True)
-        act = menu.addAction(theming.styled_case("customize bar…"))
+        act = menu.addAction(theming.phrase("customize bar…"))
         act.triggered.connect(lambda: self.triggered.emit(global_pos))
         # popup(), never exec(): no nested loop inside the event filter.
         menu.popup(global_pos)
@@ -414,28 +414,31 @@ class _ControlRow(QWidget):
         self.handle = QLabel("⠿")
         self.handle.setProperty("class", "dim")
         self.handle.setCursor(Qt.OpenHandCursor)
-        self.handle.setToolTip(theming.styled_case("drag to reorder"))
+        theming.say(self.handle, "drag to reorder", setter="setToolTip")
         row.addWidget(self.handle)
         if item == bar_config.GAP:
-            gap = QLabel(theming.styled_case(bar_config.LABELS[item]))
+            gap = theming.say(QLabel(), bar_config.LABELS[item])
             gap.setProperty("class", "dim")
-            gap.setToolTip(theming.styled_case(
-                "everything after this line sits at the right end of the bar"))
+            theming.say(
+                gap,
+                "everything after this line sits at the right end of the bar",
+                setter="setToolTip")
             row.addWidget(gap, stretch=1)
             self.check = None
             self.sizes = None
             return
-        self.check = QCheckBox(theming.styled_case(bar_config.LABELS[item]))
+        self.check = theming.say(QCheckBox(), bar_config.LABELS[item])
         self.check.setChecked(shown)
         if item in bar_config.ALWAYS_SHOWN:
             self.check.setEnabled(False)
-            self.check.setToolTip(theming.styled_case(
-                "play stays — a bar you can't play from isn't a bar"))
+            theming.say(self.check,
+                        "play stays — a bar you can't play from isn't a bar",
+                        setter="setToolTip")
         row.addWidget(self.check, stretch=1)
         # Capitals: a lowercase l in a mono face reads as a 1.
         self.sizes = Segmented([(s, s.upper()) for s in bar_config.SIZES], size,
                                compact=True)
-        self.sizes.setToolTip(theming.styled_case("size"))
+        theming.say(self.sizes, "size", setter="setToolTip")
         row.addWidget(self.sizes)
 
 
@@ -520,8 +523,8 @@ class BarEditor(QWidget):
         col = QVBoxLayout(page)
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(4)
-        hint = QLabel(theming.styled_case(
-            "tick what shows · drag ⠿ to reorder · S / M / L to size"))
+        hint = theming.say(
+            QLabel(), "tick what shows · drag ⠿ to reorder · S / M / L to size")
         hint.setProperty("class", "dim")
         hint.setWordWrap(True)
         col.addWidget(hint)
@@ -539,13 +542,14 @@ class BarEditor(QWidget):
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(2)
         head = QHBoxLayout()
-        title = QLabel(theming.styled_case(
-            "line 1 · the big one" if which == "line1" else "line 2 · the small one"))
+        title = theming.say(
+            QLabel(),
+            "line 1 · the big one" if which == "line1" else "line 2 · the small one")
         head.addWidget(title)
         head.addStretch(1)
-        own = BracketButton(theming.styled_case("style's own"))
-        own.setToolTip(theming.styled_case(
-            "follow the label style's own fields (strip builder → label)"))
+        own = BracketButton("style's own")
+        theming.say(own, "follow the label style's own fields "
+                    "(strip builder → label)", setter="setToolTip")
         own.clicked.connect(lambda: self._commit(
             bar_config.with_change(self._cfg, **{which: None})))
         head.addWidget(own)
@@ -561,8 +565,8 @@ class BarEditor(QWidget):
         col = QVBoxLayout(page)
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(8)
-        hint = QLabel(theming.styled_case(
-            "click a chip to show it · drag to reorder"))
+        hint = theming.say(QLabel(),
+                           "click a chip to show it · drag to reorder")
         hint.setProperty("class", "dim")
         hint.setWordWrap(True)
         col.addWidget(hint)
@@ -571,7 +575,7 @@ class BarEditor(QWidget):
         col.addWidget(box1)
         col.addWidget(box2)
         nxt = QHBoxLayout()
-        nxt.addWidget(QLabel(theming.styled_case("next:")))
+        nxt.addWidget(theming.say(QLabel(), "next:"))
         self.next_picker = Segmented(
             [(m, bar_config.CHOICE_LABELS["next"][m].split(" (")[0])
              for m in bar_config.NEXT_MODES], self._cfg["next"], compact=True)
@@ -592,7 +596,7 @@ class BarEditor(QWidget):
         for key, title in (("art", "art"), ("time", "time"),
                            ("density", "density"), ("waveform", "waveform")):
             row = QHBoxLayout()
-            lbl = QLabel(theming.styled_case(title))
+            lbl = theming.say(QLabel(), title)
             lbl.setMinimumWidth(64)
             row.addWidget(lbl)
             labels = bar_config.CHOICE_LABELS[key]
@@ -603,16 +607,16 @@ class BarEditor(QWidget):
             row.addWidget(seg, stretch=1)
             col.addLayout(row)
         styles = QHBoxLayout()
-        blurb = QLabel(theming.styled_case(
-            "progress, volume, art, buttons and label styles:"))
+        blurb = theming.say(
+            QLabel(), "progress, volume, art, buttons and label styles:")
         blurb.setProperty("class", "dim")
         blurb.setWordWrap(True)
         styles.addWidget(blurb, stretch=1)
-        self.styles_btn = BracketButton(theming.styled_case("styles  →"))
+        self.styles_btn = BracketButton("styles  →")
         self.styles_btn.clicked.connect(self.styles_requested.emit)
         styles.addWidget(self.styles_btn)
         col.addLayout(styles)
-        self.reset_btn = BracketButton(theming.styled_case("reset the whole bar"))
+        self.reset_btn = BracketButton("reset the whole bar")
         self.reset_btn.clicked.connect(
             lambda: self._commit(bar_config.defaults()))
         col.addWidget(self.reset_btn, alignment=Qt.AlignLeft)
@@ -669,7 +673,7 @@ class BarEditor(QWidget):
             chips.clear()
             order, active = self._line_order(which)
             for f in order:
-                chip = BracketButton(theming.styled_case(bar_config.FIELD_LABELS[f]))
+                chip = BracketButton(bar_config.FIELD_LABELS[f])
                 chip.setActiveState(f in active)
                 chip.setCursor(Qt.PointingHandCursor)
                 chip.clicked.connect(
@@ -717,9 +721,9 @@ class BarCustomizerPopover(QFrame):
         self._theme = theming.manager().current_effective()
         theming.manager().theme_changed.connect(self._on_theme)
 
-        title = QLabel(theming.styled_case("customize bar"))
+        title = theming.say(QLabel(), "customize bar")
         title.setStyleSheet("font-weight: 600;")
-        self.settings_btn = BracketButton(theming.styled_case("all settings"))
+        self.settings_btn = BracketButton("all settings")
         self.settings_btn.setSizeFactor(0.85)
         self.settings_btn.clicked.connect(self._to_settings)
         head = QHBoxLayout()

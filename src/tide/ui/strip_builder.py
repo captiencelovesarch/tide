@@ -90,7 +90,7 @@ class StripBuilder(QDialog):
     def __init__(self, overrides: dict[str, str] | None = None,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("tide — strip builder")
+        self.setWindowTitle(theming.phrase("tide — strip builder"))
         self.setModal(True)
         self.setMinimumWidth(scale.px(520))
 
@@ -126,7 +126,8 @@ class StripBuilder(QDialog):
     def _build_ui(self) -> None:
         heading = Heading("build your player bar", 34)
         heading.setProperty("class", "dim")
-        blurb = QLabel(
+        blurb = theming.say(
+            QLabel(),
             "one variant per slot. the miniature below is built from the "
             "real widgets — what you see is what the bar becomes. nothing "
             "changes until you accept; cancel walks away clean."
@@ -142,17 +143,17 @@ class StripBuilder(QDialog):
             combo.currentIndexChanged.connect(
                 lambda _i=0, s=slot: self._on_slot_changed(s))
             self.pickers[slot] = combo
-            form.addRow(f"{SLOT_LABELS[slot]}:", combo)
+            form.addRow(theming.say(QLabel(), f"{SLOT_LABELS[slot]}:"), combo)
 
         preview_heading = Heading("preview", 34)
         preview_heading.setProperty("class", "dim")
         self._preview_area = QVBoxLayout()
 
-        self.reset_btn = QPushButton("reset to theme defaults")
+        self.reset_btn = theming.say(QPushButton(), "reset to theme defaults")
         self.reset_btn.clicked.connect(self._on_reset)
-        self.cancel_btn = QPushButton("cancel")
+        self.cancel_btn = theming.say(QPushButton(), "cancel")
         self.cancel_btn.clicked.connect(self.reject)
-        self.accept_btn = QPushButton("use this bar")
+        self.accept_btn = theming.say(QPushButton(), "use this bar")
         self.accept_btn.setDefault(True)
         self.accept_btn.clicked.connect(self._on_accept)
         btn_row = QHBoxLayout()

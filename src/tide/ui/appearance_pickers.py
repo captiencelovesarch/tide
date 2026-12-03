@@ -81,7 +81,7 @@ class _SetRow(QPushButton):
             radius = float(theming.effective_radius_px(theme)) if theme else 0.0
             p.drawRoundedRect(QRectF(self.rect()), radius, radius)
         p.setPen(QColor(accent if self.isChecked() else fg))
-        label = theming.styled_case(self.set_name)
+        label = theming.phrase(self.set_name)
         p.drawText(self.rect().adjusted(10, 0, 0, 0),
                    Qt.AlignVCenter | Qt.AlignLeft, label)
         px = 18
@@ -109,7 +109,7 @@ class IconSetPicker(QWidget):
         self.rows: dict[str, _SetRow] = {}
         for name in icon_sets.SETS:
             row = _SetRow(name)
-            row.setToolTip(icon_sets.LABELS[name])
+            theming.say(row, icon_sets.LABELS[name], setter="setToolTip")
             row.clicked.connect(lambda _=False, n=name: self._pick(n))
             self.rows[name] = row
             col.addWidget(row)
@@ -174,7 +174,7 @@ class FontBrowser(QFrame):
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self._sample_text = sample
         self.search = QLineEdit()
-        self.search.setPlaceholderText(theming.styled_case("search fonts"))
+        theming.say(self.search, "search fonts", setter="setPlaceholderText")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._filter)
         self.list = QListWidget()
@@ -186,11 +186,12 @@ class FontBrowser(QFrame):
         self.sample = QLabel(sample)
         self.sample.setWordWrap(True)
         self.sample.setMinimumHeight(48)
-        theme_item = QListWidgetItem(theming.styled_case("from theme"))
+        theme_item = QListWidgetItem(theming.phrase("from theme"))
         theme_item.setData(Qt.UserRole, "")
         self.list.addItem(theme_item)
         for fam in font_families():
-            label = f"{fam}  ·  bundled" if fam in typefaces.BUNDLED else fam
+            label = (theming.phrase("{}  ·  bundled", fam)
+                     if fam in typefaces.BUNDLED else fam)
             it = QListWidgetItem(label)
             it.setData(Qt.UserRole, fam)
             f = QFont(fam)
@@ -277,13 +278,19 @@ class FamilyButton(QPushButton):
         self._family = ""
         self.clicked.connect(self._open)
         self.set_family(family)
+        # a bound method: the connection dies with the button
+        theming.manager().theme_changed.connect(self._recase)
+
+    def _recase(self, _theme=None) -> None:
+        if not self._family:
+            self.setText(theming.phrase("from theme"))
 
     def family(self) -> str:
         return self._family
 
     def set_family(self, family: str) -> None:
         self._family = (family or "").strip()
-        self.setText(self._family or theming.styled_case("from theme"))
+        self.setText(self._family or theming.phrase("from theme"))
         if self._family:
             self.setStyleSheet(f'font-family: "{self._family}";')
         else:
@@ -321,9 +328,11 @@ class TypeRolesEditor(QWidget):
         self._ui_family = ""
 
         self.pairing = QComboBox()
-        self.pairing.addItem(theming.styled_case("custom"), "")
+        # (combo, row, words) for the rows a text-case change re-says
+        self._said_rows: list[tuple[QComboBox, int, str]] = []
+        self._add_said(self.pairing, "custom", "")
         for slug, label, _spec in typefaces.pairings_for(self._personality):
-            self.pairing.addItem(theming.styled_case(label), slug)
+            self._add_said(self.pairing, label, slug)
         self.pairing.activated.connect(self._on_pairing)
 
         grid = QGridLayout()
@@ -331,15 +340,16 @@ class TypeRolesEditor(QWidget):
         grid.setVerticalSpacing(4)
         for c, head in enumerate(("", "face", "weight", "size", "tracking")):
             if head:
-                h = QLabel(theming.styled_case(head))
+                h = theming.say(QLabel(), head)
                 h.setProperty("class", "dim")
                 grid.addWidget(h, 0, c)
         self.rows: dict[str, dict[str, QWidget]] = {}
         for r, role in enumerate(typefaces.ROLES, start=1):
-            grid.addWidget(QLabel(theming.styled_case(typefaces.ROLE_LABELS[role])), r, 0)
+            grid.addWidget(
+                theming.say(QLabel(), typefaces.ROLE_LABELS[role]), r, 0)
             widgets: dict[str, QWidget] = {}
             if role == "ui":
-                same = QLabel(theming.styled_case("the font row above"))
+                same = theming.say(QLabel(), "the font row above")
                 same.setProperty("class", "dim")
                 same.setWordWrap(True)      # the settings page can be narrow
                 grid.addWidget(same, r, 1)
@@ -353,7 +363,7 @@ class TypeRolesEditor(QWidget):
                 QComboBox.AdjustToMinimumContentsLengthWithIcon)
             weight.setMinimumContentsLength(6)
             for w, label in typefaces.WEIGHTS:
-                weight.addItem(theming.styled_case(label), w)
+                self._add_said(weight, label, w)
             weight.currentIndexChanged.connect(lambda _i, ro=role: self._edit(ro))
             widgets["weight"] = weight
             grid.addWidget(weight, r, 2)
@@ -368,7 +378,8 @@ class TypeRolesEditor(QWidget):
             spacing = QSpinBox()
             spacing.setRange(*typefaces.SPACING_RANGE)
             spacing.setSuffix("%")
-            spacing.setToolTip(theming.styled_case("letter spacing, added to normal"))
+            theming.say(spacing, "letter spacing, added to normal",
+                        setter="setToolTip")
             spacing.valueChanged.connect(lambda _v, ro=role: self._edit(ro))
             widgets["spacing"] = spacing
             grid.addWidget(spacing, r, 4)
@@ -381,7 +392,7 @@ class TypeRolesEditor(QWidget):
         sample_row.addWidget(self.sample_numbers)
 
         pair_row = QHBoxLayout()
-        pair_row.addWidget(QLabel(theming.styled_case("pairing")))
+        pair_row.addWidget(theming.say(QLabel(), "pairing"))
         pair_row.addWidget(self.pairing, stretch=1)
 
         col = QVBoxLayout(self)
@@ -391,6 +402,17 @@ class TypeRolesEditor(QWidget):
         col.addLayout(grid)
         col.addLayout(sample_row)
         self._load()
+        theming.manager().theme_changed.connect(self._recase)
+
+    def _add_said(self, combo: QComboBox, words: str, data) -> None:
+        combo.addItem(theming.phrase(words), data)
+        self._said_rows.append((combo, combo.count() - 1, words))
+
+    def _recase(self, _theme=None) -> None:
+        for combo, row, words in self._said_rows:
+            now = theming.phrase(words)
+            if combo.itemText(row) != now:
+                combo.setItemText(row, now)
 
     # -- contract ----------------------------------------------------------
 

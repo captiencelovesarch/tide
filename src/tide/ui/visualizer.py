@@ -753,8 +753,10 @@ class VisualizerView(QWidget):
         self._heading = Heading("visualizer")
         self._heading.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self._style_btn = BracketButton("style")
-        self._style_btn.setToolTip("layout, tiles, look and audio source. "
-                                   "hover a tile and hit [edit] for its own knobs")
+        theming.say(self._style_btn,
+                    "layout, tiles, look and audio source. "
+                    "hover a tile and hit [edit] for its own knobs",
+                    setter="setToolTip")
         self._style_btn.clicked.connect(self._open_style_menu)
         self._fullscreen_btn = BracketButton("fullscreen")
         self._fullscreen_btn.clicked.connect(self._toggle_fullscreen)
@@ -869,14 +871,14 @@ class VisualizerView(QWidget):
         group = QActionGroup(sub)
         group.setExclusive(True)
         for value, label in rows:
-            a = QAction(theming.styled_case(str(label)), sub, checkable=True)
+            a = QAction(theming.phrase(str(label)), sub, checkable=True)
             a.setChecked(value == current)
             a.triggered.connect(lambda _=False, v=value: self._set_setting(name, v))
             group.addAction(a)
             sub.addAction(a)
 
     def _toggle(self, menu: QMenu, label: str, name: str) -> None:
-        a = QAction(theming.styled_case(label), menu, checkable=True)
+        a = QAction(theming.phrase(label), menu, checkable=True)
         a.setChecked(bool(getattr(self._settings(), name)))
         a.toggled.connect(lambda on: self._set_setting(name, bool(on)))
         menu.addAction(a)
@@ -890,7 +892,7 @@ class VisualizerView(QWidget):
             if desc is None or not isinstance(desc.choices, tuple):
                 continue
             label = desc.label.split("· ", 1)[-1]
-            sub = menu.addMenu(theming.styled_case(label))
+            sub = menu.addMenu(theming.phrase(label))
             self._radio(sub, desc.choices, getattr(s, key), key)
 
     def _plugin_knob_menu(self, menu: QMenu, entry) -> None:
@@ -901,11 +903,11 @@ class VisualizerView(QWidget):
                 continue
             if not isinstance(desc.choices, tuple):
                 continue
-            sub = menu.addMenu(theming.styled_case(desc.label))
+            sub = menu.addMenu(theming.phrase(desc.label))
             group = QActionGroup(sub)
             group.setExclusive(True)
             for value, label in desc.choices:
-                a = QAction(theming.styled_case(str(label)), sub, checkable=True)
+                a = QAction(theming.phrase(str(label)), sub, checkable=True)
                 a.setChecked(value == entry.settings[key])
                 a.triggered.connect(lambda _=False, k=key, v=value: self._set_plugin_knob(entry, k, v))
                 group.addAction(a)
@@ -923,7 +925,7 @@ class VisualizerView(QWidget):
         from .vis_play import SLOT_KEYS, plugin_tile, tile_kinds
         s = self._settings()
         key = SLOT_KEYS[slot]
-        kmenu = menu.addMenu(theming.styled_case("show"))
+        kmenu = menu.addMenu(theming.phrase("show"))
         # only what tide can show now: a store tile needs its plugin
         self._radio(kmenu, tile_kinds(), getattr(s, key), key)
         tile = self._grid.tiles[slot] if slot < len(self._grid.tiles) else None
@@ -936,7 +938,7 @@ class VisualizerView(QWidget):
                 self._plugin_knob_menu(menu, entry)
             extra = getattr(tile, "menu_actions", None)
             for label, fn in (extra() if callable(extra) else ()):
-                a = QAction(theming.styled_case(label), menu)
+                a = QAction(theming.phrase(label), menu)
                 a.triggered.connect(lambda _=False, f=fn: f())
                 menu.addAction(a)
             return
@@ -958,14 +960,14 @@ class VisualizerView(QWidget):
         menu = QMenu(self)
         menu.setAttribute(Qt.WA_DeleteOnClose)
 
-        lmenu = menu.addMenu(theming.styled_case("layout"))
+        lmenu = menu.addMenu(theming.phrase("layout"))
         self._radio(lmenu, LAYOUT_LABELS, s.visualizer_layout, "visualizer_layout")
-        tmenu = menu.addMenu(theming.styled_case("tiles"))
+        tmenu = menu.addMenu(theming.phrase("tiles"))
         layout = s.visualizer_layout if s.visualizer_layout in LAYOUTS else "stack"
         for slot, name in enumerate(SLOT_NAMES[layout]):
-            self._slot_menu(tmenu.addMenu(theming.styled_case(name)), slot)
+            self._slot_menu(tmenu.addMenu(theming.phrase(name)), slot)
         menu.addSeparator()
-        look = menu.addMenu(theming.styled_case("look"))
+        look = menu.addMenu(theming.phrase("look"))
         self._radio(look, (("auto", "auto"), ("blocks", "blocks"), ("glow", "glow")),
                     s.visualizer_look, "visualizer_look")
         self._knob_menu(menu, ("visualizer_flash",))
@@ -978,10 +980,10 @@ class VisualizerView(QWidget):
         menu.addSeparator()
 
         # Audio device submenu
-        amenu = menu.addMenu(theming.styled_case("audio source"))
+        amenu = menu.addMenu(theming.phrase("audio source"))
         a_group = QActionGroup(amenu)
         a_group.setExclusive(True)
-        a_auto = QAction("auto (tide's audio only)", amenu, checkable=True)
+        a_auto = QAction(theming.phrase("auto (tide's audio only)"), amenu, checkable=True)
         a_auto.setChecked(self._audio_source_override is None)
         a_auto.triggered.connect(lambda: self._set_audio_source(None))
         a_group.addAction(a_auto)
@@ -996,7 +998,7 @@ class VisualizerView(QWidget):
                 a_group.addAction(a)
                 amenu.addAction(a)
         else:
-            a = QAction(audio_capture.NO_SOURCES_TEXT, amenu)
+            a = QAction(theming.phrase(audio_capture.NO_SOURCES_TEXT), amenu)
             a.setEnabled(False)
             amenu.addAction(a)
         return menu
@@ -1011,7 +1013,7 @@ class VisualizerView(QWidget):
         from .vis_play import LAYOUT_LABELS
         self._slot_menu(menu, slot)
         menu.addSeparator()
-        lmenu = menu.addMenu(theming.styled_case("layout"))
+        lmenu = menu.addMenu(theming.phrase("layout"))
         self._radio(lmenu, LAYOUT_LABELS, self._settings().visualizer_layout,
                     "visualizer_layout")
 
@@ -1108,9 +1110,9 @@ class VisualizerView(QWidget):
         if quiet:
             return
         if ok:
-            self.status_message.emit(theming.styled_case(f"visualizer · capturing from {self._feed.device}"))
+            self.status_message.emit(theming.phrase("visualizer · capturing from {}", self._feed.device))
         else:
-            self.status_message.emit(theming.styled_case("visualizer · no audio device"))
+            self.status_message.emit(theming.phrase("visualizer · no audio device"))
 
     def _check_capture(self) -> None:
         """the watchdog (1 Hz while on screen and playing). the shared
@@ -1209,4 +1211,4 @@ class VisualizerView(QWidget):
             self.engine.update_pulse(level)
 
     def _on_error(self, msg: str) -> None:
-        self.status_message.emit(f"visualizer: {msg}")
+        self.status_message.emit(theming.phrase("visualizer: {}", msg))

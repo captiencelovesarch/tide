@@ -26,6 +26,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QFrame, QWidget
 
+from .. import theming
 from .widgets import BracketButton
 
 # The speed law lives in speed_law.py so the player/router can share it
@@ -59,7 +60,7 @@ class SpeedButton(BracketButton):
         self._popover: QFrame | None = None
         self._backend_supported: bool = True
         self.clicked.connect(self._open_popover)
-        self.setToolTip(_TIP_NORMAL)
+        theming.say(self, _TIP_NORMAL, setter="setToolTip")
 
     def speed(self) -> float:
         return self._speed
@@ -97,7 +98,8 @@ class SpeedButton(BracketButton):
             return
         self._backend_supported = supported
         self.setEnabled(supported)
-        self.setToolTip(_TIP_NORMAL if supported else _TIP_UNSUPPORTED)
+        theming.say(self, _TIP_NORMAL if supported else _TIP_UNSUPPORTED,
+                    setter="setToolTip")
         if not supported and self._popover is not None \
                 and self._popover.isVisible():
             self._popover.hide()

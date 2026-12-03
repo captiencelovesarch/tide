@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from .. import theming
 from . import scale
 
 
@@ -36,17 +37,17 @@ class SleepTimerDialog(QDialog):
 
     def __init__(self, default_minutes: int = 30, active_mode: "SleepMode | None" = None, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("tide — sleep timer")
+        theming.say(self, "tide — sleep timer", setter="setWindowTitle")
         self.setModal(True)
         self.setMinimumWidth(scale.px(380))
 
-        heading = QLabel("pause playback after…")
+        heading = theming.say(QLabel(), "pause playback after…")
         heading.setProperty("class", "dim")
 
         self.mode_group = QButtonGroup(self)
-        self.rb_minutes = QRadioButton("in")
-        self.rb_song    = QRadioButton("after current song")
-        self.rb_queue   = QRadioButton("after current queue")
+        self.rb_minutes = theming.say(QRadioButton(), "in")
+        self.rb_song    = theming.say(QRadioButton(), "after current song")
+        self.rb_queue   = theming.say(QRadioButton(), "after current queue")
         for i, rb in enumerate((self.rb_minutes, self.rb_song, self.rb_queue)):
             self.mode_group.addButton(rb, i)
 
@@ -77,12 +78,12 @@ class SleepTimerDialog(QDialog):
         else:
             self.rb_minutes.setChecked(True)
 
-        self.start_btn = QPushButton("start")
+        self.start_btn = theming.say(QPushButton(), "start")
         self.start_btn.setDefault(True)
         self.start_btn.clicked.connect(self._on_start)
-        self.cancel_btn = QPushButton("cancel timer")
+        self.cancel_btn = theming.say(QPushButton(), "cancel timer")
         self.cancel_btn.clicked.connect(self._on_cancel)
-        self.close_btn = QPushButton("close")
+        self.close_btn = theming.say(QPushButton(), "close")
         self.close_btn.clicked.connect(self.reject)
 
         btn_row = QHBoxLayout()

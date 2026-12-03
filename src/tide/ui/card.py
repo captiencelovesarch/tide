@@ -35,6 +35,11 @@ def _qcolor(theme, key: str, default: str) -> QColor:
     return QColor(theme.token(key, default))
 
 
+# What a card's subtitle reads when it has nothing but the kind of thing.
+KIND_WORDS = frozenset({"artist", "album", "playlist", "song", "video",
+                        "single", "ep", "auto playlist", "mix"})
+
+
 class Card(QWidget):
     clicked = Signal(object)        # the payload supplied at construction
 
@@ -74,6 +79,11 @@ class Card(QWidget):
         # Driven by motion.value_lerp so OFF snaps and the springy profile
         # overshoots; brutalist keeps its instant accent halo.
         self._hover_t = 0.0
+        # the two text lines as last cased and elided, with what they were
+        # cut for: eliding both on every paint was a fifth of a scroll frame
+        self._lines: tuple | None = None
+        # the card at rest, drawn once and blitted (see _resting_face)
+        self._face: tuple | None = None
         self._theme = theming.manager().current_effective()
         self._refresh_scaled_sizes()
         theming.manager().theme_changed.connect(self._on_theme)
@@ -115,8 +125,87 @@ class Card(QWidget):
         # thumb = width - 2·margin; height = thumb + text + 2·margin
         return int(width) + self.TEXT_HEIGHT
 
+    def changeEvent(self, ev) -> None:  # noqa: N802
+        if ev.type() == ev.Type.FontChange:
+            self._lines = None
+            self._face = None
+        super().changeEvent(ev)
+
+    def _text_lines(self, fm: QFontMetrics, theme) -> tuple[str, str]:
+        key = (self.THUMB, id(theme))
+        hit = self._lines
+        if hit is not None and hit[0] == key:
+            return hit[1], hit[2]
+        title = fm.elidedText(theming.styled_case(self._title, theme),
+                              Qt.ElideRight, self.THUMB)
+        # a subtitle that only says what the thing is ("artist") is tide's
+        # word, not someone's name: it takes the case tide's words take
+        sub = (theming.phrase(self._subtitle, theme=theme)
+               if self._subtitle in KIND_WORDS
+               else theming.styled_case(self._subtitle, theme))
+        sub = fm.elidedText(sub, Qt.ElideRight, self.THUMB)
+        self._lines = (key, title, sub)
+        return title, sub
+
+    def _face_allowed(self) -> bool:
+        """Whether the card may be drawn from a kept picture of itself.
+        Only on a see-through window: text there is drawn with plain
+        (grey) smoothing, which is what a picture with an alpha channel
+        gets too. On an opaque window the text may be drawn per colour
+        stripe, and a kept picture would look softer than its neighbours."""
+        return self.window().testAttribute(Qt.WA_TranslucentBackground)
+
+    def _resting_face(self, p: QPainter, theme, fg: QColor, dim: QColor,
+                      radius: int, thumb_rect: QRect) -> QPixmap | None:
+        """The card as it looks with no pointer on it (cover, title,
+        subtitle), as one pixmap. A page of cards scrolling repaints every
+        card on every frame, and none of them changed: this makes each of
+        those paints a single blit. Redrawn when the size, theme, cover or
+        either line's ink changes. None while the cover isn't in yet."""
+        dpr = self.devicePixelRatioF()
+        if self._circular or radius > 0:
+            art = art_cache.cache().rounded(
+                self._thumb_url or "", self.THUMB, self.THUMB, dpr,
+                -1.0 if self._circular else float(radius))
+        else:
+            art = art_cache.cache().scaled(
+                self._thumb_url or "", self.THUMB, self.THUMB, dpr)
+        if art is None:
+            return None
+        fm = QFontMetrics(self.font())
+        title, sub = self._text_lines(fm, theme)
+        flags = Qt.AlignVCenter | Qt.AlignLeft
+        title_y = thumb_rect.bottom() + 6
+        title_rect = QRect(self.MARGIN, title_y, self.THUMB, fm.height())
+        sub_rect = QRect(self.MARGIN, title_y + fm.height(), self.THUMB, fm.height())
+        title_ink = legibility.text_ink(p, fg, title_rect, flags, title)
+        sub_ink = legibility.text_ink(p, dim, sub_rect, flags, sub)
+        key = (self.width(), self.height(), int(round(dpr * 100)), id(theme),
+               title_ink.rgba(), sub_ink.rgba(), art.cacheKey())
+        hit = self._face
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        face = QPixmap(max(1, round(self.width() * dpr)),
+                       max(1, round(self.height() * dpr)))
+        face.setDevicePixelRatio(dpr)
+        face.fill(Qt.transparent)
+        fp = QPainter(face)
+        fp.setRenderHint(QPainter.Antialiasing, True)
+        fp.setRenderHint(QPainter.TextAntialiasing, True)
+        fp.setFont(self.font())
+        fp.drawPixmap(thumb_rect, art)
+        fp.setPen(title_ink)
+        fp.drawText(title_rect, flags, title)
+        fp.setPen(sub_ink)
+        fp.drawText(sub_rect, flags, sub)
+        fp.end()
+        self._face = (key, face)
+        return face
+
     def _on_theme(self, theme) -> None:
         self._theme = theme
+        self._lines = None
+        self._face = None
         new_thumb = self.THUMB
         self._refresh_scaled_sizes()
         if new_thumb != self.THUMB:
@@ -152,6 +241,10 @@ class Card(QWidget):
         return type(p).__name__ == "Track"
 
     def _set_hover(self, on: bool) -> None:
+        if on:
+            from . import smooth_scroll
+            if smooth_scroll.gliding():
+                return      # the page is sliding past; see smooth_scroll
         target = 1.0 if on else 0.0
         if getattr(self._theme, "aesthetic", "") != "modern":
             self._hover_t = target
@@ -185,6 +278,12 @@ class Card(QWidget):
         hovered = self.underMouse()
         t = self._hover_t if modern else 0.0
 
+        if t <= 0.0 and not (hovered and not modern) and self._face_allowed():
+            face = self._resting_face(p, theme, fg, dim, radius, thumb_rect)
+            if face is not None:
+                p.drawPixmap(0, 0, face)
+                return
+
         # Hover. modern: a surface fades in behind the whole card and the
         # art lifts. brutalist: the one-pixel accent halo it has always
         # drawn around the thumbnail, on and off.
@@ -203,17 +302,29 @@ class Card(QWidget):
         if t > 0.0:
             grow = art_rect.width() * 0.03 * t
             art_rect = art_rect.adjusted(-grow / 2, -grow / 2, grow / 2, grow / 2)
+
+        # At rest (every tile but the one under the pointer) the cover is
+        # one blit of a copy whose corners are already cut.
+        dpr = self.devicePixelRatioF()
+        resting = None
+        if t <= 0.0 and (self._circular or radius > 0):
+            resting = art_cache.cache().rounded(
+                self._thumb_url or "", self.THUMB, self.THUMB, dpr,
+                -1.0 if self._circular else float(radius))
         clip = QPainterPath()
-        if self._circular:
-            clip.addEllipse(art_rect)
-        else:
-            clip.addRoundedRect(art_rect, radius, radius)
+        if resting is None:
+            if self._circular:
+                clip.addEllipse(art_rect)
+            else:
+                clip.addRoundedRect(art_rect, radius, radius)
 
         # Scaled once at rest size: the hover lift redraws it a few percent
         # larger every frame, which smooth pixmap drawing covers.
-        pix = art_cache.cache().scaled(
-            self._thumb_url or "", self.THUMB, self.THUMB, self.devicePixelRatioF())
-        if pix is None:
+        pix = resting if resting is not None else art_cache.cache().scaled(
+            self._thumb_url or "", self.THUMB, self.THUMB, dpr)
+        if resting is not None:
+            p.drawPixmap(thumb_rect, resting)
+        elif pix is None:
             if modern:
                 p.setPen(Qt.NoPen)
                 p.setBrush(_qcolor(theme, "surface_1", "#0dffffff"))
@@ -242,16 +353,13 @@ class Card(QWidget):
         fm = QFontMetrics(self.font())
         title_y = thumb_rect.bottom() + 6
         title_rect = QRect(self.MARGIN, title_y, self.THUMB, fm.height())
-        title = theming.styled_case(self._title, theme)
-        title = fm.elidedText(title, Qt.ElideRight, self.THUMB)
+        title, sub = self._text_lines(fm, theme)
         flags = Qt.AlignVCenter | Qt.AlignLeft
         p.setPen(legibility.text_ink(p, fg, title_rect, flags, title))
         p.drawText(title_rect, flags, title)
 
         # Subtitle (one line, elided, dim).
         sub_rect = QRect(self.MARGIN, title_y + fm.height(), self.THUMB, fm.height())
-        sub = theming.styled_case(self._subtitle, theme)
-        sub = fm.elidedText(sub, Qt.ElideRight, self.THUMB)
         p.setPen(legibility.text_ink(p, dim, sub_rect, flags, sub))
         p.drawText(sub_rect, flags, sub)
 

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 import tomllib
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
@@ -1136,6 +1137,183 @@ def _to_zalgo(s: str, intensity: int = 2) -> str:
     return "".join(out)
 
 
+def case_mode(theme: "Theme | None" = None, *,
+              allow_override: bool = True) -> str:
+    """The text case in force: the user's override, else the theme's
+    typography.case, else "lower"."""
+    case = _CASE_OVERRIDE if allow_override else ""
+    if not case:
+        t = theme if theme is not None else manager().current()
+        case = "lower"
+        if t is not None:
+            case = str(t.t("typography", "case", "lower"))
+    return case
+
+
+# ---------- tide's own words ----------
+#
+# tide's own text is written lowercase in the source, which is how the
+# lowercase themes show it. Under "normal" (as written, in settings) that
+# used to come out lowercase too: "good to see you", "new for you", next to
+# song titles in their proper capitals. ``phrase`` is styled_case for those
+# words: every other mode treats them like any text, and "normal" gives
+# them sentence case and the capitals names need. Text that isn't tide's
+# (a title, an artist, your name) keeps going through styled_case, which
+# leaves it exactly as written.
+
+# Names, as their owners write them. Matched as whole words, lowercase.
+_NAMES = {
+    "youtube music": "YouTube Music", "youtube": "YouTube",
+    "google": "Google", "discord": "Discord", "spotify": "Spotify",
+    "soundcloud": "SoundCloud", "bandcamp": "Bandcamp",
+    "mixcloud": "Mixcloud", "subsonic": "Subsonic",
+    "navidrome": "Navidrome", "lrclib": "LRCLIB", "netease": "NetEase",
+    "better lyrics": "Better Lyrics", "last.fm": "Last.fm",
+    "unison": "Unison", "apple music": "Apple Music",
+    "kde": "KDE", "plasma": "Plasma", "gnome": "GNOME",
+    "openrgb": "OpenRGB", "wled": "WLED", "steamvr": "SteamVR",
+    "firefox": "Firefox", "chromium": "Chromium", "safari": "Safari",
+    "linux": "Linux", "macos": "macOS", "wayland": "Wayland",
+    "x11": "X11", "pipewire": "PipeWire", "github": "GitHub",
+    "flatpak": "Flatpak", "appimage": "AppImage", "aur": "AUR",
+    "webkitgtk": "WebKitGTK", "webview2": "WebView2", "qt": "Qt",
+    "eq": "EQ", "fx": "FX", "ui": "UI", "vr": "VR", "rgb": "RGB",
+    "cpu": "CPU", "gpu": "GPU", "url": "URL", "api": "API", "ok": "OK",
+    "lrc": "LRC", "mpris": "MPRIS", "id": "ID", "yt": "YT",
+    "hz": "Hz", "khz": "kHz", "db": "dB", "bpm": "BPM",
+    "monday": "Monday", "tuesday": "Tuesday", "wednesday": "Wednesday",
+    "thursday": "Thursday", "friday": "Friday", "saturday": "Saturday",
+    "sunday": "Sunday",
+}
+_NAMES_RE = re.compile(
+    r"(?<![\w.])(" + "|".join(
+        re.escape(k) for k in sorted(_NAMES, key=len, reverse=True))
+    + r")(?![\w])")
+# Key names in a shortcut: "ctrl+7", "shift+f11", a lone "f11" or "esc".
+_KEYS_RE = re.compile(
+    r"(?<![\w])(?:(?:ctrl|shift|alt|meta|cmd|super)\+)+[a-z0-9]+"
+    r"|(?<![\w])(?:f\d{1,2}|esc)(?![\w])")
+# Words that open a sentence and stay small: names written lowercase.
+_SMALL = ("tide", "mpv", "yt-dlp", "librespot", "ffmpeg", "http", "https")
+# A full stop that isn't the end of a sentence.
+_ABBREV = ("e.g.", "i.e.", "vs.", "feat.", "ft.", "etc.", "approx.")
+# the start (after spaces only: "♥ by {}" and "[no art]" keep their small
+# letter), after a full stop, after a line break
+_SENTENCE_RE = re.compile(r"(^|[.!?]\s+|\n\s*)(\s*)([a-z])")
+
+
+def _keys(match) -> str:
+    return "+".join(part.capitalize() if len(part) > 1 or part.isalpha()
+                    else part for part in match.group(0).split("+"))
+
+
+def sentence_case(text: str) -> str:
+    """``text`` (tide's own lowercase words) in sentence case: a capital
+    at the start and after a full stop, names and key names as they are
+    written. Capitals already there are left alone, and so is anything in
+    ``{}``: placeholders are filled in afterwards, untouched."""
+    if not text:
+        return text
+    # placeholders out of the way, so a name inside one is never re-cased
+    held: list[str] = []
+
+    def hold(m) -> str:
+        held.append(m.group(0))
+        return f"\x00{len(held) - 1}\x00"
+
+    out = _PLACEHOLDER_RE.sub(hold, text)
+    out = _NAMES_RE.sub(lambda m: _NAMES[m.group(1)], out)
+    out = _KEYS_RE.sub(_keys, out)
+
+    def cap(m) -> str:
+        lead, gap, letter = m.group(1), m.group(2), m.group(3)
+        rest = out[m.start(3):]
+        for small in _SMALL:
+            if rest.startswith(small) and not rest[len(small):len(small) + 1].isalnum():
+                return m.group(0)
+        if lead.startswith(".") and out[:m.start(1) + 1].endswith(_ABBREV):
+            return m.group(0)
+        return lead + gap + letter.upper()
+
+    out = _SENTENCE_RE.sub(cap, out)
+    if held:
+        out = re.sub(r"\x00(\d+)\x00", lambda m: held[int(m.group(1))], out)
+    return out
+
+
+_PLACEHOLDER_RE = re.compile(r"\{[^{}]*\}")
+_PHRASES: dict[str, str] = {}
+
+
+def phrase(text: str, *args, theme: "Theme | None" = None,
+           allow_override: bool = True, **kwargs) -> str:
+    """tide's own words in the case in force. See the note above.
+
+    ``text`` is written lowercase. Anything that isn't tide's (a title, a
+    name, a count) goes in as an argument and is ``str.format``-ed in
+    after the casing, so "normal" never touches it::
+
+        phrase("new for you")
+        phrase("{}, {}", greeting, name)      # no: greeting is tide's
+        phrase("good to see you, {}", name)   # yes
+        phrase("radio of {}", track.title)
+    """
+    if not text:
+        return text
+    mode = case_mode(theme, allow_override=allow_override)
+    if mode == "normal":
+        cased = _PHRASES.get(text)
+        if cased is None:
+            if len(_PHRASES) > 4096:
+                _PHRASES.clear()
+            cased = _PHRASES[text] = sentence_case(text)
+        return cased.format(*args, **kwargs) if (args or kwargs) else cased
+    if args or kwargs:
+        text = text.format(*args, **kwargs)
+    return styled_case(text, theme, allow_override=allow_override)
+
+
+# widget -> {setter name: (text, args, kwargs, what was last set)}
+_SAID: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+_said_hooked: list[bool] = [False]
+
+
+def say(widget, text: str, *args, setter: str = "setText", **kwargs):
+    """Put tide's own words on ``widget`` (``phrase``) and keep them in the
+    case in force: a theme or text-case change re-cases them, which a
+    plain ``QLabel(phrase(...))`` never would. Returns the widget::
+
+        row.addWidget(theming.say(QLabel(), "keep listening"))
+        theming.say(button, "refresh, and draw other new songs",
+                    setter="setToolTip")
+
+    Saying something new to the same setter replaces the old words."""
+    shown = phrase(text, *args, **kwargs)
+    getattr(widget, setter)(shown)
+    try:
+        _SAID.setdefault(widget, {})[setter] = (text, args, kwargs, shown)
+    except TypeError:
+        return widget               # not weak-referenceable: set once
+    if not _said_hooked[0]:
+        _said_hooked[0] = True
+        manager().theme_changed.connect(_resay)
+    return widget
+
+
+def _resay(_theme=None) -> None:
+    for widget, setters in list(_SAID.items()):
+        for setter, (text, args, kwargs, shown) in list(setters.items()):
+            now = phrase(text, *args, **kwargs)
+            if now == shown:
+                continue
+            try:
+                getattr(widget, setter)(now)
+            except RuntimeError:            # the Qt side is gone
+                _SAID.pop(widget, None)
+                break
+            setters[setter] = (text, args, kwargs, now)
+
+
 def styled_case(text: str, theme: "Theme | None" = None, *,
                 allow_override: bool = True) -> str:
     """Apply the active theme's typography.case to ``text``. A user
@@ -1155,12 +1333,7 @@ def styled_case(text: str, theme: "Theme | None" = None, *,
     """
     if not text:
         return text
-    case = _CASE_OVERRIDE if allow_override else ""
-    if not case:
-        t = theme if theme is not None else manager().current()
-        case = "lower"
-        if t is not None:
-            case = str(t.t("typography", "case", "lower"))
+    case = case_mode(theme, allow_override=allow_override)
     if case == "upper":
         return text.upper()
     if case == "normal":

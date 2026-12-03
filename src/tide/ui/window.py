@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from PySide6.QtCore import (
+    QEvent,
     QObject,
     QThread,
     QTimer,
@@ -39,6 +40,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import smooth_scroll
 from .. import api, cache, glyphs, history as history_module, layout as layout_module, qthreads, session as session_module, theming
 from ..player import PlayState, Player
 from ..playback import PlaybackRouter
@@ -318,9 +320,10 @@ class _SuggestWorker(QObject):
 
 class _PlaylistMutateWorker(QObject):
     """One-shot playlist write (add / create). ``fn`` returns truthy on
-    success; the label is what the status bar says."""
+    success; the label is what the status bar says, already in the
+    case in force (the caller phrases it)."""
     done = Signal(str)
-    failed = Signal(str)
+    failed = Signal(str, str)       # label, why
 
     def __init__(self, fn, label: str) -> None:
         super().__init__()
@@ -332,9 +335,9 @@ class _PlaylistMutateWorker(QObject):
             if self.fn():
                 self.done.emit(self.label)
             else:
-                self.failed.emit(f"{self.label} — source refused")
+                self.failed.emit(self.label, "")
         except Exception as exc:
-            self.failed.emit(f"{self.label} — {exc}")
+            self.failed.emit(self.label, str(exc))
 
 
 class _PlaylistFetchWorker(QObject):
@@ -824,6 +827,7 @@ class MainWindow(QMainWindow):
         self.results_cards.setVisible(False)
 
         results_scroll = QScrollArea()
+        smooth_scroll.install(results_scroll)
         results_scroll.setWidget(self.results_cards)
         results_scroll.setWidgetResizable(True)
         results_scroll.setFrameShape(QScrollArea.NoFrame)
@@ -963,6 +967,7 @@ class MainWindow(QMainWindow):
         self.explore_view.playlist_requested.connect(self._open_playlist_entry)
         self.explore_view.resume_requested.connect(self._on_hero_resume)
         self.explore_view.likes_shuffle_requested.connect(self._on_likes_shuffle)
+        self.explore_view.play_all_requested.connect(self._play_all)
         self.explore_view.status_message.connect(self._set_status)
         # Mount explore as the home-view bottom half, below the search bar.
         self._home_explore_slot.addWidget(self.explore_view, stretch=1)
@@ -1282,7 +1287,7 @@ class MainWindow(QMainWindow):
         self._shell_layout = shell_lay
         self.central_bg = CentralBg(shell)
         self.setCentralWidget(self.central_bg)
-        self.statusBar().showMessage("ready")
+        self.statusBar().showMessage(theming.phrase("ready"))
         # Loading indicator — drives the status bar with a progress bar while
         # a track resolves + buffers. Style is read from settings at start
         # time so the user can change it without restarting.
@@ -1322,7 +1327,7 @@ class MainWindow(QMainWindow):
         # Speed support may differ on the new source's backend (a plugin's
         # own player may not do variable speed) — re-grey honestly.
         self._refresh_speed_support()
-        self.statusBar().showMessage(f"active source: {new_source.name}")
+        self.statusBar().showMessage(theming.phrase(f"active source: {new_source.name}"))
 
     def _enter_home_mode(self) -> None:
         """Empty-query home: shelves visible, results hidden."""
@@ -1387,11 +1392,11 @@ class MainWindow(QMainWindow):
             and bool(self._settings.federated_search)
         )
         if federated:
-            self.search.setPlaceholderText("search all sources…")
+            theming.say(self.search, "search all sources…", setter="setPlaceholderText")
             return
         src = getattr(self, "api", None)
         name = getattr(src, "name", "") or "youtube music"
-        self.search.setPlaceholderText(f"search {name}…")
+        theming.say(self.search, f"search {name}…", setter="setPlaceholderText")
 
     # ---------- the account button ----------
 
@@ -1623,7 +1628,7 @@ class MainWindow(QMainWindow):
         self._auto_refresh_at = time.monotonic()
         self._auto_refresh_trigger = trigger
         self._refresh_slug = slug
-        self.statusBar().showMessage("refreshing youtube music token…")
+        self.statusBar().showMessage(theming.phrase("refreshing youtube music token…"))
         refresh_token_async(self._on_auto_refresh_done, self._on_auto_refresh_failed)
         return True
 
@@ -1656,7 +1661,8 @@ class MainWindow(QMainWindow):
             return
         # Success is deliberately quiet: the whole point is that the user
         # never has to look at this. Status bar only, no toast.
-        self.statusBar().showMessage(f"youtube music token refreshed from {profile_label}")
+        self.statusBar().showMessage(
+            theming.phrase("youtube music token refreshed from {}", profile_label))
         try:
             self.source_view.refresh_statuses()
             self.source_view._refresh_dot_for(slug)
@@ -1684,7 +1690,7 @@ class MainWindow(QMainWindow):
             return
         self._auto_refresh_inflight = False
         slug = getattr(self, "_refresh_slug", "ytmusic")
-        self.statusBar().showMessage(f"token refresh failed: {message}")
+        self.statusBar().showMessage(theming.phrase("token refresh failed: {}", message))
         self._auto_refresh_fallback(slug)
 
     def _auto_refresh_fallback(self, slug: str) -> None:
@@ -1738,12 +1744,12 @@ class MainWindow(QMainWindow):
                 msg = "youtube music is turned off. enable it in settings → sources"
             else:
                 msg = "youtube music isn't set up"
-            self.statusBar().showMessage(msg)
+            self.statusBar().showMessage(theming.phrase(msg))
             self.session_refresh_finished.emit(False, msg)
             return False
         self._manual_refresh_notify = True
         self._refresh_slug = slug
-        self.statusBar().showMessage("refreshing youtube music session…")
+        self.statusBar().showMessage(theming.phrase("refreshing youtube music session…"))
         if self._auto_refresh_inflight:
             return False
         from .wizard import refresh_token_async
@@ -1764,7 +1770,7 @@ class MainWindow(QMainWindow):
         if not profile_label:
             # Every profile came back signed out. A refresh can only copy a
             # live session, not mint one — the user has to sign in first.
-            self.statusBar().showMessage("no signed-in browser found")
+            self.statusBar().showMessage(theming.phrase("no signed-in browser found"))
             show_toast(
                 self.toast_host(),
                 "no signed-in browser found",
@@ -1793,8 +1799,10 @@ class MainWindow(QMainWindow):
                 True, "session refreshed. restart tide to use it"
             )
             return
-        self.statusBar().showMessage(f"session refreshed from {profile_label}")
-        show_toast(self.toast_host(), f"session refreshed from {profile_label}")
+        self.statusBar().showMessage(theming.phrase("session refreshed from {}", profile_label))
+        show_toast(self.toast_host(),
+                   theming.phrase("session refreshed from {}", profile_label),
+                   cased=True)
         try:
             self.source_view.refresh_statuses()
             self.source_view._refresh_dot_for(slug)
@@ -1809,9 +1817,11 @@ class MainWindow(QMainWindow):
         """Bound method (never a lambda) — see refresh_token_async."""
         self._auto_refresh_inflight = False
         self._manual_refresh_notify = False
-        self.statusBar().showMessage(f"session refresh failed: {message}")
+        self.statusBar().showMessage(theming.phrase("session refresh failed: {}", message))
         from .toast import show_toast
-        show_toast(self.toast_host(), f"session refresh failed: {message}")
+        show_toast(self.toast_host(),
+                   theming.phrase("session refresh failed: {}", message),
+                   cased=True)
         self.session_refresh_finished.emit(False, f"session refresh failed: {message}")
 
     def _begin_source_reauth(self, slug: str) -> None:
@@ -2074,7 +2084,7 @@ class MainWindow(QMainWindow):
             self._enter_home_mode()
             return
         self._enter_results_mode()
-        self.heading.set_label(f"searching “{q}”")
+        self.heading.set_label("searching “{}”", q)
         self.results.clear()
         self.results_cards.clear()
 
@@ -2086,7 +2096,7 @@ class MainWindow(QMainWindow):
         )
 
         if federated:
-            self.statusBar().showMessage(f"federated search: {q}")
+            self.statusBar().showMessage(theming.phrase("federated search: {}", q))
             worker = _FederatedSearchWorker(q, gen)
             # Federated worker uses QThreadPool internally — no QThread needed.
             worker.done.connect(self._on_results)
@@ -2095,7 +2105,8 @@ class MainWindow(QMainWindow):
             worker.run()
             return
 
-        self.statusBar().showMessage(f"searching {self._search_filter}: {q}")
+        self.statusBar().showMessage(
+            theming.phrase("searching {}: {}", self._search_filter, q))
         thread = QThread()
         worker = _SearchWorker(self.api, q, self._search_filter, gen)
         worker.moveToThread(thread)
@@ -2128,10 +2139,10 @@ class MainWindow(QMainWindow):
             return
         if not items:
             self.heading.set_label("no results")
-            self.statusBar().showMessage("no results")
+            self.statusBar().showMessage(theming.phrase("no results"))
             return
         self.heading.set_label(f"results · {len(items)}")
-        self.statusBar().showMessage(f"{len(items)} results")
+        self.statusBar().showMessage(theming.phrase(f"{len(items)} results"))
 
         is_cards = filter_ in ("albums", "artists", "playlists")
         self.results.setVisible(not is_cards)
@@ -2188,7 +2199,7 @@ class MainWindow(QMainWindow):
         if gen != self._search_gen:
             return   # a newer search is running/done — don't clobber it
         self.heading.set_label("search failed")
-        self.statusBar().showMessage(f"search failed: {msg}")
+        self.statusBar().showMessage(theming.phrase("search failed: {}", msg))
 
     # ---------- result interactions ----------
 
@@ -2206,11 +2217,11 @@ class MainWindow(QMainWindow):
             return
         menu = QMenu(self.results)
         menu.setAttribute(Qt.WA_DeleteOnClose)
-        a_play = QAction("play now", menu)
-        a_next = QAction("play next", menu)
-        a_add  = QAction("add to queue", menu)
-        a_radio = QAction("start radio from here", menu)
-        a_artist = QAction("view artist", menu)
+        a_play = QAction(theming.phrase("play now"), menu)
+        a_next = QAction(theming.phrase("play next"), menu)
+        a_add  = QAction(theming.phrase("add to queue"), menu)
+        a_radio = QAction(theming.phrase("start radio from here"), menu)
+        a_artist = QAction(theming.phrase("view artist"), menu)
         for a in (a_play, a_next, a_add, a_radio, a_artist):
             menu.addAction(a)
         a_play.triggered.connect(lambda: self._play_now(tr, seed_radio=False))
@@ -2218,13 +2229,13 @@ class MainWindow(QMainWindow):
         a_add.triggered.connect(lambda: self._queue_add(tr))
         a_radio.triggered.connect(lambda: self._start_radio(tr))
         a_artist.triggered.connect(lambda: self._open_artist_by_name(tr.artists))
-        a_info = QAction("song info", menu)
+        a_info = QAction(theming.phrase("song info"), menu)
         menu.addAction(a_info)
         a_info.triggered.connect(lambda: self.open_song_page(tr))
         self._attach_playlist_menu(menu, tr)
         if self._track_can_dislike(tr):
             menu.addSeparator()
-            a_less = QAction("dislike", menu)
+            a_less = QAction(theming.phrase("dislike"), menu)
             menu.addAction(a_less)
             a_less.triggered.connect(lambda: self._dislike_track(tr))
         menu.exec(self.results.viewport().mapToGlobal(pos))
@@ -2256,21 +2267,21 @@ class MainWindow(QMainWindow):
             return
         menu = QMenu(self.queue_view)
         menu.setAttribute(Qt.WA_DeleteOnClose)
-        a_play = QAction("play now", menu)
-        a_radio = QAction("start radio from here", menu)
-        a_remove = QAction("remove", menu)
+        a_play = QAction(theming.phrase("play now"), menu)
+        a_radio = QAction(theming.phrase("start radio from here"), menu)
+        a_remove = QAction(theming.phrase("remove"), menu)
         for a in (a_play, a_radio, a_remove):
             menu.addAction(a)
         a_play.triggered.connect(lambda: self._play_index(row))
         a_radio.triggered.connect(lambda: self._start_radio(tr))
         a_remove.triggered.connect(lambda: self.queue.remove(row))
-        a_info = QAction("song info", menu)
+        a_info = QAction(theming.phrase("song info"), menu)
         menu.addAction(a_info)
         a_info.triggered.connect(lambda: self.open_song_page(tr))
         self._attach_playlist_menu(menu, tr)
         if self._track_can_dislike(tr):
             menu.addSeparator()
-            a_less = QAction("dislike", menu)
+            a_less = QAction(theming.phrase("dislike"), menu)
             menu.addAction(a_less)
             a_less.triggered.connect(lambda: self._dislike_track(tr))
         menu.exec(self.queue_view.viewport().mapToGlobal(pos))
@@ -2300,21 +2311,23 @@ class MainWindow(QMainWindow):
 
     def _queue_add(self, track: api.Track) -> None:
         self.queue.add(track)
-        self.statusBar().showMessage(f"added to queue · {self.queue.upcoming_count} upcoming")
+        self.statusBar().showMessage(theming.phrase(
+            f"added to queue · {self.queue.upcoming_count} upcoming"))
         if self.queue.current is None:
             self.queue.set_current(self.queue.rowCount() - 1)
             self._play_track(track)
 
     def _queue_next(self, track: api.Track) -> None:
         self.queue.add_next(track)
-        self.statusBar().showMessage(f"queued next · {self.queue.upcoming_count} upcoming")
+        self.statusBar().showMessage(theming.phrase(
+            f"queued next · {self.queue.upcoming_count} upcoming"))
         if self.queue.current is None:
             self.queue.set_current(0)
             self._play_track(self.queue.current)
 
     def _start_radio(self, track: api.Track) -> None:
         self._play_now(track, seed_radio=True)
-        self.statusBar().showMessage("radio started")
+        self.statusBar().showMessage(theming.phrase("radio started"))
 
     def _on_f11(self) -> None:
         # On the visualizer view F11 keeps its original meaning
@@ -2378,9 +2391,11 @@ class MainWindow(QMainWindow):
             if entry is not None:
                 self._open_artist_entry(entry)
             else:
-                self.statusBar().showMessage(f"no artist found for {name!r}")
+                self.statusBar().showMessage(
+                    theming.phrase("no artist found for {!r}", name))
         worker.found.connect(on_found)
-        worker.failed.connect(lambda m: self.statusBar().showMessage(f"artist lookup failed: {m}"))
+        worker.failed.connect(lambda m: self.statusBar().showMessage(
+                theming.phrase("artist lookup failed: {}", m)))
         worker.found.connect(thread.quit)
         worker.failed.connect(thread.quit)
         thread.finished.connect(thread.deleteLater)
@@ -2435,7 +2450,7 @@ class MainWindow(QMainWindow):
         first = self.queue.set_current(0)
         if first:
             self._play_track(first)
-        self.statusBar().showMessage(f"playing {len(tracks)} tracks")
+        self.statusBar().showMessage(theming.phrase(f"playing {len(tracks)} tracks"))
 
     def _play_index(self, row: int) -> None:
         tr = self.queue.set_current(row)
@@ -2484,7 +2499,7 @@ class MainWindow(QMainWindow):
         style = getattr(self._settings, "loading_indicator_style", "blocks") \
             if hasattr(self, "_settings") and self._settings is not None else "blocks"
         self._loading.set_style(style)
-        self._loading.start("resolving stream")
+        self._loading.start(theming.phrase("resolving stream"))
         self._fetch_art(track)
         # Log to history. Skip if we're restoring a session — that's a resume,
         # not a fresh play.
@@ -2661,10 +2676,12 @@ class MainWindow(QMainWindow):
         # in the journal, which made "some songs error" undiagnosable after
         # the fact. Always on for the same reason the play line is.
         print(f"tide: resolve-failed {video_id} msg={msg}", file=sys.stderr)
-        self.statusBar().showMessage(f"couldn't resolve: {msg}")
+        self.statusBar().showMessage(theming.phrase("couldn't resolve: {}", msg))
         self.now_label.setStatus("error")
         from .toast import show_toast
-        show_toast(self.toast_host(), f"couldn't get audio · {msg[:80]}")
+        show_toast(self.toast_host(),
+                   theming.phrase("couldn't get audio · {}", msg[:80]),
+                   cased=True)
 
     def _on_play_clicked(self) -> None:
         self.player.toggle()
@@ -2696,7 +2713,8 @@ class MainWindow(QMainWindow):
 
     def _on_rate_done(self, video_id: str, liked: bool) -> None:
         if self._current and self._current.video_id == video_id:
-            self.statusBar().showMessage("liked" if liked else "removed like")
+            self.statusBar().showMessage(
+                theming.phrase("liked" if liked else "removed like"))
             self.like_btn.setEnabled(True)
             for w in self._companions():
                 w.set_like_enabled(True)
@@ -2709,7 +2727,7 @@ class MainWindow(QMainWindow):
             self.like_btn.setEnabled(True)
             for w in self._companions():
                 w.set_like_enabled(True)
-        self.statusBar().showMessage(f"couldn't update like: {msg}")
+        self.statusBar().showMessage(theming.phrase("couldn't update like: {}", msg))
 
     def _refresh_like_button(self) -> None:
         glyph = glyphs.glyph("like_on" if self._liked_current else "like_off")
@@ -2777,16 +2795,16 @@ class MainWindow(QMainWindow):
         src = self._playlist_edit_source(tr)
         if src is None:
             return
-        sub = menu.addMenu("add to playlist")
+        sub = menu.addMenu(theming.phrase("add to playlist"))
         cached = getattr(self, "_playlist_menu_cache", None)
         fresh = (cached is not None and
                  time.monotonic() - getattr(self, "_playlist_cache_at", 0.0)
                  < self.PLAYLIST_CACHE_TTL)
-        a_new = QAction("new playlist…", sub)
+        a_new = QAction(theming.phrase("new playlist…"), sub)
         a_new.triggered.connect(lambda: self._create_playlist_with(src, tr))
         sub.addAction(a_new)
         if not fresh:
-            loading = QAction("loading playlists…", sub)
+            loading = QAction(theming.phrase("loading playlists…"), sub)
             loading.setEnabled(False)
             sub.addAction(loading)
             self._warm_playlist_cache(src)
@@ -2842,12 +2860,11 @@ class MainWindow(QMainWindow):
         thread = QThread()
         worker = _PlaylistMutateWorker(
             lambda: src.add_to_playlist(playlist_id, [tr.video_id]),
-            f"added to {title}")
+            theming.phrase("added to {}", title))
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
-        worker.done.connect(
-            lambda text: self.statusBar().showMessage(theming.styled_case(text)))
-        worker.failed.connect(self.statusBar().showMessage)
+        worker.done.connect(self.statusBar().showMessage)
+        worker.failed.connect(self._on_playlist_mutate_failed)
         worker.done.connect(thread.quit)
         worker.failed.connect(thread.quit)
         thread.finished.connect(thread.deleteLater)
@@ -2859,7 +2876,8 @@ class MainWindow(QMainWindow):
     def _create_playlist_with(self, src, tr: api.Track | None,
                               video_ids: list[str] | None = None) -> None:
         from PySide6.QtWidgets import QInputDialog
-        name, ok = QInputDialog.getText(self, "new playlist", "name:")
+        name, ok = QInputDialog.getText(
+            self, theming.phrase("new playlist"), theming.phrase("name:"))
         name = (name or "").strip()
         if not ok or not name:
             return
@@ -2867,11 +2885,12 @@ class MainWindow(QMainWindow):
         thread = QThread()
         worker = _PlaylistMutateWorker(
             lambda: bool(src.create_playlist_remote(name, video_ids=ids)),
-            f"created {name}" + (f" · {len(ids)} tracks" if ids else ""))
+            theming.phrase("created {} · {} tracks", name, len(ids)) if ids
+            else theming.phrase("created {}", name))
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.done.connect(self._on_playlist_created)
-        worker.failed.connect(self.statusBar().showMessage)
+        worker.failed.connect(self._on_playlist_mutate_failed)
         worker.done.connect(thread.quit)
         worker.failed.connect(thread.quit)
         thread.finished.connect(thread.deleteLater)
@@ -2880,8 +2899,13 @@ class MainWindow(QMainWindow):
         qthreads.retain(thread, worker)
         thread.start()
 
+    def _on_playlist_mutate_failed(self, label: str, why: str) -> None:
+        # label is already cased; the rest is tide's words or the error
+        self.statusBar().showMessage(
+            f"{label} — {why or theming.phrase('source refused')}")
+
     def _on_playlist_created(self, text: str) -> None:
-        self.statusBar().showMessage(theming.styled_case(text))
+        self.statusBar().showMessage(text)
         # New playlist must show up in the next add-to menu + library.
         self._playlist_menu_cache = None
         try:
@@ -2894,7 +2918,7 @@ class MainWindow(QMainWindow):
         tracks the target source can hold and say how many that was."""
         tracks = list(self.queue.tracks())
         if not tracks:
-            self.statusBar().showMessage(theming.styled_case("queue is empty"))
+            self.statusBar().showMessage(theming.phrase("queue is empty"))
             return
         src = None
         ids: list[str] = []
@@ -2907,14 +2931,14 @@ class MainWindow(QMainWindow):
             if s is src:
                 ids.append(tr.video_id)
         if src is None or not ids:
-            self.statusBar().showMessage(theming.styled_case(
-                "none of these tracks can be saved to a playlist"))
+            self.statusBar().showMessage(
+                theming.phrase("none of these tracks can be saved to a playlist"))
             return
         kept = len(ids)
         total = len(tracks)
         if kept < total:
-            self.statusBar().showMessage(theming.styled_case(
-                f"saving {kept} of {total} tracks ({src.name})"))
+            self.statusBar().showMessage(
+                theming.phrase(f"saving {kept} of {total} tracks ({src.name})"))
         self._create_playlist_with(src, None, video_ids=ids)
 
     def _on_hero_resume(self) -> None:
@@ -2944,7 +2968,8 @@ class MainWindow(QMainWindow):
         thread.started.connect(worker.run)
         worker.done.connect(self._on_likes_ready)
         worker.failed.connect(
-            lambda msg: self.statusBar().showMessage(f"couldn't load likes: {msg}"))
+            lambda msg: self.statusBar().showMessage(
+                theming.phrase("couldn't load likes: {}", msg)))
         worker.done.connect(thread.quit)
         worker.failed.connect(thread.quit)
         thread.finished.connect(thread.deleteLater)
@@ -2952,18 +2977,18 @@ class MainWindow(QMainWindow):
         self._likes_worker = worker
         qthreads.retain(thread, worker)
         thread.start()
-        self.statusBar().showMessage(theming.styled_case("loading likes…"))
+        self.statusBar().showMessage(theming.phrase("loading likes…"))
 
     def _on_likes_ready(self, detail: object) -> None:
         import random
         tracks = list(getattr(detail, "tracks", []) or [])
         if not tracks:
-            self.statusBar().showMessage(theming.styled_case("no liked songs yet"))
+            self.statusBar().showMessage(theming.phrase("no liked songs yet"))
             return
         random.shuffle(tracks)
         self._play_all(tracks)
         self.statusBar().showMessage(
-            theming.styled_case(f"shuffling {len(tracks)} liked songs"))
+            theming.phrase(f"shuffling {len(tracks)} liked songs"))
 
     def _dislike_track(self, track: api.Track) -> None:
         source = source_registry().get(track.source or "ytmusic")
@@ -2995,10 +3020,10 @@ class MainWindow(QMainWindow):
         thread.start()
 
     def _on_dislike_done(self, _video_id: str) -> None:
-        self.statusBar().showMessage(theming.styled_case("dislike sent"))
+        self.statusBar().showMessage(theming.phrase("dislike sent"))
 
     def _on_dislike_failed(self, _video_id: str, msg: str) -> None:
-        self.statusBar().showMessage(f"couldn't send dislike: {msg}")
+        self.statusBar().showMessage(theming.phrase("couldn't send dislike: {}", msg))
 
     def _on_next_clicked(self) -> None:
         tr = self.queue.advance()
@@ -3010,7 +3035,7 @@ class MainWindow(QMainWindow):
     def _on_shuffle_clicked(self) -> None:
         on = self.queue.toggle_shuffle()
         self.statusBar().showMessage(
-            theming.styled_case("shuffle on" if on else "shuffle off"))
+            theming.phrase("shuffle on" if on else "shuffle off"))
 
     def _on_repeat_clicked(self) -> None:
         mode = self.queue.cycle_repeat()
@@ -3019,7 +3044,7 @@ class MainWindow(QMainWindow):
             RepeatMode.ALL: "repeat all",
             RepeatMode.ONE: "repeat one",
         }[mode]
-        self.statusBar().showMessage(theming.styled_case(msg))
+        self.statusBar().showMessage(theming.phrase(msg))
 
     def _refresh_mode_buttons(self) -> None:
         """Paint the queue's shuffle/repeat state onto the transport
@@ -3245,12 +3270,11 @@ class MainWindow(QMainWindow):
             self.up_next.setVisible(False)
             return
         if tr is not None:
-            artist = theming.styled_case(tr.artists or "")
-            title = theming.styled_case(tr.title or "")
-            self.up_next.setText(f"{theming.styled_case('next')}:  {artist} — {title}")
+            self.up_next.setText(theming.phrase(
+                "next:  {} — {}", tr.artists or "", tr.title or ""))
             self.up_next.setVisible(True)
         elif self.queue.radio_enabled:
-            self.up_next.setText(theming.styled_case("next:  radio"))
+            self.up_next.setText(theming.phrase("next:  radio"))
             self.up_next.setVisible(True)
         else:
             self.up_next.setVisible(False)
@@ -3290,13 +3314,13 @@ class MainWindow(QMainWindow):
     def _on_radio_done(self, tracks: list, gen: int | None = None) -> None:
         added = self.queue.absorb_radio(tracks, gen)
         if added:
-            self.statusBar().showMessage(f"radio added {added} tracks")
+            self.statusBar().showMessage(theming.phrase(f"radio added {added} tracks"))
 
     def _on_radio_failed(self, msg: str, gen: int | None = None) -> None:
         if gen is not None and gen != self.queue.radio_generation:
             return      # an old pick's refill; the new one is on its way
         self.queue.absorb_radio([], gen)
-        self.statusBar().showMessage(f"radio refill failed: {msg}")
+        self.statusBar().showMessage(theming.phrase("radio refill failed: {}", msg))
 
     # ---------- album art ----------
 
@@ -3362,7 +3386,7 @@ class MainWindow(QMainWindow):
             # ▮▮ not ⏸ — the baseline war story lives in glyphs.py now.
             self.play_btn.setGlyph(glyphs.glyph("pause"))
             # Audio actually started — stop the loading indicator.
-            self._loading.finish("playing")
+            self._loading.finish(theming.phrase("playing"))
             # First PLAYING for this track: fetch insights + (opt-in) report
             # the play. Anchored here, not at resolve, so a track that never
             # produced audio never claims a listen.
@@ -3516,7 +3540,7 @@ class MainWindow(QMainWindow):
         if self._sleep_mode == SleepMode.AFTER_SONG:
             self.player.pause()
             self._sleep_cancel(silent=True)
-            self.statusBar().showMessage("sleep: paused after current song")
+            self.statusBar().showMessage(theming.phrase("sleep: paused after current song"))
             return
         # Repeat-one traps natural track-ends only — a manual [next] goes
         # through _on_next_clicked and always moves on.
@@ -3530,10 +3554,10 @@ class MainWindow(QMainWindow):
             self._play_track(tr)
         else:
             self.now_label.setStatus("queue empty")
-            self.statusBar().showMessage("queue empty")
+            self.statusBar().showMessage(theming.phrase("queue empty"))
             if self._sleep_mode == SleepMode.AFTER_QUEUE:
                 self._sleep_cancel(silent=True)
-                self.statusBar().showMessage("sleep: paused (queue ended)")
+                self.statusBar().showMessage(theming.phrase("sleep: paused (queue ended)"))
 
     def _on_player_error(self, msg: str) -> None:
         self._loading.cancel()
@@ -3547,7 +3571,7 @@ class MainWindow(QMainWindow):
             cache.remove_stream_url(cur.source or "ytmusic", cur.video_id)
         print(f"tide: player-error {cur.video_id if cur else '?'} msg={msg}",
               file=sys.stderr)
-        self.statusBar().showMessage(f"player error: {msg}")
+        self.statusBar().showMessage(theming.phrase("player error: {}", msg))
 
     # ---------- theme + shortcuts ----------
 
@@ -3679,6 +3703,30 @@ class MainWindow(QMainWindow):
                 and (s.adaptive_background_style or "") == "halo"
                 and bool(self.windowFlags() & Qt.FramelessWindowHint))
 
+    def _backdrop_style(self) -> str:
+        """The backdrop the main window draws. Normally the one picked in
+        settings. halo is the exception: its light is outside the window,
+        in the margin around it, and a maximized or fullscreen window has
+        no outside (nor has one under the system's own titlebar). The
+        window would be flat and unlit, so it wears rim light until there
+        is room for the halo again."""
+        s = getattr(self, "_settings", None)
+        style = (getattr(s, "adaptive_background_style", "") or "field")
+        if style == "halo" and (self.isMaximized() or self.isFullScreen()
+                                or not self._halo_wanted()):
+            return "rimlight"
+        return style
+
+    def _sync_backdrop_style(self) -> None:
+        if hasattr(self, "central_bg") and getattr(self, "_settings", None) is not None:
+            self.central_bg.set_style(self._backdrop_style())
+
+    def changeEvent(self, ev) -> None:  # noqa: N802
+        super().changeEvent(ev)
+        if ev.type() == QEvent.WindowStateChange:
+            # maximized / fullscreen and back: halo <-> rim light
+            self._sync_backdrop_style()
+
     def _sync_halo(self) -> None:
         if not hasattr(self, "central_bg"):
             return
@@ -3703,6 +3751,7 @@ class MainWindow(QMainWindow):
         self.apply_app_icon_setting()
         self.heading.set_label("results")
         self.queue_heading.set_label(f"queue · {self.queue.rowCount()}")
+        self._refresh_shortcut_tooltips()
         # If the theme's aesthetic flipped (brutalist ↔ modern), stale slot
         # overrides from the previous aesthetic should reset to the new
         # theme's [slots] prefs so e.g. a "blocks" progress bar from
@@ -3851,7 +3900,7 @@ class MainWindow(QMainWindow):
         from .central_bg import corner_radius as _corner_radius
         if hasattr(self, "central_bg"):
             self.central_bg.set_enabled(s.adaptive_background)
-            self.central_bg.set_style(s.adaptive_background_style or "field")
+            self.central_bg.set_style(self._backdrop_style())
             self.central_bg.set_motion(s.motion or "lite")
             self.central_bg.set_radius(_corner_radius(s.corner_style))
         ambient = getattr(self, "_ambient", None)
@@ -4093,7 +4142,7 @@ class MainWindow(QMainWindow):
         """``base (key)`` — or just ``base`` when the action is unbound,
         so the chrome never advertises a key that does nothing."""
         key = self.binding_display(action_id)
-        return f"{base} ({key})" if key else base
+        return theming.phrase(f"{base} ({key})" if key else base)
 
     def _refresh_shortcut_tooltips(self) -> None:
         """Re-derive every tooltip that advertises a key binding.
@@ -4143,7 +4192,7 @@ class MainWindow(QMainWindow):
     def toggle_nav_rail(self) -> None:
         """Ctrl+B / the chevron: fold the rail to icons, or open it."""
         if not self._rail_can_collapse():
-            self.statusBar().showMessage(theming.styled_case(
+            self.statusBar().showMessage(theming.phrase(
                 "the rail folds to icons. pick nav icons in settings → appearance first."))
             return
         s = getattr(self, "_settings", None)
@@ -4164,8 +4213,8 @@ class MainWindow(QMainWindow):
             chevron.setVisible(self._rail_can_collapse())
             # modern shows the icon; brutalist reads the word.
             chevron.setLabel("unfold" if collapsed else "fold")
-            chevron.setToolTip(theming.styled_case(
-                "expand the rail" if collapsed else "collapse the rail"))
+            theming.say(chevron, "expand the rail" if collapsed
+                        else "collapse the rail", setter="setToolTip")
 
         def _labels() -> None:
             for btn in self._nav_buttons.values():
@@ -4435,7 +4484,8 @@ class MainWindow(QMainWindow):
             self._sleep_deadline = _t.time() + minutes * 60
             self._sleep_timer.start()
             self.sleep_btn.setLabel(f"{glyphs.glyph('sleep')} {minutes}m")
-            self.statusBar().showMessage(f"sleep: pausing in {minutes} min")
+            self.statusBar().showMessage(
+                theming.phrase("sleep: pausing in {} min", minutes))
             if hasattr(self, "_settings") and self._settings is not None:
                 self._settings.sleep_preset_minutes = minutes
                 try:
@@ -4446,10 +4496,10 @@ class MainWindow(QMainWindow):
                     pass
         elif mode == SleepMode.AFTER_SONG:
             self.sleep_btn.setLabel(f"{glyphs.glyph('sleep')} song")
-            self.statusBar().showMessage("sleep: will pause after current song")
+            self.statusBar().showMessage(theming.phrase("sleep: will pause after current song"))
         elif mode == SleepMode.AFTER_QUEUE:
             self.sleep_btn.setLabel(f"{glyphs.glyph('sleep')} queue")
-            self.statusBar().showMessage("sleep: will pause after current queue")
+            self.statusBar().showMessage(theming.phrase("sleep: will pause after current queue"))
 
     def _sleep_cancel(self, silent: bool = False) -> None:
         was_active = self._sleep_mode is not None
@@ -4458,7 +4508,7 @@ class MainWindow(QMainWindow):
         self._sleep_timer.stop()
         self.sleep_btn.setLabel(glyphs.glyph("sleep"))
         if was_active and not silent:
-            self.statusBar().showMessage("sleep timer cancelled")
+            self.statusBar().showMessage(theming.phrase("sleep timer cancelled"))
 
     def _refresh_sleep_label(self) -> None:
         """Repaint the sleep button's label from the current timer state
@@ -4490,7 +4540,7 @@ class MainWindow(QMainWindow):
         import time as _t
         remaining = self._sleep_deadline - _t.time()
         if remaining <= 0:
-            self.statusBar().showMessage("sleep: paused")
+            self.statusBar().showMessage(theming.phrase("sleep: paused"))
             self.player.pause()
             self._sleep_cancel(silent=True)
             return
@@ -4498,7 +4548,7 @@ class MainWindow(QMainWindow):
         # Ceil so the label never reads "zzz 0m" while a minute still runs.
         self.sleep_btn.setLabel(
             f"{glyphs.glyph('sleep')} {mins + (1 if secs else 0)}m")
-        self.statusBar().showMessage(f"sleep: {mins}:{secs:02d}")
+        self.statusBar().showMessage(theming.phrase("sleep: {}:{}", mins, f"{secs:02d}"))
 
     # ---------- strip layout builders ----------
 
@@ -4936,9 +4986,7 @@ class MainWindow(QMainWindow):
         # Swapped slot widgets come in at default size / visibility.
         self._apply_bar_extras()
 
-        self.statusBar().showMessage(
-            theming.styled_case(f"layout · {layout.name}")
-        )
+        self.statusBar().showMessage(theming.phrase("layout · {}", layout.name))
 
     def apply_strip_overrides(self, overrides: dict) -> None:
         """The strip builder's accept path — the ONE sanctioned route
@@ -5116,7 +5164,7 @@ class MainWindow(QMainWindow):
         """Single click on the now-playing art opens the mini player."""
         art.clicked.connect(self.toggle_mini_mode)
         art.setCursor(Qt.PointingHandCursor)
-        art.setToolTip("mini player")
+        theming.say(art, "mini player", setter="setToolTip")
 
     def toggle_mini_mode(self) -> None:
         # Deferred: reached from mouse handlers (art click) and shortcuts —
@@ -5465,7 +5513,7 @@ class MainWindow(QMainWindow):
             adaptive.set_background_enabled(s.adaptive_background)
         if hasattr(self, "central_bg"):
             self.central_bg.set_enabled(s.adaptive_background)
-            self.central_bg.set_style(s.adaptive_background_style or "field")
+            self.central_bg.set_style(self._backdrop_style())
         ambient = getattr(self, "_ambient", None)
         if ambient is not None:
             ambient.set_pulse_enabled(s.adaptive_pulse and s.adaptive_background)
@@ -5659,7 +5707,9 @@ class MainWindow(QMainWindow):
         from .toast import show_toast
         show_toast(
             self.toast_host(),
-            f"{label} is not connected, playing on the system default",
+            theming.phrase(
+                "{} is not connected, playing on the system default", label),
+            cased=True,
         )
 
     def apply_discord_setting(self) -> None:
@@ -5881,7 +5931,8 @@ class MainWindow(QMainWindow):
             self._current = current
             self.now_label.setTrack(current.artists, current.title, current.album)
             self.now_label.setStatus("paused")
-            self.statusBar().showMessage(f"restored session · paused at {_mmss(snapshot.position_seconds)}")
+            self.statusBar().showMessage(theming.phrase(
+            "restored session · paused at {}", _mmss(snapshot.position_seconds)))
             self._fetch_art(current)
 
             # A song from a plugin's source (soundcloud, local files) can't
@@ -5913,7 +5964,8 @@ class MainWindow(QMainWindow):
 
         reg.listing_changed.connect(arrived)
         from .. import plugin_migrate
-        self.statusBar().showMessage(plugin_migrate.missing_source_line(slug or ""))
+        self.statusBar().showMessage(
+            theming.phrase(plugin_migrate.missing_source_line(slug or "")))
 
     def _load_restored(self, snapshot) -> None:
         current = self._current
@@ -5935,12 +5987,13 @@ class MainWindow(QMainWindow):
                 QTimer.singleShot(300, lambda: self.player.seek(saved_pos))
             self.play_btn.setEnabled(True)
             self._refresh_nav_buttons()
-            self.statusBar().showMessage(f"restored session · paused at {_mmss(saved_pos)}")
+            self.statusBar().showMessage(
+                theming.phrase("restored session · paused at {}", _mmss(saved_pos)))
 
         thread.started.connect(worker.run)
         worker.resolved.connect(_on_resolved)
         worker.failed.connect(lambda _v, msg: self.statusBar().showMessage(
-            f"couldn't restore stream: {msg}"))
+            theming.phrase("couldn't restore stream: {}", msg)))
         worker.resolved.connect(thread.quit)
         worker.failed.connect(thread.quit)
         thread.finished.connect(thread.deleteLater)

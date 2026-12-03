@@ -12,6 +12,8 @@ from PySide6.QtCore import QObject, Qt
 from PySide6.QtGui import QAction, QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
+from .. import theming
+
 
 class TideTray(QObject):
     """Wraps QSystemTrayIcon + Qt menu. Owns no playback state of its own."""
@@ -60,22 +62,22 @@ class TideTray(QObject):
 
     def _build_menu(self) -> None:
         self._menu.clear()
-        self.now_action = QAction("nothing playing", self._menu)
+        self.now_action = QAction(theming.phrase("nothing playing"), self._menu)
         self.now_action.setEnabled(False)
         self._menu.addAction(self.now_action)
         self._menu.addSeparator()
 
-        self.play_action = QAction("play / pause", self._menu)
+        self.play_action = QAction(theming.phrase("play / pause"), self._menu)
         self.play_action.triggered.connect(self.player.toggle)
-        self.next_action = QAction("next", self._menu)
+        self.next_action = QAction(theming.phrase("next"), self._menu)
         self.next_action.triggered.connect(lambda: self.window._on_next_clicked())
-        self.prev_action = QAction("previous", self._menu)
+        self.prev_action = QAction(theming.phrase("previous"), self._menu)
         self.prev_action.triggered.connect(lambda: self.window._on_prev_clicked())
         for a in (self.play_action, self.prev_action, self.next_action):
             self._menu.addAction(a)
         self._menu.addSeparator()
 
-        self.show_action = QAction("show / hide window", self._menu)
+        self.show_action = QAction(theming.phrase("show / hide window"), self._menu)
         self.show_action.triggered.connect(self._toggle_window)
         self._menu.addAction(self.show_action)
 
@@ -84,7 +86,7 @@ class TideTray(QObject):
             self._menu.addAction(action)
 
         self._plugin_end = self._menu.addSeparator()
-        quit_action = QAction("quit tide", self._menu)
+        quit_action = QAction(theming.phrase("quit tide"), self._menu)
         quit_action.triggered.connect(self._real_quit)
         self._menu.addAction(quit_action)
 
@@ -137,10 +139,9 @@ class TideTray(QObject):
 
     def _on_current_changed(self, track) -> None:
         if track is None:
-            self.now_action.setText("nothing playing")
+            self.now_action.setText(theming.phrase("nothing playing"))
             self._tray.setToolTip("tide")
             return
-        from .. import theming
         title = theming.styled_case(track.title or "")
         artists = theming.styled_case(track.artists or "")
         label = f"{artists} — {title}" if artists and title else (title or artists)
@@ -156,11 +157,11 @@ class TideTray(QObject):
         cur_tip = self._tray.toolTip()
         head = cur_tip.split(" · ", 1)[0] if " · " in cur_tip else "tide"
         if state == PlayState.PLAYING:
-            self._tray.setToolTip(f"{head} · playing")
+            self._tray.setToolTip(theming.phrase("{} · playing", head))
         elif state == PlayState.PAUSED:
-            self._tray.setToolTip(f"{head} · paused")
+            self._tray.setToolTip(theming.phrase("{} · paused", head))
         elif state == PlayState.LOADING:
-            self._tray.setToolTip(f"{head} · loading")
+            self._tray.setToolTip(theming.phrase("{} · loading", head))
         else:
             self._tray.setToolTip(head)
 

@@ -47,3 +47,14 @@ def _no_unison_network(monkeypatch):
     monkeypatch.setattr(lyrics_unison, "_get", lambda params: (0, None))
     # and every song's word timing would ask api.betterlyrics.org
     monkeypatch.setattr(lyrics_betterlyrics, "_get", lambda params: (0, None, {}))
+
+
+@pytest.fixture(autouse=True)
+def _nothing_scrolling():
+    # a scroll area that moved in the test before leaves "the page is
+    # moving" on for a moment (smooth_scroll): text keeps the ink it had
+    # and tiles skip their hover. real, and 120 ms long, so the next test
+    # would pass or fail by how fast the machine is.
+    from tide.ui import legibility, smooth_scroll
+    legibility.coast(0)
+    smooth_scroll._moving_until[0] = 0.0

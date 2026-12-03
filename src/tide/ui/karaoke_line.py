@@ -129,6 +129,10 @@ class SweepLine(QWidget):
         self._left = False
         # centred but snug: the lyrics list's centre layout (no karaoke air)
         self._snug = False
+        # the face: karaoke's bold with a little air between letters, or
+        # the plain weight of the text around it (the mini's ticker)
+        self._plain = False
+        self._opacity = 1.0
         self._apply_font()
 
     # ---------- configuration ----------
@@ -166,12 +170,33 @@ class SweepLine(QWidget):
         self.updateGeometry()
         self.update()
 
-    def _apply_font(self) -> None:
-        f = QFont(self.font())
+    def set_plain(self, plain: bool) -> None:
+        """Regular weight, no extra letter spacing: a line that sits in
+        running text and must look like it until it is sung."""
+        if bool(plain) != self._plain:
+            self._plain = bool(plain)
+            self._apply_font()
+            self.update()
+
+    def set_opacity(self, value: float) -> None:
+        """Fade the whole line (a new line easing in)."""
+        value = max(0.0, min(1.0, float(value)))
+        if value != self._opacity:
+            self._opacity = value
+            self.update()
+
+    def _face(self, f: QFont) -> QFont:
         f.setPointSizeF(max(1.0, float(self._pt)))
-        f.setWeight(QFont.Bold)
-        f.setLetterSpacing(QFont.PercentageSpacing, 102)
-        self.setFont(f)
+        if self._plain:
+            f.setWeight(QFont.Normal)
+            f.setLetterSpacing(QFont.PercentageSpacing, 100)
+        else:
+            f.setWeight(QFont.Bold)
+            f.setLetterSpacing(QFont.PercentageSpacing, 102)
+        return f
+
+    def _apply_font(self) -> None:
+        self.setFont(self._face(QFont(self.font())))
         self._layout_key = None
         self.updateGeometry()
 
@@ -182,11 +207,7 @@ class SweepLine(QWidget):
         a font-size rule that comes back at the sheet's size after the
         next polish, whatever setFont said, and the sung line drew at
         body size (brutalist)."""
-        f = QFont(self.font())
-        f.setPointSizeF(max(1.0, float(self._pt)))
-        f.setWeight(QFont.Bold)
-        f.setLetterSpacing(QFont.PercentageSpacing, 102)
-        return f
+        return self._face(QFont(self.font()))
 
     def set_line(self, line: WordLine | None) -> None:
         if line == self._line:
@@ -323,6 +344,7 @@ class SweepLine(QWidget):
         self._relayout(float(self.width()))
         p = QPainter(self)
         p.setRenderHint(QPainter.TextAntialiasing, True)
+        p.setOpacity(self._opacity)
         p.setFont(self._f())
         fm = QFontMetricsF(self._f())
         total_h = len(self._rows) * self._row_h

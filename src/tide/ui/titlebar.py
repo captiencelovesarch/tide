@@ -317,7 +317,7 @@ class TitleBar(QWidget):
             self.max_btn.setText("[❐]" if maxed else "[□]")
             self.close_btn.setText("[✕]")
         try:
-            self.title.setText(theming.styled_case("tide"))
+            self.title.setText(theming.phrase("tide"))
         except Exception:
             self.title.setText("tide")
 

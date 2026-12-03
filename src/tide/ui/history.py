@@ -56,9 +56,9 @@ class _RemoveRemoteWorker(QObject):
     def run(self) -> None:
         try:
             if self.api.remove_remote_history([self.track]):
-                self.done.emit(self.track.title or "item")
+                self.done.emit(self.track.title or "")
             else:
-                self.failed.emit("source refused the removal")
+                self.failed.emit("")     # refused: the view has the words
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -208,7 +208,7 @@ class HistoryView(QWidget):
         if gen != self._remote_gen or self._side != "remote":
             return
         self.heading.set_label("history · youtube · failed")
-        self.status_message.emit(f"youtube history: {msg}")
+        self.status_message.emit(theming.phrase("youtube history: {}", msg))
 
     # ---------- interactions ----------
 
@@ -226,9 +226,9 @@ class HistoryView(QWidget):
             return
         menu = QMenu(self.list)
         menu.setAttribute(Qt.WA_DeleteOnClose)
-        a_play = QAction("play now", menu)
-        a_add  = QAction("add to queue", menu)
-        a_radio = QAction("start radio from here", menu)
+        a_play = QAction(theming.phrase("play now"), menu)
+        a_add  = QAction(theming.phrase("add to queue"), menu)
+        a_radio = QAction(theming.phrase("start radio from here"), menu)
         for a in (a_play, a_add, a_radio):
             menu.addAction(a)
         a_play.triggered.connect(lambda: self.play_now_requested.emit(tr, False))
@@ -237,7 +237,7 @@ class HistoryView(QWidget):
         if (self._side == "remote" and self._remote_supported()
                 and (tr.extras or {}).get("feedbackToken")):
             menu.addSeparator()
-            a_remove = QAction("remove from youtube history", menu)
+            a_remove = QAction(theming.phrase("remove from youtube history"), menu)
             menu.addAction(a_remove)
             a_remove.triggered.connect(lambda: self._remove_remote(tr, item))
         menu.exec(self.list.viewport().mapToGlobal(pos))
@@ -250,7 +250,9 @@ class HistoryView(QWidget):
         thread.started.connect(worker.run)
         worker.done.connect(lambda title: self._on_removed(title, row))
         worker.failed.connect(
-            lambda msg: self.status_message.emit(f"couldn't remove: {msg}"))
+            lambda msg: self.status_message.emit(theming.phrase(
+                "couldn't remove: {}",
+                msg or theming.phrase("source refused the removal"))))
         worker.done.connect(thread.quit)
         worker.failed.connect(thread.quit)
         thread.finished.connect(thread.deleteLater)
@@ -260,13 +262,13 @@ class HistoryView(QWidget):
     def _on_removed(self, title: str, row: int) -> None:
         if self._side == "remote" and 0 <= row < self.list.count():
             self.list.takeItem(row)
-        self.status_message.emit(
-            theming.styled_case(f"removed {title} from youtube history"))
+        self.status_message.emit(theming.phrase(
+            "removed {} from youtube history", title or theming.phrase("item")))
 
     def _on_clear(self) -> None:
         history.clear()
         self.reload()
-        self.status_message.emit("history cleared")
+        self.status_message.emit(theming.phrase("history cleared"))
 
     def _on_theme(self, theme) -> None:
         self._theme = theme

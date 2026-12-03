@@ -80,7 +80,8 @@ class AudioFxButton(BracketButton):
         self._popover: AudioFxPopover | None = None
         self._popover_face_built: str = ""
         self.clicked.connect(self._open_popover)
-        self.setToolTip("audio fx — right-click to toggle the rack on/off")
+        theming.say(self, "audio fx — right-click to toggle the rack on/off",
+                    setter="setToolTip")
         self._refresh_label()
 
     def state(self) -> AudioFxState:
@@ -166,18 +167,18 @@ class AudioFxPopover(QFrame):
         self._preset_combo.currentIndexChanged.connect(self._on_preset)
         preset_row = QHBoxLayout()
         preset_row.setSpacing(8)
-        preset_lbl = QLabel("sound")
+        preset_lbl = theming.say(QLabel(), "sound")
         preset_row.addWidget(preset_lbl)
         preset_row.addWidget(self._preset_combo, stretch=1)
 
         # reverb row
         self._reverb_combo = QComboBox()
         for name in REVERB_PRESETS:
-            self._reverb_combo.addItem(name, name)
+            self._reverb_combo.addItem(theming.phrase(name), name)
         self._reverb_combo.currentIndexChanged.connect(self._on_reverb)
         reverb_row = QHBoxLayout()
         reverb_row.setSpacing(8)
-        reverb_row.addWidget(QLabel("reverb"))
+        reverb_row.addWidget(theming.say(QLabel(), "reverb"))
         reverb_row.addWidget(self._reverb_combo, stretch=1)
 
         # reverb wet slider (5% steps) — the spring subclass overrides
@@ -245,9 +246,9 @@ class AudioFxPopover(QFrame):
         else:
             key = _default_fx_panel_key()
         if key:
-            self._hint.setText(f"{key} → full panel")
+            self._hint.setText(theming.phrase(f"{key} → full panel"))
         else:
-            self._hint.setText("full panel → the [fx] nav tab")
+            self._hint.setText(theming.phrase("full panel → the [fx] nav tab"))
 
     def sync(self, state: AudioFxState) -> None:
         self._refresh_hint()
@@ -260,10 +261,17 @@ class AudioFxPopover(QFrame):
             # label ("bass · edited", "your own mix") when it isn't one.
             label = state.sound_label()
             self._preset_combo.clear()
-            for name in list(SOUNDS) + [x.name for x in state.saved_sounds]:
-                self._preset_combo.addItem(name, name)
+            # the sounds are tide's words; your saved ones are names
+            for name in SOUNDS:
+                self._preset_combo.addItem(theming.phrase(name), name)
+            for saved in state.saved_sounds:
+                self._preset_combo.addItem(saved.name, saved.name)
             if self._preset_combo.findData(label) < 0:
-                self._preset_combo.addItem(label or "your own mix", "custom")
+                ours = (not label
+                        or label.removesuffix(" · edited") in SOUNDS)
+                self._preset_combo.addItem(
+                    theming.phrase(label or "your own mix") if ours else label,
+                    "custom")
                 self._preset_combo.setCurrentIndex(self._preset_combo.count() - 1)
             else:
                 self._preset_combo.setCurrentIndex(self._preset_combo.findData(label))
@@ -366,7 +374,7 @@ class AudioFxPopover(QFrame):
         self._wet_read.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         wet_row = QHBoxLayout()
         wet_row.setSpacing(8)
-        wet_lbl = QLabel("wet")
+        wet_lbl = theming.say(QLabel(), "wet")
         wet_lbl.setMinimumWidth(50)
         wet_row.addWidget(wet_lbl)
         wet_row.addWidget(self._wet_slider, stretch=1)
@@ -384,7 +392,7 @@ class AudioFxPopover(QFrame):
         setattr(self, readout_attr, readout)
         row = QHBoxLayout()
         row.setSpacing(8)
-        lbl = QLabel(label)
+        lbl = theming.say(QLabel(), label)
         lbl.setMinimumWidth(50)
         row.addWidget(lbl)
         row.addWidget(slider, stretch=1)
@@ -459,7 +467,7 @@ class SpringAudioFxPopover(AudioFxPopover):
         self._wet_read.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         wet_row = QHBoxLayout()
         wet_row.setSpacing(8)
-        wet_lbl = QLabel("wet")
+        wet_lbl = theming.say(QLabel(), "wet")
         wet_lbl.setMinimumWidth(50)
         wet_row.addWidget(wet_lbl)
         wet_row.addWidget(self._wet_slider, stretch=1)
@@ -477,7 +485,7 @@ class SpringAudioFxPopover(AudioFxPopover):
         setattr(self, readout_attr, readout)
         row = QHBoxLayout()
         row.setSpacing(8)
-        lbl = QLabel(label)
+        lbl = theming.say(QLabel(), label)
         lbl.setMinimumWidth(50)
         row.addWidget(lbl)
         row.addWidget(slider, stretch=1)

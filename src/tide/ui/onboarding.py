@@ -276,24 +276,24 @@ class _WelcomeStep(_Step):
             logo.setPixmap(pm)
         logo.setAlignment(Qt.AlignCenter)
 
-        title = QLabel("welcome to tide")
+        title = theming.say(QLabel(), "welcome to tide")
         f = QFont(title.font())
         f.setBold(True)
         f.setPointSize(f.pointSize() + 14)
         title.setFont(f)
         title.setAlignment(Qt.AlignCenter)
 
-        tagline = QLabel("a youtube music player for your desktop")
+        tagline = theming.say(QLabel(), "a youtube music player for your desktop")
         f2 = QFont(tagline.font())
         f2.setPointSize(f2.pointSize() + 2)
         tagline.setFont(f2)
         tagline.setProperty("class", "dim")
         tagline.setAlignment(Qt.AlignCenter)
 
-        body = QLabel(
+        body = theming.say(
+            QLabel(),
             "let's get you set up. it takes about a minute,\n"
-            "and you can change all of it later in settings."
-        )
+            "and you can change all of it later in settings.")
         body.setAlignment(Qt.AlignCenter)
         body.setWordWrap(True)
         body.setProperty("class", "dim")
@@ -330,15 +330,17 @@ class _AestheticStep(_Step):
         super().__init__(parent)
         self._choice: str = "brutalist"
 
-        prompt = QLabel("choose your tide.")
+        prompt = theming.say(QLabel(), "choose your tide.")
         f = QFont(prompt.font())
         f.setBold(True)
         f.setPointSize(f.pointSize() + 5)
         prompt.setFont(f)
         prompt.setAlignment(Qt.AlignCenter)
 
-        sub = QLabel("same music, two very different players. you pick a "
-                     "theme next, and you can switch any time in settings.")
+        sub = theming.say(
+            QLabel(),
+            "same music, two very different players. you pick a "
+            "theme next, and you can switch any time in settings.")
         sub.setProperty("class", "dim")
         sub.setWordWrap(True)
         sub.setAlignment(Qt.AlignCenter)
@@ -389,14 +391,14 @@ class _ThemeStep(_Step):
         self._choice: str = "brutalist-mono"
         self._cards: dict[str, _PickCard] = {}
 
-        prompt = QLabel("fine-tune the look.")
+        prompt = theming.say(QLabel(), "fine-tune the look.")
         f = QFont(prompt.font())
         f.setBold(True)
         f.setPointSize(f.pointSize() + 6)
         prompt.setFont(f)
         prompt.setAlignment(Qt.AlignCenter)
 
-        self._sub = QLabel("click a theme to preview it.")
+        self._sub = theming.say(QLabel(), "click a theme to preview it.")
         self._sub.setProperty("class", "dim")
         self._sub.setAlignment(Qt.AlignCenter)
 
@@ -511,7 +513,7 @@ class _SourceCard(QFrame):
         self._coming_soon = coming_soon
         self._setup_done = False
 
-        self._check = QCheckBox(title)
+        self._check = theming.say(QCheckBox(), title)
         f = QFont(self._check.font())
         f.setBold(True)
         f.setPointSize(f.pointSize() + 1)
@@ -519,7 +521,7 @@ class _SourceCard(QFrame):
         self._check.toggled.connect(self._on_toggled)
         self._check.setEnabled(not coming_soon)
 
-        sub = QLabel(tags)
+        sub = theming.say(QLabel(), tags)
         sub.setProperty("class", "dim")
 
         text_col = QVBoxLayout()
@@ -569,7 +571,7 @@ class _SourceCard(QFrame):
 
     def setSetupDone(self, done: bool, label: str = "") -> None:
         self._setup_done = done
-        self._status.setText(label or ("✓ ready" if done else ""))
+        self._status.setText(label or (theming.phrase("✓ ready") if done else ""))
 
     def needsSetup(self) -> bool:
         return self._needs_setup and not self._setup_done
@@ -587,15 +589,17 @@ class _SourcesStep(_Step):
         self._yt_authed = False
         self._local_dir = ""
 
-        prompt = QLabel("sign in to youtube music")
+        prompt = theming.say(QLabel(), "sign in to youtube music")
         f = QFont(prompt.font())
         f.setBold(True)
         f.setPointSize(f.pointSize() + 4)
         prompt.setFont(f)
         prompt.setAlignment(Qt.AlignCenter)
 
-        sub = QLabel("your library, playlists and recommendations come from your "
-                     "account. you can skip this and sign in later.")
+        sub = theming.say(
+            QLabel(),
+            "your library, playlists and recommendations come from your "
+            "account. you can skip this and sign in later.")
         sub.setProperty("class", "dim")
         sub.setAlignment(Qt.AlignCenter)
         sub.setWordWrap(True)
@@ -611,12 +615,14 @@ class _SourcesStep(_Step):
         signin_row.addWidget(self._signin_btn)
         signin_row.addStretch(1)
 
-        more = QLabel("more sources")
+        more = theming.say(QLabel(), "more sources")
         more_f = QFont(more.font())
         more_f.setBold(True)
         more.setFont(more_f)
-        more_sub = QLabel("optional. extra sources and local files come from the "
-                          "plugin store and install once tide is open.")
+        more_sub = theming.say(
+            QLabel(),
+            "optional. extra sources and local files come from the "
+            "plugin store and install once tide is open.")
         more_sub.setProperty("class", "dim")
         more_sub.setWordWrap(True)
 
@@ -694,12 +700,12 @@ class _SourcesStep(_Step):
             if accepted:
                 self._yt_authed = True
                 self._enabled["ytmusic"] = True
-                self._signin_status.setText("✓ signed in")
+                self._signin_status.setText(theming.phrase("✓ signed in"))
                 self._signin_btn.setLabel("sign in again")
         elif key == "local":
             home = str(Path.home())
             chosen = QFileDialog.getExistingDirectory(
-                self, "pick your music directory",
+                self, theming.phrase("pick your music directory"),
                 str(Path.home() / "Music") if (Path.home() / "Music").exists() else home,
             )
             if chosen:
@@ -769,40 +775,44 @@ class _FeelStep(_Step):
         self._motion = "lite"
         self._scale = "normal"
 
-        prompt = QLabel("a few last touches.")
+        prompt = theming.say(QLabel(), "a few last touches.")
         f = QFont(prompt.font())
         f.setBold(True)
         f.setPointSize(f.pointSize() + 4)
         prompt.setFont(f)
         prompt.setAlignment(Qt.AlignCenter)
 
-        sub = QLabel("all of this is in settings later. these are just starting values.")
+        sub = theming.say(
+            QLabel(),
+            "all of this is in settings later. these are just starting values.")
         sub.setProperty("class", "dim")
         sub.setAlignment(Qt.AlignCenter)
         sub.setWordWrap(True)
 
         # Adaptive accent toggle.
-        self._adaptive_check = QCheckBox("shift the accent to the album cover (adaptive)")
+        self._adaptive_check = theming.say(
+            QCheckBox(),
+            "shift the accent to the album cover (adaptive)")
         self._adaptive_check.setChecked(True)
         self._adaptive_check.toggled.connect(self._on_adaptive)
 
         # Living background — the album-lit gradient that breathes with the
         # music (adaptive_background + adaptive_pulse; style stays "field",
         # refinable later in Settings → appearance).
-        self._living_bg_check = QCheckBox(
-            "living background: a glow in the album's colours that moves with the music"
-        )
+        self._living_bg_check = theming.say(
+            QCheckBox(),
+            "living background: a glow in the album's colours that moves with the music")
         self._living_bg_check.setChecked(True)
         self._living_bg_check.toggled.connect(self._on_living_bg)
 
         # Motion picker — radio row.
-        motion_label = QLabel("animations:")
+        motion_label = theming.say(QLabel(), "animations:")
         motion_label.setProperty("class", "dim")
         self._motion_group = QButtonGroup(self)
         motion_row = QHBoxLayout()
         motion_row.setSpacing(14)
         for value, label in (("off", "off"), ("lite", "lite"), ("full", "full")):
-            rb = QRadioButton(label)
+            rb = theming.say(QRadioButton(), label)
             if value == "lite":
                 rb.setChecked(True)
             rb.toggled.connect(lambda on, v=value: on and self._on_motion(v))
@@ -811,14 +821,14 @@ class _FeelStep(_Step):
         motion_row.addStretch(1)
 
         # UI scale.
-        scale_label = QLabel("ui scale:")
+        scale_label = theming.say(QLabel(), "ui scale:")
         scale_label.setProperty("class", "dim")
         self._scale_group = QButtonGroup(self)
         scale_row = QHBoxLayout()
         scale_row.setSpacing(14)
         for value, label in (("compact", "compact"), ("normal", "normal"),
                              ("large", "large"), ("huge", "huge")):
-            rb = QRadioButton(label)
+            rb = theming.say(QRadioButton(), label)
             if value == "normal":
                 rb.setChecked(True)
             rb.toggled.connect(lambda on, v=value: on and self._on_scale(v))
@@ -873,31 +883,33 @@ class _IntegrationsStep(_Step):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
 
-        prompt = QLabel("plug tide into your profile?")
+        prompt = theming.say(QLabel(), "plug tide into your profile?")
         f = QFont(prompt.font())
         f.setBold(True)
         f.setPointSize(f.pointSize() + 4)
         prompt.setFont(f)
         prompt.setAlignment(Qt.AlignCenter)
 
-        sub = QLabel("optional, and it's in settings later too. "
-                     "skip if you just want music.")
+        sub = theming.say(
+            QLabel(),
+            "optional, and it's in settings later too. "
+            "skip if you just want music.")
         sub.setProperty("class", "dim")
         sub.setAlignment(Qt.AlignCenter)
         sub.setWordWrap(True)
 
         # -- discord --
-        self._discord_check = QCheckBox("discord rich presence")
+        self._discord_check = theming.say(QCheckBox(), "discord rich presence")
         fb = QFont(self._discord_check.font())
         fb.setBold(True)
         self._discord_check.setFont(fb)
         self._discord_check.toggled.connect(self._on_changed)
 
-        discord_blurb = QLabel(
+        discord_blurb = theming.say(
+            QLabel(),
             "your discord profile shows the song, artist and cover while "
             "tide plays. needs the discord app running. you can hide parts "
-            "of it or turn it off in settings."
-        )
+            "of it or turn it off in settings.")
         discord_blurb.setWordWrap(True)
         discord_blurb.setProperty("class", "dim")
 
@@ -929,52 +941,54 @@ class _PlayReportingStep(_Step):
         super().__init__(parent)
         self._choice: bool | None = None
 
-        prompt = QLabel("report plays to youtube music?")
+        prompt = theming.say(QLabel(), "report plays to youtube music?")
         f = QFont(prompt.font())
         f.setBold(True)
         f.setPointSize(f.pointSize() + 4)
         prompt.setFont(f)
         prompt.setAlignment(Qt.AlignCenter)
 
-        sub = QLabel("this is a privacy setting, so nothing is pre-selected. "
-                     "tide works either way.")
+        sub = theming.say(
+            QLabel(),
+            "this is a privacy setting, so nothing is pre-selected. "
+            "tide works either way.")
         sub.setProperty("class", "dim")
         sub.setAlignment(Qt.AlignCenter)
         sub.setWordWrap(True)
 
-        how = QLabel(
+        how = theming.say(
+            QLabel(),
             "when a song starts, tide can send the same play event the "
             "yt music web player sends. it goes to your own account and "
             "nowhere else. your watch history and recommendations then "
-            "include what you play in tide."
-        )
+            "include what you play in tide.")
         how.setWordWrap(True)
 
-        privacy = QLabel(
+        privacy = theming.say(
+            QLabel(),
             "on: google sees what you play in tide. off: tide reports "
             "nothing, and the only traffic is fetching the music. "
-            "recommendations stay however your browser left them."
-        )
+            "recommendations stay however your browser left them.")
         privacy.setWordWrap(True)
         privacy.setProperty("class", "dim")
 
-        self._yes = QRadioButton("yes, report my plays")
-        self._no = QRadioButton("no, keep my listening local")
+        self._yes = theming.say(QRadioButton(), "yes, report my plays")
+        self._no = theming.say(QRadioButton(), "no, keep my listening local")
         group = QButtonGroup(self)
         group.addButton(self._yes)
         group.addButton(self._no)
         self._yes.toggled.connect(lambda on: on and self._on_pick(True))
         self._no.toggled.connect(lambda on: on and self._on_pick(False))
 
-        later = QLabel("change your mind anytime in settings → integrations.")
+        later = theming.say(QLabel(), "change your mind anytime in settings → integrations.")
         later.setProperty("class", "dim")
         later.setWordWrap(True)
 
         # Shown by on_enter when YT Music wasn't enabled in the sources step.
-        self._inactive_note = QLabel(
+        self._inactive_note = theming.say(
+            QLabel(),
             "(youtube music is off right now. this only matters if you "
-            "enable it later.)"
-        )
+            "enable it later.)")
         self._inactive_note.setProperty("class", "dim")
         self._inactive_note.setWordWrap(True)
         self._inactive_note.hide()
@@ -1019,14 +1033,16 @@ class _AllSetStep(_Step):
         self._summary_label.setAlignment(Qt.AlignCenter)
         self._summary_label.setWordWrap(True)
 
-        title = QLabel("all set.")
+        title = theming.say(QLabel(), "all set.")
         f = QFont(title.font())
         f.setBold(True)
         f.setPointSize(f.pointSize() + 10)
         title.setFont(f)
         title.setAlignment(Qt.AlignCenter)
 
-        sub = QLabel("hit launch and start listening. you can change any of this in settings.")
+        sub = theming.say(
+            QLabel(),
+            "hit launch and start listening. you can change any of this in settings.")
         sub.setProperty("class", "dim")
         sub.setAlignment(Qt.AlignCenter)
         sub.setWordWrap(True)
@@ -1049,20 +1065,22 @@ class _AllSetStep(_Step):
         srcs = " · ".join(enabled) if enabled else "not signed in yet (sign in from settings)"
         themes = theming.discover_themes()
         theme_name = themes[result.theme_slug].name if result.theme_slug in themes else result.theme_slug
+        # the theme's name is the theme's; the rest is tide's
         bits = [
-            f"theme: {theme_name} ({result.aesthetic})",
-            f"sources: {srcs}",
-            f"motion: {result.motion} · ui scale: {result.ui_scale}"
-            + (" · adaptive accent on" if result.adaptive_accent else ""),
+            theming.phrase("theme: {} ({})", theme_name, result.aesthetic),
+            theming.phrase(f"sources: {srcs}"),
+            theming.phrase(
+                f"motion: {result.motion} · ui scale: {result.ui_scale}"
+                + (" · adaptive accent on" if result.adaptive_accent else "")),
         ]
         integrations = [name for name, on in (
             ("discord", result.discord_enabled),
         ) if on]
         if integrations:
-            bits.append("integrations: " + " · ".join(integrations))
+            bits.append(theming.phrase("integrations: " + " · ".join(integrations)))
         if result.report_plays_answered:
-            bits.append("play reporting: on" if result.report_plays
-                        else "play reporting: off")
+            bits.append(theming.phrase("play reporting: on" if result.report_plays
+                                       else "play reporting: off"))
         self._summary_label.setText("\n".join(bits))
 
 
@@ -1076,7 +1094,7 @@ class OnboardingDialog(QDialog):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("tide — welcome")
+        self.setWindowTitle(theming.phrase("tide — welcome"))
         self.setModal(True)
         scale.fit_dialog(self, 720, 600)
 

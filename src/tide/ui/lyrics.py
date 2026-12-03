@@ -569,8 +569,10 @@ real_line_ends = lyric_breaks.real_line_ends
 
 
 def _paint_dots(p: QPainter, *, left: float, cy: float, d: float,
-                modern: bool, colors) -> None:
-    """The three dots of a break: round in modern, square in brutalist."""
+                modern: bool, colors, scales=None) -> None:
+    """The three dots of a break: round in modern, square in brutalist.
+    ``scales`` grows each round dot about its own centre (the build-up to
+    the line: lyric_stage.DOT_GROW)."""
     gap = d * 0.8
     p.setRenderHint(QPainter.Antialiasing, modern)
     p.setPen(Qt.NoPen)
@@ -578,7 +580,8 @@ def _paint_dots(p: QPainter, *, left: float, cy: float, d: float,
         p.setBrush(c)
         box = QRectF(left + k * (d + gap), cy - d / 2.0, d, d)
         if modern:
-            p.drawEllipse(box)
+            grow = (d * (scales[k] - 1.0) / 2.0) if scales else 0.0
+            p.drawEllipse(box.adjusted(-grow, -grow, grow, grow))
         else:
             p.drawRect(box)
 
@@ -666,7 +669,7 @@ class _BackPill(QPushButton):
         return getattr(self._theme, "aesthetic", "") == "modern"
 
     def _text(self) -> str:
-        label = theming.styled_case(self._label, self._theme)
+        label = theming.phrase(self._label, theme=self._theme)
         return label if self._modern() else f"[{label}]"
 
     def sizeHint(self):
@@ -837,18 +840,28 @@ class _GapMarker(QWidget):
         lit, dim = legibility.ink(self, self._lit), legibility.ink(self, self._dim)
         prog = self.progress()
         colors = []
+        scales = None
+        if self._modern and (motion_module.intensity()
+                             != motion_module.Intensity.OFF):
+            scales = []
         for k in range(3):
             share = max(0.0, min(1.0, prog * 3.0 - k))
             if not self._modern:
                 share = 1.0 if share >= 1.0 else 0.0
-            c = _mix(dim, lit, share * (1.0 - self._drain))
+            filled = share * (1.0 - self._drain)
+            c = _mix(dim, lit, filled)
             c.setAlphaF(self._alpha)
             colors.append(c)
+            if scales is not None:
+                # a little, a little more, big: the same build-up the
+                # lyrics tab's list has (lyric_stage)
+                from .lyric_stage import DOT_GROW
+                scales.append(1.0 + DOT_GROW[k] * filled * filled * (3.0 - 2.0 * filled))
         d = _dot_size(QFontMetrics(self.font()).height())
         left = (self.width() - _dots_width(d)) / 2.0 if self._centered else self._left
         p = QPainter(self)
         _paint_dots(p, left=left, cy=self.height() / 2.0, d=d,
-                    modern=self._modern, colors=colors)
+                    modern=self._modern, colors=colors, scales=scales)
         p.end()
 
 
@@ -1147,9 +1160,13 @@ class LyricsView(QWidget):
     list_sweep_toggled = Signal(bool)
 
     def __init__(self, api_obj: api.Api, parent: QWidget | None = None, *,
-                 font_scale: float = 1.0, tab: bool = False) -> None:
+                 font_scale: float = 1.0, tab: bool = False,
+                 stage: bool = False) -> None:
         super().__init__(parent)
         self.api = api_obj
+        # ``stage``: an embed that wants the tab's painted list too (the
+        # mini player's panel), not the label list.
+        self._staged = bool(tab or stage)
         self._theme = theming.manager().current_effective()
         self._tones = line_tones(self._theme)
         # The main window's lyrics tab (not an embed): modern drops its
@@ -1228,17 +1245,19 @@ class LyricsView(QWidget):
         # Toggles bar — karaoke mode, the sweep, then whatever plugins add
         # (the instrumental finder's [mute lyrics]). Lives in this view per
         # the spec, NOT on the main playback control bar.
-        self.karaoke_check = QCheckBox(theming.styled_case("karaoke mode"))
+        self.karaoke_check = theming.say(QCheckBox(), "karaoke mode")
         self.karaoke_check.toggled.connect(self._on_karaoke_toggled)
         # Word-by-word sweep in the live list (karaoke always sweeps).
         # Part of the tab's chrome: it follows karaoke_check's visibility,
         # so embeds that hide the chrome (mini, fullscreen, the visualizer
         # tile) hide this too.
-        self.sweep_check = QCheckBox(theming.styled_case("sweep estimated lines"))
+        self.sweep_check = theming.say(QCheckBox(), "sweep estimated lines")
         self.sweep_check.setChecked(_list_sweep_on)
-        self.sweep_check.setToolTip(theming.styled_case(
+        theming.say(
+            self.sweep_check,
             "songs with word timing always light up word by word. the rest "
-            "can spread each line's words by length, or light the line whole."))
+            "can spread each line's words by length, or light the line whole.",
+            setter="setToolTip")
         self.sweep_check.toggled.connect(self.list_sweep_toggled.emit)
         # plugins' toggles (rebuilt as plugins come and go) and their status
         self.plugin_row = QWidget()
@@ -1396,9 +1415,13 @@ class LyricsView(QWidget):
         # The tab's painted list (modern). It stands in for the scroll
         # area while timed lines are up; everything else stays there.
         self._stage = None
-        if self._tab and _stage_enabled:
+        if self._staged and _stage_enabled:
             from .lyric_stage import LyricStage
             self._stage = LyricStage()
+            if not self._tab:
+                # a small panel: the lines keep their width, and more of
+                # them are fully there between the faded ends
+                self._stage.set_insets(pad=2, edge=24)
             self._stage.line_clicked.connect(self._seek_line)
             self._stage.user_scrolled.connect(self._on_stage_scroll)
             self._stage.hide()
@@ -1455,10 +1478,10 @@ class LyricsView(QWidget):
         """Fill the beside column for ``track`` (None: empty it)."""
         if self._side is None:
             return
-        case = theming.styled_case
+        case = theming.styled_case      # the song's own words
         if track is None:
             self._art_url = None
-            self._side_title.setText(case("nothing playing"))
+            self._side_title.setText(theming.phrase("nothing playing"))
             self._side_artist.setText("")
             self._side_art.setImage(None)
             return
@@ -1528,7 +1551,7 @@ class LyricsView(QWidget):
                 btn.deleteLater()
             self._plugin_btns = []
             for entry in PLUGIN_TOGGLES:
-                btn = QPushButton(theming.styled_case(f"[{entry.label}]"))
+                btn = QPushButton(theming.phrase(f"[{entry.label}]"))
                 btn.setCheckable(True)
                 btn.clicked.connect(lambda on, e=entry: self._on_plugin_toggle(e, on))
                 self._plugin_layout.addWidget(btn)
@@ -1539,7 +1562,7 @@ class LyricsView(QWidget):
             btn.blockSignals(False)
             btn.setEnabled(self._current_track is not None if hasattr(self, "_current_track")
                            else False)
-        self.plugin_status.setText(theming.styled_case(
+        self.plugin_status.setText(theming.phrase(
             next((e.status for e in PLUGIN_TOGGLES if e.status), "")))
 
     def _on_plugin_toggle(self, entry: LyricsToggle, on: bool) -> None:
@@ -1570,7 +1593,7 @@ class LyricsView(QWidget):
         self._current_track = track
         self._current_key = lyric_timing.track_key(track)
         self._result = None
-        self.heading.set_label(f"lyrics · {(track.title or '').lower()}")
+        self.heading.set_label("lyrics · {}", track.title or "")
         self._side_track(track)
         self._show_status("loading")
         self._clear_timed()
@@ -1748,7 +1771,7 @@ class LyricsView(QWidget):
         self._ends = real_line_ends(sheet, self._result)
         self._sync_stage()
         tag = TIMING_TAGS[timing_of(sheet)]
-        self.karaoke_check.setText(theming.styled_case(f"karaoke mode · {tag}"))
+        self.karaoke_check.setText(theming.phrase("karaoke mode · {}", tag))
         self._resync()
         self._load_roman(fresh=not same)
 
@@ -1819,7 +1842,7 @@ class LyricsView(QWidget):
         self._timed_lines = []
         self._timed_starts = []
         self._ends, self._blank, self._note, self._next_sung = [], [], [], []
-        self.karaoke_check.setText(theming.styled_case("karaoke mode"))
+        self.karaoke_check.setText(theming.phrase("karaoke mode"))
         self._active_line_index = -1
         self._lit_index = -1
         self._gap = None
@@ -1848,8 +1871,12 @@ class LyricsView(QWidget):
         on = self._stage_on()
         if on:
             sung, coming, past = self._tones
+            # the tab sets its lines a step up (STAGE_TYPE); a small
+            # panel keeps the size its sung line always had, or four
+            # lines fill it
+            grow = STAGE_TYPE if self._tab else 1.0
             stage.set_look(sung=sung, coming=coming, past=past,
-                           pt=type_pt("active", self._font_scale) * STAGE_TYPE,
+                           pt=type_pt("active", self._font_scale) * grow,
                            centered=self._centered)
             stage.set_sweep_estimates(_list_sweep_on)
             stage.set_sheet(self._sheet)
@@ -1878,7 +1905,7 @@ class LyricsView(QWidget):
         modern's centred line (with [try again] where it could help).
         ``text`` says it differently (a picked source that had nothing)."""
         if not self._modern():
-            self._show_plain(f"── {text} ──" if text else STATUS_PLAIN[kind])
+            self._show_plain(theming.phrase(f"── {text} ──" if text else STATUS_PLAIN[kind]))
             self._status = kind
             return
         self._drop_sheet()
@@ -1891,13 +1918,13 @@ class LyricsView(QWidget):
             self._loading_for = self._current_video_id
             QTimer.singleShot(LOADING_DELAY_MS, self._say_loading)
         else:
-            self._empty_msg.setText(theming.styled_case(text or STATUS_MODERN[kind]))
+            self._empty_msg.setText(theming.phrase(text or STATUS_MODERN[kind]))
         self._set_scroll_widget(self._empty_host)
 
     def _say_loading(self) -> None:
         try:
             if self._status == "loading" and self._loading_for == self._current_video_id:
-                self._empty_msg.setText(theming.styled_case(STATUS_MODERN["loading"]))
+                self._empty_msg.setText(theming.phrase(STATUS_MODERN["loading"]))
         except RuntimeError:
             pass        # the view is gone
 
@@ -2531,7 +2558,7 @@ class LyricsView(QWidget):
         from PySide6.QtWidgets import QMenu
         menu = QMenu(self)
         menu.setAttribute(Qt.WA_DeleteOnClose)
-        case = theming.styled_case
+        case = theming.phrase
         lines = bool(self._timed_lines) and self._scroll.widget() is self._timed_host
         i = self._line_at(global_pos) if lines else None
 
@@ -2581,7 +2608,7 @@ class LyricsView(QWidget):
         lay.setContentsMargins(_scale.px(12), _scale.px(4), _scale.px(8), _scale.px(4))
         lay.setSpacing(_scale.px(6))
         modern = self._modern()
-        case = theming.styled_case
+        case = theming.phrase
         title = QLabel(case("timing"))
         value = QLabel()
         value.setMinimumWidth(QFontMetrics(value.font()).horizontalAdvance("−10.25 s"))
@@ -2639,7 +2666,7 @@ class LyricsView(QWidget):
                 return None
         except Exception:
             return None
-        return "word timing from better lyrics", lyrics_betterlyrics.HOME_URL
+        return theming.phrase("word timing from better lyrics"), lyrics_betterlyrics.HOME_URL
 
     def _unison_credit(self) -> tuple[str, str] | None:
         """(menu label, the song's page) when the lines or their word
@@ -2658,13 +2685,15 @@ class LyricsView(QWidget):
         if got is None:
             return None
         name, page = got
-        return (f"timed by {name} on unison" if name else "timed on unison"), page
+        label = (theming.phrase("timed by {} on unison", name) if name
+                 else theming.phrase("timed on unison"))
+        return label, page
 
     def _source_menu(self, menu) -> None:
         """lyrics from <where they came from> ▸ automatic / each source,
         remembered for this song."""
         from PySide6.QtGui import QAction, QActionGroup
-        case = theming.styled_case
+        case = theming.phrase
         now = getattr(self._result, "source", "") if self._result is not None else ""
         picked = lyrics_picks.source(self._current_key)
         sub = menu.addMenu(case(f"lyrics from {now}" if now else "lyrics from"))
@@ -2679,7 +2708,7 @@ class LyricsView(QWidget):
         credit = self._unison_credit() or self._betterlyrics_credit()
         if credit is not None:
             label, page = credit
-            act = QAction(case(label), menu)
+            act = QAction(label, menu)
             act.setToolTip(page)
             act.triggered.connect(lambda _c=False, page=page: _open_page(page))
             menu.addAction(act)

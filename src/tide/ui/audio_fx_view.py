@@ -55,6 +55,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import smooth_scroll
 from .. import theming
 from ..audio_fx import (
     AudioFxState,
@@ -187,7 +188,7 @@ class _ShelfSlider(QWidget):
         self._silent = False
         self._scale = int(round(1.0 / step)) if step > 0 else 1
 
-        self._label = QLabel(styled_case(label))
+        self._label = theming.say(QLabel(), label)
         self._label.setMinimumWidth(110)
         self._label.setVisible(bool(label))   # tiles carry their own name
         self._readout = QLabel("0")
@@ -252,7 +253,7 @@ class _SpringShelfSlider(QWidget):
         self._vmax = float(vmax)
         self._suffix = suffix
 
-        self._label = QLabel(styled_case(label))
+        self._label = theming.say(QLabel(), label)
         self._label.setMinimumWidth(110)
         self._label.setVisible(bool(label))   # tiles carry their own name
         self._readout = QLabel("0")
@@ -594,7 +595,7 @@ class EqCurve(QWidget):
             name = {LOW_SHELF: "bass shelf", HIGH_SHELF: "treble shelf"}.get(
                 active, f"{_format_hz(EQ_FREQUENCIES_HZ[active])} hz"
                 if active < EQ_BAND_COUNT else "")
-            text = styled_case(f"{name}  {_format_db(db)} db")
+            text = theming.phrase(f"{name}  {_format_db(db)} db")
             x = self._x(self._handle_freq(active))
             box = QRectF(x - 60, r.top(), 120, 16)
             box.moveLeft(max(r.left(), min(r.right() - 120, box.left())))
@@ -673,7 +674,7 @@ class FxTile(QFrame):
         self.value.setProperty("class", "dim")
         self.value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.value.hide()
-        self.blurb = QLabel(styled_case(blurb))
+        self.blurb = theming.say(QLabel(), blurb)
         self.blurb.setObjectName("fxTileBlurb")
         self.blurb.setProperty("class", "dim")
         self.blurb.setWordWrap(True)
@@ -722,7 +723,7 @@ class FxTile(QFrame):
             self.value.setText(self.control.readout_text())
 
     def _refresh_name(self) -> None:
-        name = styled_case(self._name)
+        name = theming.phrase(self._name)
         if not _modern():
             name = f"[{'x' if self._on else ' '}] {name}"
         self.name.setText(name)
@@ -757,7 +758,7 @@ class AudioFxView(QWidget):
 
         # 1. header
         heading = Heading("sound", 40)
-        self._master_box = QCheckBox(styled_case("on"))
+        self._master_box = theming.say(QCheckBox(), "on")
         self._master_box.setChecked(self._state.master_enabled)
         self._master_box.toggled.connect(self._on_master_toggle)
         self._readout = QLabel("")
@@ -765,8 +766,10 @@ class AudioFxView(QWidget):
         self._readout.setProperty("class", "dim")
         self._compare_btn = BracketButton("hold to compare")
         self._compare_btn.setRole("pill")
-        self._compare_btn.setToolTip(styled_case(
-            "plays without the rack while you hold it, at the same loudness"))
+        theming.say(
+            self._compare_btn,
+            "plays without the rack while you hold it, at the same loudness",
+            setter="setToolTip")
         self._compare_btn.pressed.connect(lambda: self.compare_changed.emit(True))
         self._compare_btn.released.connect(lambda: self.compare_changed.emit(False))
         head = QHBoxLayout()
@@ -818,7 +821,7 @@ class AudioFxView(QWidget):
         self._room_combo = QComboBox()
         for name in REVERB_PRESETS:
             if name != "off":
-                self._room_combo.addItem(styled_case(name), name)
+                self._room_combo.addItem(theming.phrase(name), name)
         self._room_combo.currentIndexChanged.connect(self._on_room)
         self._tiles["reverb"].add_extra(self._room_combo)
         # the names the tests and the popover know these by
@@ -839,6 +842,7 @@ class AudioFxView(QWidget):
         scroll_inner = QWidget()
         scroll_inner.setLayout(col)
         scroll = QScrollArea(self)
+        smooth_scroll.install(scroll)
         scroll.setWidgetResizable(True)
         scroll.setWidget(scroll_inner)
         scroll.setFrameShape(QScrollArea.NoFrame)
@@ -854,7 +858,7 @@ class AudioFxView(QWidget):
         self.sync_from_state()
 
     def _section(self, text: str) -> QLabel:
-        lab = QLabel(styled_case(text))
+        lab = theming.say(QLabel(), text)
         lab.setObjectName("audioFxSectionLabel")
         lab.setProperty("class", "dim")
         return lab
@@ -918,7 +922,9 @@ class AudioFxView(QWidget):
                 b.setContextMenuPolicy(Qt.CustomContextMenu)
                 b.customContextMenuRequested.connect(
                     lambda _pos, n=name, w=b: self._sound_menu(n, w))
-                b.setToolTip(styled_case("your sound. right-click to delete it."))
+                b.setVerbatim(True)         # your name for it
+                theming.say(b, "your sound. right-click to delete it.",
+                            setter="setToolTip")
             self._sound_chips[name] = b
             self._sound_flow.addWidget(b)
         save = BracketButton("save this")
@@ -941,8 +947,8 @@ class AudioFxView(QWidget):
         self._emit()
 
     def _ask_save(self) -> None:
-        name, ok = QInputDialog.getText(self, styled_case("save this sound"),
-                                        styled_case("name:"))
+        name, ok = QInputDialog.getText(self, theming.phrase("save this sound"),
+                                        theming.phrase("name:"))
         if not ok or not name.strip():
             return
         self._state.save_sound(name)
@@ -952,7 +958,7 @@ class AudioFxView(QWidget):
     def _sound_menu(self, name: str, w: QWidget) -> None:
         menu = QMenu(w)
         menu.setAttribute(Qt.WA_DeleteOnClose)
-        act = QAction(styled_case(f"delete {name}"), menu)
+        act = QAction(theming.phrase("delete {}", name), menu)
         act.triggered.connect(lambda: self._delete_sound(name))
         menu.addAction(act)
         menu.exec(w.mapToGlobal(w.rect().bottomLeft()))
@@ -967,11 +973,18 @@ class AudioFxView(QWidget):
         current = label.split(" · ")[0]
         for name, chip in self._sound_chips.items():
             chip.setActiveState(name == current and self._state.master_enabled)
+        base = label.removesuffix(" · edited")
         if not self._state.master_enabled:
-            text = "off"
+            text = theming.phrase("off")
+        elif not label:
+            text = theming.phrase("your own mix")
+        elif base in SOUNDS:
+            text = theming.phrase(label)
+        elif label != base:             # one of yours, changed since
+            text = theming.phrase("{} · edited", base)
         else:
-            text = label or "your own mix"
-        self._readout.setText(styled_case(text))
+            text = styled_case(label)   # one of yours: a name
+        self._readout.setText(text)
 
     # ---------- face + theme ----------
 
@@ -1000,6 +1013,10 @@ class AudioFxView(QWidget):
         self._restyle()
         for tile in self._tiles.values():
             tile._refresh_name()
+        for i in range(self._room_combo.count()):
+            self._room_combo.setItemText(
+                i, theming.phrase(str(self._room_combo.itemData(i))))
+        self._refresh_readout()
 
     def _restyle(self) -> None:
         modern = _modern()

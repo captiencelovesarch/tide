@@ -274,15 +274,15 @@ class FullscreenPlayer(QWidget):
         # the right where the sketchy little icons live.
         self.lyrics_btn = BracketButton("lyrics", "♫")
         self.lyrics_btn.setIconKey("lyrics")
-        self.lyrics_btn.setToolTip("lyrics pane (l)")
+        theming.say(self.lyrics_btn, "lyrics pane (l)", setter="setToolTip")
         self.queue_btn = BracketButton("queue", "≡")
         self.queue_btn.setIconKey("queue")
-        self.queue_btn.setToolTip("queue pane (q)")
+        theming.say(self.queue_btn, "queue pane (q)", setter="setToolTip")
         self.exit_btn = BracketButton("exit", "✕")
         self.exit_btn.setIconKey("close")
-        self.exit_btn.setToolTip("back to the full window (esc)")
+        theming.say(self.exit_btn, "back to the full window (esc)", setter="setToolTip")
         self.vis_btn = BracketButton("vis", "≈")
-        self.vis_btn.setToolTip("next visualizer (v)")
+        theming.say(self.vis_btn, "next visualizer (v)", setter="setToolTip")
         for btn in (self.vis_btn, self.lyrics_btn, self.queue_btn,
                     self.exit_btn):
             btn.setFocusPolicy(Qt.NoFocus)
@@ -312,7 +312,7 @@ class FullscreenPlayer(QWidget):
         self.art = AlbumArt(320)
         self.art.set_framed(False)
         self.art.setCursor(Qt.PointingHandCursor)
-        self.art.setToolTip("back to the full window")
+        theming.say(self.art, "back to the full window", setter="setToolTip")
         self.art.clicked.connect(self._request_exit)
 
         self.title_lbl = text_fx.RevealLabel("nothing playing")
@@ -402,8 +402,8 @@ class FullscreenPlayer(QWidget):
         self.next_btn = BracketButton("next", _g("next"))
         self.repeat_btn = BracketButton(_g("repeat"), _g("repeat"))
         self.like_btn = BracketButton(_g("like_off"), _g("like_off"))
-        self.shuffle_btn.setToolTip("shuffle")
-        self.repeat_btn.setToolTip("repeat: off / all / one")
+        theming.say(self.shuffle_btn, "shuffle", setter="setToolTip")
+        theming.say(self.repeat_btn, "repeat: off / all / one", setter="setToolTip")
         for btn in (self.shuffle_btn, self.prev_btn, self.play_btn,
                     self.next_btn, self.repeat_btn, self.like_btn):
             btn.setFocusPolicy(Qt.NoFocus)
@@ -746,7 +746,7 @@ class FullscreenPlayer(QWidget):
             self._raw_artist = ""
             self._art_url = None
             self._art_image = None
-            self.title_lbl.setText(theming.styled_case("nothing playing"))
+            self.title_lbl.setText(theming.phrase("nothing playing"))
             self.artist_lbl.setText("")
             self.art.setImage(None)
             self.central_bg.set_art(None)
@@ -786,7 +786,7 @@ class FullscreenPlayer(QWidget):
 
     def _set_label(self, label: QLabel, text: str, kind: str,
                    animate: bool) -> None:
-        shown = self._elide(label, theming.styled_case(text))
+        shown = self._elide(label, theming.styled_case(text))  # the song's, not tide's
         # Pinned to the art width like the mini's — same rescue.
         label.setToolTip(text)
         if animate:
@@ -984,7 +984,7 @@ class FullscreenPlayer(QWidget):
             text = "this graphics card can't draw visualizers"
         else:
             text = f"{slug} · {fs_vis.blurb(slug)}"
-        self._vis_note.setText(theming.styled_case(text))
+        self._vis_note.setText(theming.phrase(text))
         self._vis_note_timer.start()
         self._zen_wake()
         if self.isVisible():
@@ -1415,10 +1415,10 @@ class FullscreenPlayer(QWidget):
         under its lyric items (LyricsView.set_menu_extra)."""
         s = self._settings()
 
-        backdrop = menu.addMenu(theming.styled_case("backdrop"))
+        backdrop = menu.addMenu(theming.phrase("backdrop"))
         current_style = s.fullscreen_backdrop_style or "follow"
         for label, slug in _BACKDROP_CHOICES:
-            act = QAction(theming.styled_case(label), backdrop)
+            act = QAction(theming.phrase(label), backdrop)
             act.setCheckable(True)
             act.setChecked(slug == current_style)
             act.triggered.connect(
@@ -1427,43 +1427,43 @@ class FullscreenPlayer(QWidget):
             )
             backdrop.addAction(act)
 
-        vis_menu = menu.addMenu(theming.styled_case("visualizer"))
+        vis_menu = menu.addMenu(theming.phrase("visualizer"))
         vis_menu.setToolTipsVisible(True)
         current_vis = self._visualizer_slug()
         can_draw = fs_vis.available() and not self._vis_failed
         for slug in fs_vis.slugs():
-            act = QAction(theming.styled_case(slug), vis_menu)
+            act = QAction(theming.phrase(slug), vis_menu)
             act.setCheckable(True)
             act.setChecked(slug == current_vis)
-            act.setToolTip(theming.styled_case(fs_vis.blurb(slug)))
+            act.setToolTip(theming.phrase(fs_vis.blurb(slug)))
             act.setEnabled(can_draw or slug == fs_vis.OFF)
             act.triggered.connect(
                 lambda _checked=False, slug=slug: self._set_visualizer(slug)
             )
             vis_menu.addAction(act)
         vis_menu.addSeparator()
-        nxt = QAction(theming.styled_case("next (v)"), vis_menu)
+        nxt = QAction(theming.phrase("next (v)"), vis_menu)
         nxt.setEnabled(can_draw)
         nxt.triggered.connect(lambda _checked=False: self._next_visualizer())
         vis_menu.addAction(nxt)
 
         menu.addSeparator()
-        lyr = QAction(theming.styled_case("lyrics pane"), menu)
+        lyr = QAction(theming.phrase("lyrics pane"), menu)
         lyr.setCheckable(True)
         lyr.setChecked(self._pane == "lyrics")
         lyr.triggered.connect(lambda _checked=False: self._on_lyrics_btn())
         menu.addAction(lyr)
-        que = QAction(theming.styled_case("queue pane"), menu)
+        que = QAction(theming.phrase("queue pane"), menu)
         que.setCheckable(True)
         que.setChecked(self._pane == "queue")
         que.triggered.connect(lambda _checked=False: self._on_queue_btn())
         menu.addAction(que)
-        kar = QAction(theming.styled_case("karaoke mode"), menu)
+        kar = QAction(theming.phrase("karaoke mode"), menu)
         kar.setCheckable(True)
         kar.setChecked(self.lyrics_panel.karaoke_check.isChecked())
         kar.triggered.connect(lambda _checked=False: self._toggle_karaoke())
         menu.addAction(kar)
-        pulse = QAction(theming.styled_case("bass pulse"), menu)
+        pulse = QAction(theming.phrase("bass pulse"), menu)
         pulse.setCheckable(True)
         pulse.setChecked(bool(s.fullscreen_pulse))
         pulse.triggered.connect(
@@ -1473,6 +1473,6 @@ class FullscreenPlayer(QWidget):
         menu.addAction(pulse)
 
         menu.addSeparator()
-        exit_act = QAction(theming.styled_case("exit fullscreen"), menu)
+        exit_act = QAction(theming.phrase("exit fullscreen"), menu)
         exit_act.triggered.connect(self._request_exit)
         menu.addAction(exit_act)

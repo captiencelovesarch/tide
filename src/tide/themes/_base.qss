@@ -381,14 +381,21 @@ QTabWidget::pane {
 /*[endif]*/
     border-radius: @radius;
 }
+/*[if modern]*/
+/* the bar itself is clear: it used to take the page's flat fill and sit
+   as a dark strip across the backdrop. each tab is a pill on its own,
+   the same face as the pill buttons (BracketButton role="pill"). */
+QTabBar { background: transparent; }
+/*[endif]*/
 QTabBar::tab {
 /*[if brutalist]*/
     background: @bg;
+    color: @dim;
 /*[endif]*/
 /*[if modern]*/
-    background: transparent;
+    background: @surface_1;
+    color: @fg;
 /*[endif]*/
-    color: @dim;
 /*[if brutalist]*/
     border: @border solid @border_col;
     border-bottom: 0;
@@ -397,13 +404,20 @@ QTabBar::tab {
 /*[endif]*/
 /*[if modern]*/
     border: 0;
-    padding: 8px 16px;
-    margin-right: 4px;
+    padding: 6px 14px;
+    margin-right: 6px;
+    margin-bottom: 8px;
     border-radius: @radius;
 /*[endif]*/
 }
+/*[if brutalist]*/
 QTabBar::tab:selected { color: @fg; background: @bg_alt; }
 QTabBar::tab:hover { color: @fg; }
+/*[endif]*/
+/*[if modern]*/
+QTabBar::tab:selected { background: @surface_2; color: @accent; }
+QTabBar::tab:hover { background: @surface_2; }
+/*[endif]*/
 
 /* ---------- list / tree views ---------- */
 QListView, QListWidget, QTreeView {

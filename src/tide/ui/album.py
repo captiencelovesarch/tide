@@ -185,7 +185,8 @@ class AlbumView(QWidget):
         self._art_for_browse_id = browse_id
         self.add_library_btn.hide()
         self.heading.set_label(f"album · loading…")
-        self.title_label.setText(theming.styled_case(title_hint or "loading…"))
+        self.title_label.setText(theming.styled_case(title_hint) if title_hint
+                                 else theming.phrase("loading…"))
         self.artist_label.setText("")
         self.meta_label.setText("")
         self.description_label.setText("")
@@ -194,7 +195,7 @@ class AlbumView(QWidget):
             self._fetch_cover(browse_id, thumbnail_hint)
         else:
             self._set_cover_placeholder()
-        self.status_message.emit(theming.styled_case(f"loading album…"))
+        self.status_message.emit(theming.phrase("loading album…"))
 
         thread = QThread()
         worker = _AlbumWorker(self.api, browse_id)
@@ -212,7 +213,7 @@ class AlbumView(QWidget):
 
     def _on_done(self, detail: api.AlbumDetail | None) -> None:
         if detail is None:
-            self._on_failed("album not found")
+            self._on_failed(theming.phrase("album not found"))
             return
         if self._current_browse_id != detail.browse_id:
             return  # user already navigated away
@@ -221,8 +222,9 @@ class AlbumView(QWidget):
         self.heading.set_label(f"album · {len(detail.tracks)}")
         self.title_label.setText(theming.styled_case(detail.title))
         self.artist_label.setText(theming.styled_case(detail.artists or ""))
-        meta_parts = [p for p in (detail.year, detail.duration, f"{detail.track_count} tracks") if p]
-        self.meta_label.setText(theming.styled_case("  ·  ".join(meta_parts)))
+        meta_parts = [theming.styled_case(p) for p in (detail.year, detail.duration) if p]
+        meta_parts.append(theming.phrase("{} tracks", detail.track_count))
+        self.meta_label.setText("  ·  ".join(meta_parts))
         self.description_label.setText(theming.styled_case(detail.description or ""))
         self.description_label.setVisible(bool(detail.description))
 
@@ -240,11 +242,11 @@ class AlbumView(QWidget):
             hasattr(self.api, "supports")
             and self.api.supports("playlist_edit")
             and detail.playlist_id))
-        self.status_message.emit(theming.styled_case(f"{detail.title} · {len(detail.tracks)} tracks"))
+        self.status_message.emit(theming.phrase("{} · {} tracks", detail.title, len(detail.tracks)))
 
     def _on_failed(self, msg: str) -> None:
         self.heading.set_label("album load failed")
-        self.status_message.emit(f"album: {msg}")
+        self.status_message.emit(theming.phrase("album: {}", msg))
 
     # ---------- add to library (v1.5) ----------
 
@@ -279,15 +281,15 @@ class AlbumView(QWidget):
         self.add_library_btn.setEnabled(not ok)
         if ok:
             self.add_library_btn.setLabel("in library ✓")
-            self.status_message.emit(theming.styled_case("album saved to library"))
+            self.status_message.emit(theming.phrase("album saved to library"))
         else:
-            self.status_message.emit(theming.styled_case("couldn't save album"))
+            self.status_message.emit(theming.phrase("couldn't save album"))
 
     # ---------- cover art ----------
 
     def _set_cover_placeholder(self) -> None:
         self.cover.setPixmap(QPixmap())
-        self.cover.setText(theming.styled_case("[ art ]"))
+        self.cover.setText(theming.phrase("[ art ]"))
 
     def _fetch_cover(self, browse_id: str, url: str) -> None:
         if not url:
@@ -332,11 +334,11 @@ class AlbumView(QWidget):
             return
         menu = QMenu(self.tracks)
         menu.setAttribute(Qt.WA_DeleteOnClose)
-        a_play = QAction("play now", menu)
-        a_next = QAction("play next", menu)
-        a_add = QAction("add to queue", menu)
-        a_radio = QAction("start radio from here", menu)
-        a_play_from = QAction("play album from here", menu)
+        a_play = QAction(theming.phrase("play now"), menu)
+        a_next = QAction(theming.phrase("play next"), menu)
+        a_add = QAction(theming.phrase("add to queue"), menu)
+        a_radio = QAction(theming.phrase("start radio from here"), menu)
+        a_play_from = QAction(theming.phrase("play album from here"), menu)
         for a in (a_play, a_next, a_add, a_radio, a_play_from):
             menu.addAction(a)
         a_play.triggered.connect(lambda: self.play_now_requested.emit(tr, False))
