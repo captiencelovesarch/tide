@@ -17,11 +17,12 @@ page, and a spin read as a jump per notch.)
 
 What it leaves alone:
   * touchpads: anything with a scroll phase (fingers down, moving, up),
-    from a touchpad device, or arriving in steps much smaller than a
-    notch. Those are already a stream of small steps, and easing them
-    makes the page lag behind the fingers. Pixel deltas say nothing: on
-    wayland a plain mouse wheel carries them too, and checking for them
-    switched the glide off for every wheel there.
+    or arriving in steps much smaller than a notch. Those are already a
+    stream of small steps, and easing them makes the page lag behind the
+    fingers. Neither pixel deltas nor the device type say anything: on
+    KDE wayland a plain mouse wheel carries pixel deltas and Qt reports
+    it as a TouchPad device. Trusting either switched the glide off for
+    every wheel there (the user's Razer: 120 a notch, no phase, "TouchPad").
   * ctrl+wheel (zoom) and wheels whose axis the area can't scroll, so a
     wheel over a sideways row inside the page still scrolls the page.
   * the mechanical motion profile (brutalist, reduced motion) and motion
@@ -33,10 +34,11 @@ over at once: the glide stops where it is.
 from __future__ import annotations
 
 import math
+import os
+import sys
 import time
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Qt
-from PySide6.QtGui import QInputDevice
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication
 
 from . import motion
@@ -62,6 +64,13 @@ _MIN_NOTCH = 60
 _LINE_PX = 34
 # A stalled frame (the song-change restyle) must not teleport the page.
 _MAX_DT = 0.05
+# TIDE_SCROLL_DEBUG=1 writes one line per wheel decision and per glide
+# (frames, frame times) to stderr: how to see what a real wheel gets.
+_DEBUG = bool(os.environ.get("TIDE_SCROLL_DEBUG"))
+
+
+def _log(area, text: str) -> None:
+    print(f"tide: scroll {type(area).__name__}: {text}", file=sys.stderr, flush=True)
 
 
 def enabled() -> bool:
@@ -198,29 +207,37 @@ class SmoothScroll(QObject):
             return True
         return False
 
+    def _skip(self, ev, why: str) -> bool:
+        if _DEBUG and why != "nothing to scroll":
+            try:
+                kind = ev.pointingDevice().type().name
+            except Exception:
+                kind = "?"
+            _log(self._area, f"passed on ({why}): angle {ev.angleDelta().toTuple()} "
+                             f"pixel {ev.pixelDelta().toTuple()} phase {ev.phase().name} "
+                             f"device {kind}")
+        return False
+
     def _wheel(self, ev) -> bool:
         if not enabled():
-            return False
+            return self._skip(ev, f"motion {motion.intensity().value} / {motion.profile()}")
         if ev.modifiers() & Qt.ControlModifier:
-            return False
-        # a touchpad: a begin-update-end phase, or the device says so
+            return self._skip(ev, "ctrl")
+        # a touchpad: a begin-update-end phase (fingers), or steps much
+        # finer than a notch (below). Not the device type: KDE wayland
+        # reports a mouse wheel as a TouchPad.
         if ev.phase() != Qt.NoScrollPhase:
-            return False
-        try:
-            if ev.pointingDevice().type() == QInputDevice.DeviceType.TouchPad:
-                return False
-        except Exception:
-            pass
+            return self._skip(ev, "scroll phase, a touchpad")
         angle = ev.angleDelta()
         horizontal = abs(angle.x()) > abs(angle.y())
         axis = self._h if horizontal else self._v
         delta = angle.x() if horizontal else angle.y()
         if abs(delta) < _MIN_NOTCH:
-            return False
+            return self._skip(ev, "step under half a notch")
         notches = delta / 120.0
         bar = axis.bar
         if bar.maximum() <= bar.minimum():
-            return False
+            return self._skip(ev, "nothing to scroll")
         # the distance qt itself would have gone: the system's lines per
         # notch times the bar's line step, or a page with shift held
         if ev.modifiers() & Qt.ShiftModifier:
@@ -229,7 +246,9 @@ class SmoothScroll(QObject):
             step = float(QApplication.wheelScrollLines()
                          * max(bar.singleStep(), _line_px()))
         if not axis.push(-notches * step):
-            return False
+            return self._skip(ev, "at the end")
+        if _DEBUG:
+            _log(self._area, f"notch {notches:+.2f} -> {-notches * step:+.0f} px")
         self._run()
         return True
 
@@ -237,6 +256,9 @@ class SmoothScroll(QObject):
         if not self._timer.isActive():
             self._last = time.perf_counter()
             self._timer.start(_frame_ms(self._area))
+            if _DEBUG:
+                self._stats = [self._last, 0, 0.0, float(self._v.bar.value()),
+                               float(self._h.bar.value())]
 
     def glide(self, dx: float = 0.0, dy: float = 0.0) -> None:
         """Move by (dx, dy) px the way a wheel would: a glide where motion
@@ -311,8 +333,20 @@ class SmoothScroll(QObject):
         for axis in (self._v, self._h):
             if axis.active and axis.step(dt):
                 busy = True
+        stats = getattr(self, "_stats", None) if _DEBUG else None
+        if stats is not None:
+            stats[1] += 1
+            stats[2] = max(stats[2], now - (stats[0] if stats[1] == 1 else self._prev_tick))
+            self._prev_tick = now
         if not busy:
             self._timer.stop()
+            if stats is not None:
+                took = now - stats[0]
+                moved = (self._v.bar.value() - stats[3]) + (self._h.bar.value() - stats[4])
+                _log(self._area, f"glide {moved:+.0f} px in {stats[1]} frames over "
+                                 f"{took * 1000:.0f} ms (avg {took * 1000 / max(1, stats[1]):.1f} ms, "
+                                 f"worst {stats[2] * 1000:.1f} ms; timer {_frame_ms(self._area)} ms)")
+                self._stats = None
 
     def stop(self) -> None:
         self._timer.stop()

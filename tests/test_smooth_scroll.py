@@ -78,6 +78,21 @@ class SmoothScrollTest(unittest.TestCase):
         self.assertGreater(self.bar.value(), 0)
         self.assertFalse(self.smooth._timer.isActive())
 
+    def test_a_wheel_qt_calls_a_touchpad_glides(self) -> None:
+        # KDE wayland: a mouse wheel, 120 a notch, no phase, reported as a
+        # TouchPad device. The device check left every notch jumping.
+        from PySide6.QtGui import QInputDevice, QPointingDevice
+        pad = QPointingDevice("pad", 99, QInputDevice.DeviceType.TouchPad,
+                              QPointingDevice.PointerType.Finger,
+                              QInputDevice.Capability.Scroll, 1, 3)
+        ev = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, -15),
+                         QPoint(0, -120), Qt.NoButton, Qt.NoModifier,
+                         Qt.NoScrollPhase, False, Qt.MouseEventNotSynthesized, pad)
+        QApplication.sendEvent(self.area.viewport(), ev)
+        self.assertEqual(self.bar.value(), 0)
+        self.glide()
+        self.assertEqual(self.bar.value(), self.step)
+
     def test_a_wayland_wheel_glides(self) -> None:
         # a mouse wheel on wayland carries pixel deltas too; taking those
         # for a touchpad left every wheel there stepping

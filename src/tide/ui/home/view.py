@@ -50,6 +50,7 @@ from ... import (api, history as history_module, home_feed, qthreads,
                  session as session_module, theming)
 from ..card import Card, CardGrid
 from ..headings import Heading, line_heading as _line_heading
+from ..paging import PagedRow
 from ..widgets import BracketButton
 from . import patterns
 
@@ -860,8 +861,10 @@ class HomeView(QWidget):
             w.item_activated.connect(self._dispatch_item)
         elif pattern == "circle_row":
             w = patterns.circle_row(shelf.items, self._dispatch_item)
+            label.add_tail(w.arrows())
         else:
             w = patterns.shelf_row(shelf.items, self._dispatch_item)
+            label.add_tail(w.arrows())
         self._append(w)
 
     # ---------- new for you ----------
@@ -964,7 +967,10 @@ class HomeView(QWidget):
             return
         widgets: list[QWidget] = []
         if title is not None:
-            widgets.append(patterns.ShelfHeader(title))
+            header = patterns.ShelfHeader(title)
+            if isinstance(body, PagedRow):
+                header.add_tail(body.arrows())
+            widgets.append(header)
         widgets.append(body)
         idx = sum(len(ws) for w, ws in self._extras_present.items()
                   if w < weight)

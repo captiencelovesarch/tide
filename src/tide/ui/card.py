@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 from .. import theming
 from . import art_cache, legibility
 from .flow import ResponsiveGrid
+from .paging import PagedRow
 
 
 def _qcolor(theme, key: str, default: str) -> QColor:
@@ -390,8 +391,10 @@ def _draw_play_badge(p: QPainter, art: QRectF, fill: QColor, ink: QColor,
     p.restore()
 
 
-class ShelfRow(QScrollArea):
-    """Horizontal scrolling row of cards. Used by the Explore page."""
+class ShelfRow(PagedRow, QScrollArea):
+    """Horizontal scrolling row of cards (home, artist and song pages).
+    Calling ``arrows()`` swaps its scrollbar for a ‹ › pair the caller
+    puts in the shelf's header (``paging.PagedRow``)."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -419,10 +422,26 @@ class ShelfRow(QScrollArea):
     def _apply_scaled_height(self) -> None:
         from . import scale as _scale
         # Match a scaled Card's outer footprint plus a fixed gutter for text
-        # overflow + scrollbar reserve.
+        # overflow + scrollbar reserve (a paged row has no bar to make room for).
         self.setFixedHeight(
-            _scale.px(Card.THUMB + Card.TEXT_HEIGHT + 2 * Card.MARGIN) + _scale.px(14)
+            _scale.px(Card.THUMB + Card.TEXT_HEIGHT + 2 * Card.MARGIN)
+            + _scale.px(6 if self.paged() else 14)
         )
+
+    # -- paging (PagedRow) --
+
+    def page_pitch(self) -> int:
+        for i in range(self._layout.count()):
+            w = self._layout.itemAt(i).widget()
+            if w is not None and w.width() > 0:
+                return w.width() + self.page_gap()
+        return max(1, self.viewport().width())
+
+    def page_gap(self) -> int:
+        return self._layout.spacing()
+
+    def on_paged(self) -> None:
+        self._apply_scaled_height()
 
     def add_card(self, card: Card) -> None:
         self._layout.addWidget(card)

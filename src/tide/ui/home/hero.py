@@ -31,7 +31,7 @@ from PySide6.QtGui import (
     QColor, QFont, QFontInfo, QFontMetrics, QPainter, QPainterPath, QPen,
 )
 from PySide6.QtWidgets import (
-    QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget,
+    QBoxLayout, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from ... import glyphs, theming
@@ -55,8 +55,11 @@ class NowState:
     count: int = 0                       # songs in the queue
     shuffle: bool = False
     radio: bool = False
-    upcoming: list = field(default_factory=list)    # [(row, Track)]
+    upcoming: list = field(default_factory=list)    # [(row, Track)], in play order
     more: int = 0                        # songs left after ``upcoming``
+    # under shuffle only the next pick is known: these are some of the
+    # songs still waiting in the shuffle (queue order), ``more`` counts all
+    pool: list = field(default_factory=list)        # [(row, Track)]
 
 
 def _modern(theme) -> bool:
@@ -461,8 +464,9 @@ class _TextRow(_Themed):
 
     clicked = Signal()
 
-    def __init__(self, num: int, track, right: str = "",
+    def __init__(self, num: int | None, track, right: str = "",
                  parent: QWidget | None = None) -> None:
+        # num None: "--", for a song with no place in line (a shuffle's)
         self._num, self._track, self._right = num, track, right
         self._hover = False
         super().__init__(parent)
@@ -502,7 +506,7 @@ class _TextRow(_Themed):
                            _tok(theme, "accent", "#d4b95e"))
         flags = int(Qt.AlignLeft | Qt.AlignVCenter)
         h = self.height()
-        num = f"{self._num:02d}  "
+        num = "--  " if self._num is None else f"{self._num:02d}  "
         x = 0
         p.setPen(dim)
         p.drawText(QRect(x, 0, fm.horizontalAdvance(num), h), flags, num)
@@ -825,6 +829,77 @@ class _DayBars(_Themed):
 # ---------- the zones ----------
 
 
+class _FitList(_Box):
+    """A dim label over as many rows as the room allows. The continue
+    card is as tall as the week beside it; this is what fills it, rather
+    than air. Rows that don't fit hide; ``fitted`` says how many show."""
+
+    fitted = Signal(int)
+
+    def __init__(self, words: str, rows: list, *, modern: bool,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._label = _Text(words=words, ink="dim", parent=self)
+        self._rows = list(rows)
+        for r in self._rows:
+            r.setParent(self)
+        self._gap = _scale.px(2) if modern else 0
+        self._under_label = _scale.px(4) if modern else _scale.px(2)
+        self._shown = -1
+        self._want = 2
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_want(self, rows: int) -> None:
+        """How many rows it asks room for when nothing beside it is taller."""
+        if rows != self._want:
+            self._want = rows
+            self.updateGeometry()
+
+    def shown(self) -> int:
+        return max(0, self._shown)
+
+    def _heights(self) -> list[int]:
+        return [r.sizeHint().height() for r in self._rows]
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        # on its own (nothing taller beside it): two rows stacked, three
+        # when it sits beside the song in a wide card
+        hs = self._heights()[:self._want]
+        h = self._label.sizeHint().height() + self._under_label
+        h += sum(hs) + self._gap * max(0, len(hs) - 1)
+        return QSize(_scale.px(240), h)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(_scale.px(120), 0)
+
+    def resizeEvent(self, ev) -> None:  # noqa: N802
+        super().resizeEvent(ev)
+        self._place()
+
+    def showEvent(self, ev) -> None:  # noqa: N802
+        super().showEvent(ev)
+        self._place()
+
+    def _place(self) -> None:
+        w, room = self.width(), self.height()
+        lh = self._label.sizeHint().height()
+        y = lh + self._under_label
+        shown = 0
+        for r, h in zip(self._rows, self._heights()):
+            if y + h <= room:
+                r.setGeometry(0, y, w, h)
+                r.show()
+                y += h + self._gap
+                shown += 1
+            else:
+                r.hide()
+        self._label.setGeometry(0, 0, w, lh)
+        self._label.setVisible(shown > 0)
+        if shown != self._shown:
+            self._shown = shown
+            self.fitted.emit(shown)
+
+
 def _button(words: str, *, icon: str | None = None, cta: bool = False,
             modern: bool = True) -> BracketButton:
     b = BracketButton(words)
@@ -862,9 +937,50 @@ class _Continue(QWidget):
         self._col.setSpacing(0)
         self._body: QWidget | None = None
         self.rows: list = []
+        self.footer = None
+        self._split = None
+        self._main = self._side = self._side_col = self._fit = None
+        self._listed = False
+        self._wide: bool | None = None
 
     def mode(self) -> str:
         return self._mode
+
+    # Wider than this (the card alone across the page) and the list goes
+    # beside the song instead of under it: under it, half the card was air.
+    WIDE = 600
+
+    def is_split(self) -> bool:
+        return bool(self._wide)
+
+    def resizeEvent(self, ev) -> None:  # noqa: N802
+        super().resizeEvent(ev)
+        self._arrange()
+
+    def _arrange(self, force: bool = False) -> None:
+        split = self._split
+        if split is None:
+            return
+        wide = self._listed and self.width() >= _scale.px(self.WIDE)
+        if not force and wide == self._wide:
+            return
+        self._wide = wide
+        modern = self._modern
+        if wide:
+            split.setDirection(QBoxLayout.LeftToRight)
+            split.setSpacing(_scale.px(28) if modern else _scale.px(16))
+            split.setStretchFactor(self._main, 1)
+            split.setStretchFactor(self._side, 1)
+            self._side_col.setContentsMargins(0, 0, 0, 0)
+        else:
+            split.setDirection(QBoxLayout.TopToBottom)
+            split.setSpacing(0)
+            split.setStretchFactor(self._main, 0 if self._listed else 1)
+            split.setStretchFactor(self._side, 1 if self._listed else 0)
+            self._side_col.setContentsMargins(
+                0, _scale.px(16) if modern else _scale.px(8), 0, 0)
+        if self._fit is not None:
+            self._fit.set_want(3 if wide else 2)
 
     def art_px(self) -> int:
         return _scale.px(self.ART_MODERN if self._modern else self.ART)
@@ -882,6 +998,7 @@ class _Continue(QWidget):
         key = (mode, _vid(track) or _vid(self._last),
                tuple(_vid(t) for _r, t in (now.upcoming if now else ())),
                tuple(r for r, _t in (now.upcoming if now else ())),
+               tuple(_vid(t) for _r, t in (getattr(now, "pool", ()) if now else ())),
                getattr(now, "shuffle", False), getattr(now, "radio", False),
                getattr(now, "count", 0), getattr(now, "index", -1),
                getattr(now, "more", 0),
@@ -912,16 +1029,34 @@ class _Continue(QWidget):
             self._body.deleteLater()
         self._progress = None
         self.rows = []
+        self.footer = None
+        self._fit = None
+        gap = _scale.px(10) if self._modern else _scale.px(4)
         body = _Box(self)
-        col = QVBoxLayout(body)
+        # the song (main) and the songs after it (side): stacked in a
+        # narrow card, side by side in a wide one (_arrange)
+        split = QBoxLayout(QBoxLayout.TopToBottom, body)
+        split.setContentsMargins(0, 0, 0, 0)
+        main, side = _Box(), _Box()
+        col = QVBoxLayout(main)
         col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(_scale.px(10) if self._modern else _scale.px(4))
+        col.setSpacing(gap)
+        self._side_col = QVBoxLayout(side)
+        self._side_col.setContentsMargins(0, 0, 0, 0)
+        self._side_col.setSpacing(gap)
+        split.addWidget(main)
+        split.addWidget(side)
         build = {"next": self._build_next, "resume": self._build_resume,
                  "last": self._build_resume, "empty": self._build_empty}[self._mode]
-        build(col, now)
+        # True: the builder put a list in, which takes the spare room
+        self._listed = bool(build(col, now))
         col.addStretch(1)
+        if not self._listed:
+            side.hide()
+        self._split, self._main, self._side = split, main, side
         self._body = body
         self._col.addWidget(body)
+        self._arrange(force=True)
 
     def _head(self, col: QVBoxLayout, words: str) -> None:
         if self._modern:
@@ -929,19 +1064,69 @@ class _Continue(QWidget):
         else:
             col.addWidget(_Rule(words))
 
-    def _build_empty(self, col, _now) -> None:
+    def _build_empty(self, col, _now) -> bool:
         self._head(col, "your music")
         col.addWidget(_Text(words="play something and it shows up here", ink="dim"))
+        return False
 
-    def _build_resume(self, col, now) -> None:
+    def _add_list(self, col, words: str, entries: list, *, first_num: int | None,
+                  left_after: int, shuffle: bool, radio: bool) -> bool:
+        """The songs to come under the featured one, as many as fit, and
+        a line under them for the rest. ``entries`` [(row, Track)];
+        ``left_after`` the songs beyond them. True when the list is in
+        (it takes the card's spare height)."""
+        modern = self._modern
+        rows = []
+        for i, (row, track) in enumerate(entries):
+            num = None if first_num is None else first_num + i
+            w = _SongRow(track, art=36) if modern else _TextRow(num, track)
+            w.clicked.connect(lambda r=row: self.row.emit(r))
+            self.rows.append(w)
+            rows.append(w)
+        fit = None
+        side = self._side_col if self._side_col is not None else col
+        if rows:
+            fit = _FitList(words, rows, modern=modern)
+            side.addWidget(fit, stretch=1)
+            self._fit = fit
+        footer = _Text(words="", ink="dim")
+        # a hidden footer keeps its line, so showing it never moves rows
+        policy = footer.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        footer.setSizePolicy(policy)
+
+        def say(shown: int) -> None:
+            left = left_after + len(rows) - shown
+            if left > 0:
+                footer.set_words("{} more in the shuffle" if shuffle
+                                 else "{} more in the queue", left)
+                footer.show()
+            elif radio:
+                footer.set_words("radio keeps it going after these")
+                footer.show()
+            else:
+                footer.hide()
+
+        say(min(len(rows), 2))
+        if fit is not None:
+            fit.fitted.connect(say)
+            self.footer = footer
+        if rows or left_after > 0 or radio:
+            (side if fit is not None else col).addWidget(footer)
+        return fit is not None
+
+    def _build_resume(self, col, now) -> bool:
         modern = self._modern
         resume = self._mode == "resume"
         track = now.track if resume else self._last
         self._head(col, "pick up where you left off" if resume else "last played")
-        if modern:
-            # the card is as tall as the week beside it: the song sits in
-            # the middle of what's left, not stuck under the label
+        after = (list(now.upcoming) + list(now.pool)) if (resume and now is not None) else []
+        if modern and not after:
+            # the card is as tall as the week beside it: with nothing to
+            # list under it, the song sits in the middle of what's left
             col.addStretch(1)
+        elif modern:
+            col.addSpacing(_scale.px(6))
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(_scale.px(16) if modern else _scale.px(12))
@@ -988,17 +1173,26 @@ class _Continue(QWidget):
         text.addLayout(buttons)
         row.addLayout(text, stretch=1)
         col.addLayout(row)
+        if not after:
+            return False
+        if now.shuffle:
+            return self._add_list(col, "still in the shuffle", after, first_num=None,
+                                  left_after=max(0, now.more - len(now.pool)),
+                                  shuffle=True, radio=now.radio)
+        return self._add_list(col, "after this one", after, first_num=1,
+                              left_after=now.more, shuffle=False, radio=now.radio)
 
-    def _build_next(self, col, now) -> None:
+    def _build_next(self, col, now) -> bool:
         """While something plays: the next song as big as the resume card
         shows its song (the bar below already shows what's playing), with
-        Play now and the way to the queue; the two after it under that.
-        Under shuffle only the next pick is known, so it stands alone."""
+        Play now and the way to the queue, then the songs after it, as
+        many as the card has room for. Under shuffle only the next pick
+        is known: under it go songs still waiting in the shuffle."""
         modern = self._modern
         self._head(col, "up next")
-        if modern:
-            col.addStretch(1)
         if not now.upcoming:
+            if modern:
+                col.addStretch(1)
             col.addWidget(_Text(words="nothing queued after this one",
                                 scale=1.15 if modern else 1.0))
             col.addWidget(_Text(words="radio can keep it going from this song", ink="dim"))
@@ -1014,7 +1208,9 @@ class _Continue(QWidget):
             line.addWidget(queue)
             line.addStretch(1)
             col.addLayout(line)
-            return
+            return False
+        if modern:
+            col.addSpacing(_scale.px(6))
         first_row, first = now.upcoming[0]
         feature = QHBoxLayout()
         feature.setContentsMargins(0, 0, 0, 0)
@@ -1054,22 +1250,13 @@ class _Continue(QWidget):
         feature.addLayout(text, stretch=1)
         col.addLayout(feature)
 
-        rest = now.upcoming[1:3]
-        if rest:
-            col.addSpacing(_scale.px(6) if modern else _scale.px(4))
-            col.addWidget(_Text(words="after that", ink="dim"))
-            for i, (row, track) in enumerate(rest):
-                w = _SongRow(track, art=36) if modern else _TextRow(i + 2, track)
-                w.clicked.connect(lambda r=row: self.row.emit(r))
-                self.rows.append(w)
-                col.addWidget(w)
-        if now.shuffle and now.more > 0:
-            col.addWidget(_Text(words="then shuffled from {} songs", names=(now.more,),
-                                ink="dim"))
-        elif now.more > 0:
-            col.addWidget(_Text(words="{} more in the queue", names=(now.more,), ink="dim"))
-        elif now.radio:
-            col.addWidget(_Text(words="radio keeps it going after these", ink="dim"))
+        if now.shuffle:
+            return self._add_list(col, "still in the shuffle", list(now.pool),
+                                  first_num=None,
+                                  left_after=max(0, now.more - len(now.pool)),
+                                  shuffle=True, radio=now.radio)
+        return self._add_list(col, "after that", list(now.upcoming[1:]), first_num=2,
+                              left_after=now.more, shuffle=False, radio=now.radio)
 
 
 class _Week(QWidget):

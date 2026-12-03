@@ -2982,19 +2982,33 @@ class MainWindow(QMainWindow):
         state = getattr(self.player, "state", None)
         playing = state in (PlayState.PLAYING, PlayState.LOADING)
         upcoming: list = []
+        pool: list = []
         more = 0
+        # the hero lists as many of these as its card has room for
+        LIST = 12
         if cur is not None:
             tracks = q.tracks
             if q.shuffle_enabled:
                 nxt = q.peek_next()     # commits the pick, like the up-next line
                 if nxt is not None:
                     upcoming = [(q.row_of(nxt.video_id), nxt)]
-                left = sum(1 for i, t in enumerate(tracks) if i != q.current_index
-                           and t.video_id not in getattr(q, "_played_vids", set()))
-                more = max(0, left - len(upcoming))
+                played = getattr(q, "_played_vids", set())
+                taken = {nxt.video_id} if nxt is not None else set()
+                n = len(tracks)
+                waiting = []
+                # the rows after this one first, wrapping round: songs
+                # still to come in the shuffle, in queue order
+                for k in range(1, n):
+                    i = (q.current_index + k) % n
+                    t = tracks[i]
+                    if t.video_id in played or t.video_id in taken:
+                        continue
+                    waiting.append((i, t))
+                pool = waiting[:LIST]
+                more = len(waiting)
             else:
                 start = q.current_index + 1
-                upcoming = [(i, tracks[i]) for i in range(start, min(len(tracks), start + 3))]
+                upcoming = [(i, tracks[i]) for i in range(start, min(len(tracks), start + 1 + LIST))]
                 more = max(0, len(tracks) - start - len(upcoming))
         duration = 0.0
         try:
@@ -3007,7 +3021,7 @@ class MainWindow(QMainWindow):
                         position=float(getattr(self, "_last_position", 0.0) or 0.0),
                         duration=duration, index=q.current_index, count=q.rowCount(),
                         shuffle=q.shuffle_enabled, radio=q.radio_enabled,
-                        upcoming=upcoming, more=more)
+                        upcoming=upcoming, more=more, pool=pool)
 
     def _home_now_changed(self, *_args) -> None:
         view = getattr(self, "explore_view", None)

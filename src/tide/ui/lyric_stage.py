@@ -1256,8 +1256,11 @@ class LyricStage(QWidget):
         self.update()
 
     def wheelEvent(self, ev) -> None:
+        # pixel deltas are a touchpad's own distance, but only with a
+        # scroll phase: on KDE wayland a mouse wheel carries 15 px a
+        # notch too, and following those barely moved the lyrics
         pixels = ev.pixelDelta().y()
-        if pixels:
+        if pixels and ev.phase() != Qt.NoScrollPhase:
             dy = -float(pixels)
         else:
             dy = -ev.angleDelta().y() / 120.0 * self._row_h * 1.6

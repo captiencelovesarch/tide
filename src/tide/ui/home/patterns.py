@@ -34,6 +34,7 @@ from .. import art_cache, legibility
 from ..card import Card, ShelfRow
 from ..flow import FlowLayout, ResponsiveGrid
 from ..headings import Heading
+from ..paging import PagedRow
 from ..widgets import BracketButton
 
 
@@ -326,7 +327,7 @@ class ShelfHeader(QWidget):
 # ---------- patterns ----------
 
 
-class TapGrid(QScrollArea):
+class TapGrid(PagedRow, QScrollArea):
     """Quick-picks: 4-row columns of compact rows, paged sideways. The
     columns are sized so a whole number of them fills the width; the rest
     run past the right edge. ``arrows()`` gives the ‹ › pair for the
@@ -346,9 +347,6 @@ class TapGrid(QScrollArea):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setWidgetResizable(True)
         self.setFrameShape(QScrollArea.NoFrame)
-        self._arrows: QWidget | None = None
-        self.prev_btn: BracketButton | None = None
-        self.next_btn: BracketButton | None = None
         self.grid = ResponsiveGrid(
             min_tile=_scale.px(self.MIN_COL), max_tile=_scale.px(self.MAX_COL),
             gap=_scale.px(14), row_gap=_scale.px(4), rows=self.ROWS)
@@ -358,11 +356,6 @@ class TapGrid(QScrollArea):
             self.grid.add(row)
         self.setWidget(self.grid)
         self.setFixedHeight(self.block_height())
-        from .. import smooth_scroll
-        smooth_scroll.install(self)
-        bar = self.horizontalScrollBar()
-        bar.rangeChanged.connect(self._sync_arrows)
-        bar.valueChanged.connect(self._sync_arrows)
 
     @classmethod
     def block_height(cls) -> int:
@@ -375,55 +368,17 @@ class TapGrid(QScrollArea):
         super().resizeEvent(ev)
         self.grid.set_avail_width(self.viewport().width())
 
-    # -- paging --
+    # -- paging (PagedRow) --
 
-    def arrows(self) -> QWidget:
-        """The ‹ › pair (``[<] [>]`` in brutalist), made once. Hidden while
-        everything fits; each end's arrow greys out when you're there."""
-        if self._arrows is None:
-            from .. import scale as _scale
-            box = QWidget()
-            lay = QHBoxLayout(box)
-            lay.setContentsMargins(0, 0, 0, 0)
-            lay.setSpacing(_scale.px(4))
-            for attr, label, key, tip, way in (
-                    ("prev_btn", "<", "chevron_left", "previous page", -1),
-                    ("next_btn", ">", "chevron_right", "next page", 1)):
-                b = BracketButton(label)
-                b.setIconKey(key)
-                b.setRole("icon")
-                b.setFocusPolicy(Qt.NoFocus)
-                theming.say(b, tip, setter="setToolTip")
-                b.clicked.connect(lambda _=False, w=way: self.page(w))
-                lay.addWidget(b)
-                setattr(self, attr, b)
-            self._arrows = box
-            self._sync_arrows()
-        return self._arrows
+    def page_pitch(self) -> int:
+        return self.grid.tile_width() + self.page_gap()
 
-    def _pitch(self) -> int:
+    def page_gap(self) -> int:
         from .. import scale as _scale
-        return max(1, self.grid.tile_width() + _scale.px(14))
+        return _scale.px(14)
 
-    def page(self, way: int) -> None:
-        """One page left (-1) or right (+1), landing on a column's edge."""
-        from .. import smooth_scroll
-        bar = self.horizontalScrollBar()
-        pitch = self._pitch()
-        per_page = max(1, self.grid.columns())
-        glide = smooth_scroll.install(self)
-        here = glide.target(horizontal=True)
-        col = round(here / pitch) + way * per_page
-        want = min(bar.maximum(), max(bar.minimum(), col * pitch))
-        glide.glide_to(x=want)
-
-    def _sync_arrows(self, *_args) -> None:
-        if self._arrows is None:
-            return
-        bar = self.horizontalScrollBar()
-        self._arrows.setVisible(bar.maximum() > bar.minimum())
-        self.prev_btn.setEnabled(bar.value() > bar.minimum())
-        self.next_btn.setEnabled(bar.value() < bar.maximum())
+    def page_count(self) -> int:
+        return max(1, self.grid.columns())
 
 
 class DenseGrid(ResponsiveGrid):

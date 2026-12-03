@@ -136,8 +136,10 @@ class HomeNowTest(unittest.TestCase):
         from tide.ui.window import MainWindow
         now = MainWindow._home_now(self._win(shuffle=False))
         self.assertTrue(now.playing)
-        self.assertEqual([r for r, _t in now.upcoming], [3, 4, 5])
-        self.assertEqual(now.more, 2)
+        # the next and the rest of the queue, as many as the card might fit
+        self.assertEqual([r for r, _t in now.upcoming], [3, 4, 5, 6, 7])
+        self.assertEqual(now.more, 0)
+        self.assertEqual(now.pool, [])
         self.assertEqual((now.index, now.count), (2, 8))
         self.assertEqual(now.position, 42.0)
 
@@ -150,6 +152,11 @@ class HomeNowTest(unittest.TestCase):
         row, track = now.upcoming[0]
         self.assertEqual(win.queue.peek_next().video_id, track.video_id)  # the promise holds
         self.assertEqual(now.more, 6)
+        # the songs still waiting: not the one playing, not the next pick
+        vids = [t.video_id for _r, t in now.pool]
+        self.assertEqual(len(vids), 6)
+        self.assertNotIn("v2", vids)
+        self.assertNotIn(track.video_id, vids)
 
 
 if __name__ == "__main__":
