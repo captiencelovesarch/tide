@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from tide import theming
 from tide.sources.base import ShelfItem
@@ -322,6 +322,38 @@ class PatternsTest(_Base):
         self.assertGreater(g.height(), 0)
         g.clear()
         self.assertEqual(g.tiles(), [])
+
+    def test_a_scrollbar_that_comes_and_goes_settles(self) -> None:
+        # the bar makes the grid narrower, narrower makes it short enough to
+        # lose the bar: at some sizes that went round until the stack ran out
+        laid = []
+        lay = ResponsiveGrid._layout_wrap
+
+        def counted(grid, avail):
+            laid.append(avail)
+            if len(laid) > 60:
+                raise AssertionError(f"still going round: {laid[-4:]}")
+            lay(grid, avail)
+
+        with mock.patch.object(ResponsiveGrid, "_layout_wrap", counted):
+            for height in range(150, 260, 2):
+                area = QScrollArea()
+                self._widgets.append(area)
+                area.setWidgetResizable(True)
+                page = QWidget()
+                col = QVBoxLayout(page)
+                col.setContentsMargins(0, 0, 0, 0)
+                grid = ResponsiveGrid(min_tile=130, max_tile=180, gap=8)
+                col.addWidget(grid)
+                for _ in range(3):
+                    grid.add(_Tile())
+                area.setWidget(page)
+                area.resize(500, height)
+                laid.clear()
+                area.show()
+                for _ in range(6):
+                    QApplication.processEvents()
+                area.hide()
 
 
 if __name__ == "__main__":

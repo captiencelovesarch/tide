@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QGraphicsOpacityEffect, QHBoxLayout, QLabel, QListView, QMenu,
     QSizePolicy, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
+from shiboken6 import isValid
 
 from .. import audio_capture, backdrops, contrast, glyphs, theming
 from ..player import PlayState
@@ -1365,7 +1366,8 @@ class FullscreenPlayer(QWidget):
         self._bottom_eff.setOpacity(float(value))
 
     def _zen_sleep(self) -> None:
-        if self._menu is not None and self._menu.isVisible():
+        # the menu deletes itself on close, and asking a deleted one raises
+        if self._menu is not None and isValid(self._menu) and self._menu.isVisible():
             return
         popover = getattr(self.speed_btn, "_popover", None)
         if popover is not None and popover.isVisible():

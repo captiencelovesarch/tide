@@ -301,10 +301,10 @@ class UpdateRouteTest(_RouteCase):
         s = self._upgrader()
         with self._fake_chooser("modern"):
             app_module.run_chooser_if_needed(s)
-        self.assertEqual(s.layout_overrides.get("progress"), "bar")
+        self.assertEqual(s.layout_overrides.get("progress"), "spring")
         self.assertEqual(s.layout_overrides.get("volume"), "spring")
         self.assertEqual(
-            layout_module.manager().current().slots["progress"], "bar")
+            layout_module.manager().current().slots["progress"], "spring")
 
     def test_dismissal_stamps_the_question_and_nothing_else(self) -> None:
         s = self._upgrader()
@@ -589,7 +589,7 @@ class SettingsRepickTest(_RouteCase):
         self.assertEqual(s.theme, presets.builtin("modern").theme)
         self.assertEqual(theming.manager().current().slug,
                          presets.builtin("modern").theme)
-        self.assertEqual(w._slot_progress, "bar")   # the window rebuilt
+        self.assertEqual(w._slot_progress, "spring")   # the window rebuilt
         self.assertEqual(settings_module.load().preset, "modern")
         self.assertEqual(dlg.personality_picker.currentData(), "modern")
         self.assertEqual(dlg.theme_picker.currentData(), s.theme)

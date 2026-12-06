@@ -58,3 +58,14 @@ def _nothing_scrolling():
     from tide.ui import legibility, smooth_scroll
     legibility.coast(0)
     smooth_scroll._moving_until[0] = 0.0
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _no_theme_from_the_file_before():
+    # the theme is the process's. a file that ends on one that writes
+    # tide's words in sentence case would fail the next file that expects
+    # them lowercase, and which file is next changes from run to run.
+    from tide import theming
+    theming._CASE_OVERRIDE = ""
+    theming.manager()._current = None
+    theming.manager()._dynamic_overrides.clear()

@@ -148,9 +148,9 @@ class SwitchPresetTests(_FlipCase):
         s = _brutalist_settings()
         w = self._make_window(s)
         w.switch_preset("modern")
-        self.assertEqual(s.layout_overrides.get("progress"), "bar")
+        self.assertEqual(s.layout_overrides.get("progress"), "spring")
         self.assertEqual(s.layout_overrides.get("volume"), "spring")
-        self.assertEqual(w._slot_progress, "bar")
+        self.assertEqual(w._slot_progress, "spring")
         self.assertEqual(w._slot_controls, "icons")
 
     def test_flip_roundtrip_keeps_layout_overrides(self) -> None:

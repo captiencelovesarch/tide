@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLayout, QMenu,
     QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
+from shiboken6 import isValid
 
 # Qt's QWIDGETSIZE_MAX (the "no maximum" sentinel setMaximumHeight expects).
 # PySide6 doesn't export it (PYSIDE-1135), so mirror the C++ value.
@@ -1313,7 +1314,8 @@ class MiniPlayer(QWidget):
     def _zen_sleep(self, force: bool = False) -> None:
         if not force and not self._settings().mini_zen:
             return
-        if self._menu is not None and self._menu.isVisible():
+        # the menu deletes itself on close, and asking a deleted one raises
+        if self._menu is not None and isValid(self._menu) and self._menu.isVisible():
             return
         if self._zen_asleep:
             return

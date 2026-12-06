@@ -99,6 +99,11 @@ class FlowLayout(QLayout):
         return y + line_h - rect.y() + m.bottom()
 
 
+# no scrollbar is wider than this: a width change up to here may be one
+# coming or going
+_BAR_PX = 32
+
+
 class ResponsiveGrid(QWidget):
     """Uniform tiles that fill the width. See the module docstring."""
 
@@ -124,6 +129,7 @@ class ResponsiveGrid(QWidget):
         self._cols = 1
         self._tile_w = self._min
         self._last_key: tuple | None = None
+        self._prev_key: tuple | None = None      # the layout before that one
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setMinimumWidth(self._min)
         self.setFixedHeight(0)
@@ -191,11 +197,22 @@ class ResponsiveGrid(QWidget):
         key = (avail, len(self._tiles))
         if not force and key == self._last_key:
             return
+        fit_to = avail
+        if force:
+            self._prev_key = None
+        elif key == self._prev_key and abs(avail - self._last_key[0]) <= _BAR_PX:
+            # Back at the width before last, a scrollbar's width away: the
+            # page's bar makes this grid narrower, narrower makes it short
+            # enough to lose the bar, and the two undo each other until the
+            # stack runs out. The narrower layout fits both, so it stays.
+            fit_to = min(avail, self._last_key[0])
+        if not force:
+            self._prev_key = self._last_key
         self._last_key = key
         if self._rows is None:
-            self._layout_wrap(avail)
+            self._layout_wrap(fit_to)
         else:
-            self._layout_columns(avail)
+            self._layout_columns(fit_to)
 
     def _wrap_columns(self, avail: int) -> tuple[int, int]:
         """Columns and tile width for wrap mode: what fits, then fewer

@@ -298,17 +298,17 @@ class UpgraderPicksModernTest(_Phase4Case):
         self.assertEqual(live.show_thumbnails, "theme")
         # first visit wears modern's theme slots (pre-window twin of
         # switch_preset's seeding)
-        self.assertEqual(live.layout_overrides.get("progress"), "bar")
+        self.assertEqual(live.layout_overrides.get("progress"), "spring")
         self.assertEqual(live.layout_overrides.get("volume"), "spring")
         self.assertEqual(
-            layout_module.manager().current().slots["progress"], "bar")
+            layout_module.manager().current().slots["progress"], "spring")
         self.assertEqual(live.glyph_overrides, {})
         self.assertEqual(live.volume, 43)
 
         # ---- the window run() builds next wears all of it
         w = self._make_window(live)
         QTest.qWait(20)
-        self.assertEqual(w._slot_progress, "bar")
+        self.assertEqual(w._slot_progress, "spring")
         self.assertEqual(w._slot_volume, "spring")
         self.assertEqual(w.ui_sounds.pack, "modern",
                          "the personality's sound pack never landed")
@@ -348,7 +348,7 @@ class UpgraderPicksModernTest(_Phase4Case):
         self.assertEqual(theming.manager().current().slug,
                          presets.builtin("modern").theme)
         self.assertEqual(
-            layout_module.manager().current().slots["progress"], "bar")
+            layout_module.manager().current().slots["progress"], "spring")
 
 
 # ---------- story 2: the same upgrader who dismisses ----------
@@ -567,7 +567,7 @@ class RepickKeepsBothSidesTest(_Phase4Case):
         self._flip_via_picker(dlg, "modern")
         self.assertEqual(s.preset, "modern")
         self.assertEqual(s.theme, presets.builtin("modern").theme)
-        self.assertEqual(w._slot_progress, "bar")
+        self.assertEqual(w._slot_progress, "spring")
         self.assertEqual(w.ui_sounds.pack, "modern")
 
         rows = [dlg.theme_picker.itemData(i)
