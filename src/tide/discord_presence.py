@@ -41,7 +41,7 @@ log = logging.getLogger("tide.discord")
 # ("Listening to <name>") and its art, so it is tide's own application,
 # made at discord.com/developers by the person who owns tide. While this is
 # empty presence is off for everyone who hasn't typed an id of their own.
-TIDE_APP_ID = ""
+TIDE_APP_ID = "1516169163607904438"
 
 
 def resolve_app_id(own: str = "") -> str:

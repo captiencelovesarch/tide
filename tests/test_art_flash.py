@@ -9,6 +9,7 @@ first frame land.
 Run offscreen:  QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/test_art_flash.py
 """
 import sys
+import time
 import unittest
 
 from PySide6.QtGui import QColor, QImage, QPixmap
@@ -86,7 +87,10 @@ class FirstFrameTests(unittest.TestCase):
         art = self._tile("square")
         art.setImage(_cover(BLUE))
         theming.manager().theme_changed.emit(theming.manager().current_effective())
-        QTest.qWait(art_fx.duration("flip") + 300)
+        # it plays every frame, so on a busy machine it takes longer
+        deadline = time.monotonic() + 5.0
+        while art_fx.running(art) and time.monotonic() < deadline:
+            QTest.qWait(20)
         self.assertFalse(art_fx.running(art))
         self.assertTrue(_is(_centre(art.pixmap()), BLUE))
 

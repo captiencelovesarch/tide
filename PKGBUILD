@@ -1,8 +1,8 @@
 # Maintainer: captience <milkkjello@gmail.com>
 pkgname=tide
-pkgver=3.2.1
+pkgver=4.0.0
 pkgrel=1
-pkgdesc="A YouTube Music client for Linux"
+pkgdesc="A YouTube Music client"
 arch=('any')
 url="https://github.com/captiencelovesarch/tide"
 license=('GPL-3.0-or-later')

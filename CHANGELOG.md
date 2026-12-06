@@ -4,6 +4,60 @@ what changed in each tide release, newest first. the format loosely follows [kee
 
 downloads are on the [github releases](https://github.com/captiencelovesarch/tide/releases) page.
 
+## [4.0.0] — unreleased — tide everywhere
+
+tide runs on windows, macos and any linux now, and it's the same tide on all of them.
+
+### Added
+- **tide for windows.** an installer that doesn't need admin and keeps tide up to date after that, or a .zip you unpack and run. media keys, the system's media overlay and the visualizer are in it.
+- **tide for macos.** one .dmg for apple silicon and one for intel, for macos 15 and newer. apple hasn't notarized it, so macos stops it the first time; the [readme](README.md#macos) says how to open it. macos doesn't let an app hear what's playing, so the visualizers follow the song's beat map there. media keys are off on intel for now.
+- **tide for every linux.** a .deb, an .rpm, an appimage and a tarball, next to the AUR package.
+- **a sign-in window.** sign in opens google's own page in a small window, the same way on every system. tide gets a session of its own from it and renews that itself, instead of sharing your browser's. importing from a browser and pasting headers are still there, under the button.
+- **an account button** at the foot of the rail: your picture and name with sign out behind them, or sign in.
+- **word-synced lyrics without a plugin.** better lyrics has word timing for most well-known songs, and tide asks it along with lrclib and netease. the switches are in settings → playback → lyrics.
+- **background vocals.** words in brackets sit smaller and quieter under their line, in the lyrics tab, karaoke and fullscreen.
+- **five visualizers for fullscreen:** wake, pillars, ink, rush and bloom, behind the cover and lyrics and in the cover's colours. press v to go through them, or pick one in settings. off until you do.
+- **new for you,** the first shelf on home: 24 songs you've never played, from the mixes youtube made for you and radios of songs you've had on repeat. refresh draws new ones.
+- **pick where music plays.** the speaker beside the volume bar lists your output devices, and a pick switches without stopping the song. it's in settings → playback too. if the device goes away, music plays on the default until it's back.
+- **a thick seek bar** with a handle you can drag, the default in the adaptive and captience themes. the older bars can be dragged now too. they only took clicks.
+- pausing fades the music out and playing fades it back in, over a quarter of a second. there's a switch if you'd rather it cut.
+- a theme can bring a whole look: corners, backdrop, motion, icons, fonts and the player bar, as well as colours. **captience** is the first that does, and it's the setup i use.
+- the store can carry themes as well as plugins. there are none in it yet.
+- for plugin authors: a plugin can bring its own player (`ctx.playback.add_backend`), and a source can ask for something before it's switched on (`MusicSource.before_enable`).
+
+### Changed
+- **home, reworked.** the top follows the player: pick up where you left off, or what's up next, beside your week with its chart, top songs and new artists. shelves you mostly haven't heard come before listen again, a song shows up once on the page, and song shelves have play all. brutalist has its own version in plain columns.
+- rows on home page with arrows instead of a scrollbar.
+- **the mouse wheel glides** instead of jumping, on every scrolling page. touchpads and brutalist themes scroll as they did.
+- **settings is a page in the window.** changes wait in a bar with save and revert, and going to another page saves them.
+- **the lyrics list in modern themes:** big lines, the sung one sharp and filling in word by word, the others softer the further away they are. the mini player's lyrics use it too, and its one-line lyric lights up by the word.
+- the three dots in a break grow one after another, and the last settles as the singing starts.
+- **discord presence is part of tide,** with no application of your own to make. it's in settings → integrations, off until you turn it on. if you had the plugin, its settings come along.
+- **spotify and subsonic moved to the extra sources plugin.** if you had either set up, tide asks once to install it, and your server and sign-in are kept.
+- precise lyric timing left the store. the lyrics bring word timing themselves now.
+- **the beat pulse, again.** a small trained network finds the kicks. it shows 94% of them, from 88%, with about one wrong pulse a minute, from four. stretches with no drums get soft pulses on the beat if the song has one. songs are analyzed again once.
+- very fast songs don't strobe anymore. the hardest kicks pulse and the ones between run together under them, and on a long run the halo heats up toward white.
+- halo turns into rim light while the window is maximized or fullscreen, where there's no outside to glow in. rim light stays on the edges on a heavy beat.
+- themes that show text as written give tide's own words capitals ("New for you"). titles and names are left alone, and lowercase themes look the same.
+- the choices in settings have their descriptions under them, in the list. a lot of tooltips and labels are shorter and plainer.
+- the mini player's play button is bigger, and its time shows the song's length.
+
+### Fixed
+- **home stayed empty with "'NoneType' object has no attribute 'get'"** when youtube sent a kind of card tide can't read. it skips that card now.
+- **changing songs froze the window** for about a third of a second while the new cover's colours went on.
+- **halo with the pulse on used half a cpu core.** it's around 15% now.
+- **skipping often meant a few seconds of waiting.** tide gets the next song ready three seconds into the one that's playing, and notices when the queue changes after that.
+- **your subsonic sign-in was inside its cover addresses,** and those went to plugins, the desktop's media controls and tide's own history file. covers go by a name with no sign-in in it now, and old ones are cleaned up as they're read. beat analysis no longer puts a subsonic stream address where other users of the computer can see it.
+- another user on the same computer could take over the socket that a second launch of tide uses to reach the first. it sits in a folder only you can open now.
+- save queue as playlist did nothing.
+- opening an artist from an album could crash tide.
+- switching to halo or rounded corners while tide was running left a dark edge with old frames in it until a restart.
+- the store page could lock up in a loop at some window sizes.
+- fullscreen and the mini player kept their controls on screen after you'd used the right-click menu.
+- a busy moment at a song change could make the cover transition jump to the end.
+- the waveform over the text seek bar ran past its end with some fonts, and went missing until the next song after a layout change.
+- the desktop's media controls linked every song to youtube, including ones from other sources.
+
 ## [3.2.1] — 2026-11-17 — the selection follows the cover
 
 ### Added

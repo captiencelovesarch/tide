@@ -23,7 +23,7 @@ first launch opens google's own sign-in page in a small window. sign in there an
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/media/home.png" alt="home" /><br /><b>home.</b> your feed: recently played, quick picks, listen again, charts, new releases, moods.</td>
+    <td width="50%"><img src="assets/media/home.png" alt="home" /><br /><b>home.</b> songs you've never played first, then your feed: quick picks, listen again, charts, new releases, moods.</td>
     <td width="50%"><img src="assets/media/song-page.png" alt="song page" /><br /><b>song pages.</b> plays, likes, credits, other recordings, and the comments. timestamps in them seek.</td>
   </tr>
   <tr>
@@ -58,7 +58,7 @@ pick one on first launch and switch whenever. each keeps its own theme and tweak
   </tr>
 </table>
 
-also: a mini player, a 10-band eq and reverb rack, 0.5× to 2× speed, sleep timer, media keys, tray.
+also: five more visualizers behind fullscreen (<code>V</code>), discord presence with the lyric line if you like, a mini player, a 10-band eq and reverb rack, 0.5× to 2× speed, an output device picker, sleep timer, media keys, tray.
 
 ## plugins
 
@@ -68,7 +68,6 @@ the plugins button in the rail opens it. pick one, read what it does and what it
 
 | plugin | what it does |
 |---|---|
-| discord presence | the song on your discord profile, with the lyric line if you like |
 | extra sources | soundcloud, bandcamp, mixcloud, your subsonic or navidrome server, and spotify as sources |
 | local files | the music on your computer, with covers |
 | more visualizer tiles | the loudness river, a spectrogram, a halo round the cover, a beat tapper |
@@ -191,6 +190,7 @@ all rebindable in the keymap editor (tide powertools, in the store). on a mac, `
 | `Ctrl+H` | like |
 | `Ctrl+M` | mini player |
 | `F11` | fullscreen |
+| `V` in fullscreen | next visualizer |
 
 </details>
 

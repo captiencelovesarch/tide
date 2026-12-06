@@ -9,9 +9,9 @@ section: sound
 priority: optional
 maintainer: captience <noreply@github.com>
 description: |
-  a youtube music client for linux.
-  tide plays youtube music (and other sources) with two looks to pick
-  from, brutalist and modern, synced lyrics, a visualizer and plugins.
+  a youtube music client.
+  tide plays youtube music in one of two looks, brutalist or modern, with
+  synced lyrics and a visualizer. other sources come as plugins.
 vendor: tide
 homepage: https://github.com/captiencelovesarch/tide
 license: GPL-3.0-or-later

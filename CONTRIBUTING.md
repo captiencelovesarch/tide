@@ -41,7 +41,7 @@ changing a bundled theme means updating the fixture in `tests/test_qss_split.py`
 
 ## adding a source
 
-subclass `tide.sources.base.Source`. `sources/local.py` is the simplest example, `sources/ytmusic.py` the fullest. the main methods are `search`, `home`, `library`, `album`, `artist` and `resolve_stream`. declare what you can do with `supports("radio")` and friends, and the ui greys out what you can't.
+youtube music is the only source in tide itself. any other one is a plugin: subclass `tide.sources.base.MusicSource` and hand it to `ctx.sources.register`. local files in [tide-plugins](https://github.com/captiencelovesarch/tide-plugins) is the simplest example, `sources/ytmusic.py` here the fullest. the methods you need are `search_songs` and `resolve_stream`, the rest are optional. declare what you can do with `supports("radio")` and friends, and the ui greys out what you can't.
 
 ## commits
 
