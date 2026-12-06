@@ -86,6 +86,18 @@ def test_spectrum_ignores_garbage_frames():
 
 # ---------- the map, as the deck reads it ----------
 
+def test_fused_kicks_ring_small_and_do_not_flash():
+    # 8 kicks a second with a beat every half: the kicks between the beats
+    # fuse (beat_map._crowding), so only the beats flash and ripple
+    beats = tuple(Beat(1.0 + 0.5 * k, 1.0, k % 4, 0.5, True) for k in range(12))
+    hits = tuple(Hit(1.0 + 0.125 * k, 0.9) for k in range(48) if k % 4)
+    mv = MapView(BeatMap(8.0, True, 120.0, 0.9, beats, hits, (1.0,) * 34))
+    assert mv.strengths.min() == pytest.approx(1.0)
+    assert mv.hit_strengths[6:-6].max() < vis_deck.RIPPLE_MIN
+    assert {t for t in mv.accent_times if 2.0 < t < 6.0} <= {b.time for b in beats}
+    assert all(s < vis_deck.HARD_HIT_MIN for _age, s in mv.rings(4.4) if s < 1.0)
+
+
 def test_beat_info_counts_bars_and_phases():
     mv = MapView(song())
     info = mv.info(0.1)

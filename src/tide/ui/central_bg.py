@@ -80,6 +80,11 @@ _BASE_ANGLE = math.radians(56)  # diagonal, top-left → bottom-right
 # the source already shapes the attack. follow it immediately, easing only
 # the release in wall time so timer cadence cannot smear adjacent hits.
 _PULSE_RELEASE_S = 0.030
+# Heat (how long a run of fast kicks has lasted) arrives already slow. It
+# is eased a little more so a seek or a new song never pops the colour,
+# and it cools by itself when nothing feeds it for this long.
+_HEAT_EASE_S = 0.15
+_HEAT_STALE_S = 0.25
 # Offscreen buffer cap (long side, px). The gradient is smooth so a small
 # buffer upscaled bilinearly is visually identical to a full-res fill, but
 # caps the fill cost regardless of window size / desktop scaling.
@@ -317,6 +322,9 @@ class CentralBg(QWidget):
         self._pulse: float = 0.0            # target from the audio feed
         self._pulse_peak: float = 0.0       # preserve attacks between paints
         self._pulse_shown: float = 0.0      # smoothed value actually painted
+        self._heat: float = 0.0             # how hot a fast run is (set_heat)
+        self._heat_at: float = 0.0          # when it was last fed
+        self._heat_shown: float = 0.0       # eased, what heat() hands out
         self._last_tick: float = 0.0        # when _tick last painted
         self._t0 = time.monotonic()
         # Playback speed (see set_speed) and the song clock it drives.
@@ -536,6 +544,19 @@ class CentralBg(QWidget):
             self._tick()
             self._anim.start()
 
+    def set_heat(self, level: float) -> None:
+        """Feed how hot the current run of fast kicks is (0..1, from the
+        beat map). The backdrop itself does nothing with it: the halo
+        reads ``heat()`` and glows whiter. A feed that stops (pause, a
+        song with no beat map) cools by itself."""
+        self._heat = max(0.0, min(1.0, float(level)))
+        self._heat_at = time.monotonic()
+        if self._heat > 0.001 or self._heat_shown > 0.001:
+            self._sync_timer()
+
+    def heat(self) -> float:
+        return self._heat_shown
+
     # ---------- lifecycle ----------
 
     def showEvent(self, event) -> None:
@@ -545,6 +566,7 @@ class CentralBg(QWidget):
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
         self._pulse_peak = 0.0
+        self._heat_shown = 0.0
         self._anim.stop()
 
     def _sync_timer(self) -> None:
@@ -554,10 +576,12 @@ class CentralBg(QWidget):
             or self._pulse > 0.001
             or self._pulse_shown > 0.001
             or self._pulse_peak > 0.001
+            or self._heat_shown > 0.001
+            or (self._heat > 0.001 and time.monotonic() - self._heat_at < _HEAT_STALE_S)
             or self._tone_blend < 1.0
             or self._liq_blend < 1.0
         )
-        if max(self._pulse, self._pulse_peak, self._pulse_shown) > 0.001:
+        if max(self._pulse, self._pulse_peak, self._pulse_shown, self._heat_shown) > 0.001:
             interval = _PULSE_INTERVAL_MS
         elif self._style in _GRADIENT_STYLES and self._tone_blend >= 1.0:
             interval = _GRADIENT_IDLE_MS
@@ -589,6 +613,12 @@ class CentralBg(QWidget):
         else:
             changed = changed or self._pulse_shown != target
             self._pulse_shown = target
+        # heat eases toward what was fed, and toward 0 once the feed stops
+        want = self._heat if now - self._heat_at < _HEAT_STALE_S else 0.0
+        if abs(want - self._heat_shown) > 0.002:
+            self._heat_shown += (want - self._heat_shown) * -math.expm1(-dt / _HEAT_EASE_S)
+        else:
+            self._heat_shown = want
         if self._tone_blend < 1.0:
             self._tone_blend = min(
                 1.0, self._tone_blend + dt * 1000.0 / _TONE_FADE_MS)

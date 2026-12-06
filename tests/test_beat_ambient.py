@@ -58,6 +58,28 @@ def test_beat_map_schedules_from_one_anchor_without_any_capture(h):
     assert 0.5 < h.samples[-1][1] < 1.0
 
 
+def test_a_run_of_fast_kicks_sends_heat_to_the_backdrops_that_take_it(h):
+    heats = []
+    h.target.set_heat = heats.append
+    h.start()
+    # 8 kicks a second from 0.5 s on: a rumble, which heats as it lasts
+    h.beats.updated.emit(KEY, beat_map(*(0.5 + 0.125 * k for k in range(60)), period=0.125))
+    h.render(0.05)
+    assert heats == [0.0]                      # nothing crowded yet
+    for wall in (1.0, 2.0, 3.0, 4.0):
+        h.position(wall, wall)
+        h.render(wall)
+    assert heats == sorted(heats) and heats[-1] > 0.8
+
+
+def test_no_beat_map_no_heat(h):
+    heats = []
+    h.target.set_heat = heats.append
+    h.start()
+    h.drive()                                  # the learned map replays; it knows no runs
+    assert heats == []
+
+
 def test_beat_map_wins_over_learned_map_and_live_frames(h):
     h.start()
     h.drive()                       # learned map replaying at 0.8

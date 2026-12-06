@@ -27,7 +27,7 @@ import urllib.request
 
 import numpy as np
 
-from . import kick_model
+from . import kick_net
 
 
 SR = 22_050
@@ -54,10 +54,15 @@ LOCAL_DRIFT = 0.25           # a local period may stray this far from global
 TIGHTNESS = 60.0             # dp penalty on off-tempo beat spacing
 LOW_WEIGHT = 0.5             # share of the tracking score read from the low band
 CONFIDENCE_FLOOR = 0.3       # below this the grid is not trusted: hits only
+# the kick net also says where it hears the beat and the bar's first beat
+# (it learned both from a beat tracker a thousand times its size). when it
+# hears one, the grid follows it: on rendered songs of known tempo that
+# grid is on the right level 89% of the time, the rise-only one 56%.
+BEAT_HEARD = 0.3             # the net's surest beats must be this sure, or the rise decides
+BEAT_WEIGHT = 0.5            # share of the tracking score read from the net's beat
+BEAT_LAG_SHARE = 0.6         # the beat is the shortest lag this periodic against the best one
+BEAT_FASTEST_BPM = 200.0     # ...and no faster than this: past it the net is counting half beats
 LOW_SUM_FRAMES = 3           # a kick's rise is read over this many frames
-ATTACK_BACK_S = 0.035        # a kick's attack may lead its low-band rise by this much
-ATTACK_BACK = int(round(ATTACK_BACK_S / FRAME_S))
-ATTACK_NEAR_TOP = 0.8
 MERGE_S = 0.1                # kicks this close are one pulse (see _merge)
 FIRST_SHARE = 0.5
 # a beat sits on its kick, not on the grid: the grid says which beat, the
@@ -66,62 +71,52 @@ SNAP_FRACTION = 0.15         # of the local period...
 SNAP_MIN_S = 0.035           # ...but never less than this
 
 # ---------- kicks ----------
-# the pulse follows the kicks, found first, with the grid only as a hint.
-# measured against demucs drum stems on real songs (tools/pulse_bench), the
-# old grid-first map showed 74% of kicks and fired 13 pulses a minute with no
-# drum under them; this one shows 85% and fires 6.5.
+# the pulse follows the drums, found first, with the grid only as a hint.
+# a small net (kick_net.py) says, per frame, how sure it is of a kick and
+# of a snare. tools/pulse_bench taught it from drum transcriptions of a
+# couple of thousand songs and grades it on hand-labelled ones.
 #
-# the kick signal: a wider frame (more low-frequency detail) split by median
-# filtering into its sustained and percussive parts (fitzgerald 2010). a bass
-# note is a horizontal line in the spectrogram and lands in the sustained
-# part; a kick's pitch sweep is vertical. the percussive part's low-band rise
-# finds the candidates.
+# the net reads two band spectrograms of the same frames: the narrow
+# window's (sharp in time) and a wider one's (sharp in pitch). one band
+# per wide bin up to ~90 hz, a sixth of an octave each from there.
 WIDE_FFT = 2048
-WIDE_TOP_HZ = 400.0          # the split only reads bins near the kick band
-SPLIT_TIME = 17              # sustained: median over this many frames (~200 ms)
-SPLIT_FREQ = 13              # percussive: median over this many bins (~140 hz)
-KICK_HZ = (30.0, 180.0)
-PEAK_REACH = 3               # a candidate tops the kick signal this many frames either side
-KICK_REF_PERCENTILE = 95.0   # "a full kick" among the song's candidates
-LOCAL_S = 6.0                # the local reference reads this far either side
-# whether a candidate is a kick is learned: kick_model.py, a logistic
-# regression over a log-mel patch at the candidate, trained by
-# tools/pulse_bench against demucs drum stems. change anything that feeds
-# _kick_rows (the bands, the patch, the candidate rules above) and retrain.
-N_MEL = 32
-MEL_HZ = (30.0, 10000.0)
-PATCH_PRE = 2                # the patch's base frame sits this far before the candidate
-PATCH_FRAMES = 5             # ...and this many frames are read against it
-DECAY_FRAMES = (6, 12)       # the kick band's level 70 and 140 ms on, against its peak
-# ...and a rule outside the model: a candidate whose kick band, 140 ms on,
-# holds e^RING_MAX times more than the song's strongest hits do is a bass
-# note ringing on, not a drum. an 808 song's strongest hits are 808s, so its
-# 808s pass. on real songs this drops 0.3% of kicks.
-STRONG_SHARE = 0.8           # "the strongest hits": candidates this near the full kick
-RING_MAX = 2.0
-KICK_SURE = 0.3              # model odds that pulse on a beat, eighth or sixteenth slot
-OFF_SLOT_EXTRA = 0.2         # ...off every slot the model must be this much surer
-# the hand rule: a candidate this strong against its local reference pulses
-# too, unless the model says it is almost surely not a kick
-KICK_VETO = 0.06
-HAND_SLOT, HAND_FREE = 0.38, 0.6
-# ...and a full-strength hit on a slot pulses whatever the model says: it
-# can misread one odd patch (a hi-hat landing late inside it), and a drum
-# this loud on the beat is not worth second-guessing
-HAND_SURE = 0.85
-LOCAL_SHARE = 0.85
-LOCAL_FLOOR = 0.4            # the local reference never drops below this share of the song's
-# no drums nearby: fewer than LONE_MIN sure kicks within LONE_S either
-# side (a vocal, a drumless verse). there only a very sure kick pulses.
-SURE_P = 0.5
-LONE_S = 4.0
-LONE_MIN = 3
-LONE_P = 0.7
-# slots: sixteenths of the local beat, or of half of it when the beat is
-# slow (a half-time grid). a kick within the tolerance of one is on a slot.
-SLOW_BEAT_S = 0.6
-SLOT_TOL = 0.2               # of a slot...
-SLOT_MIN_S = 0.03            # ...but never less than this
+NET_BANDS = 48
+NET_HZ = (32.3, 10_500.0)
+# what the net's answers become. a peak over these odds is a drum. how
+# hard the pulse hits is still read off the audio: the low band's rise at
+# the drum ("punch") against the song's full kick.
+NET_KICK = 0.25              # a peak of the kick odds this sure is a kick (on the bench: 0.25 shows 94.0% of kicks with 1.1 wrong pulses a minute, 0.3 93.3% and 0.9, 0.2 94.7% and 1.4)
+NET_SNARE = 0.5
+NET_REACH = 2                # a peak tops the odds this many frames either side
+NET_LEAD_S = 0.0             # the net's timing against exact truth (pulse_bench)
+PUNCH_REACH = 2              # the punch is read this many frames either side
+PUNCH_SURE = 0.8             # "the song's full kick" is read from kicks this sure
+# ...and it is one of the louder ones, not the loudest: a third of a
+# song's kicks pulse at full strength and the typical one at nine tenths
+KICK_REF_PERCENTILE = 65.0
+KICK_FLOOR = 0.45            # a kick the net is sure of never pulses softer than this
+# a snare pulses only when it has a kick's low end: this share of the full
+# kick's punch, and never harder than SNARE_TOP
+SNARE_PUNCH = 0.35
+SNARE_TOP = 0.8
+SNARE_CLEAR_S = 0.05         # ...and only clear of any kick
+SURE_P = 0.5                 # odds that make a merged pair's first kick the pulse (see _merge)
+# a stretch with no drums would go dark: a third of an everyday library is
+# such stretches. there the beats themselves pulse, softly, where the net
+# is sure of the beat and something in the music lands on it. never as
+# strong as the weakest kick, and never among drums.
+SOFT_TOP = 0.4               # the strongest a soft pulse gets (KICK_FLOOR is the weakest kick)
+SOFT_LOW = 0.2               # ...and the weakest
+SOFT_BEAT = 0.5              # beat odds that make a beat a sure one. a steady beat is
+SOFT_AROUND = 4              # this many beats either side...
+SOFT_STEADY = 3              # ...with this many sure ones among them (a voice gives a stray one or two)
+SOFT_BEAT_MIN = 0.3          # the beat itself may dip to this where the beat is steady
+SOFT_HIT = 0.2               # the rise at the beat against the song's big rises, at least
+SOFT_REACH = 2               # frames either side of the beat that count as on it
+DRUMS_BACK_BEATS = 4.5       # drums this far back keep the beats quiet: a bar and a bit, so the
+DRUMS_BACK_S = 3.5           # rests of a sparse drum pattern stay rests (seconds, for a doubled grid)
+DRUMS_AHEAD_BEATS = 0.5
+DRUM_SURE = 0.6              # one kick or snare the net is this sure of is drums; an unsure one needs company
 SWELL_WINDOW_S = 1.5
 SWELL_RATE = 4.0
 HALF_TIME_PERIOD_S = 0.4     # a beat faster than this releases over two beats' worth
@@ -140,6 +135,43 @@ RELEASE_MAX_S = 0.26
 HIT_RELEASE_S = 0.17
 FLOOR_FROM_SWELL = 0.25
 DEPTH_MIN = 0.5
+
+# crowded pulses. kicks faster than a few a second stop reading as hits
+# and start reading as a strobe. where they crowd they fuse into a rumble:
+# the level lifts and holds, the kicks ride it as a tremor, and the pulses
+# the bar leans on still land whole. the rumble ducks just ahead of each
+# of those, the way a bass line ducks under a kick, so the whole pulse
+# punches out of it.
+CROWD_GAPS = 3               # the rate is read over this many gaps in a row
+CROWD_FROM = 3.5             # pulses a wall second where they start to fuse...
+CROWD_FULL = 5.5             # ...and where they are one rumble
+TREMOR = 0.35                # what a fused kick keeps of its strength...
+TREMOR_RELEASE_S = 0.08      # ...and how fast it lets go, so the run still flutters
+ACCENT_GAP_S = 0.33          # the pulses that stay whole are this far apart at the least: three a second
+# which stay whole: the harder kick, with a head start for a kick on the
+# grid, more on the half bar, most on the one. small enough that a hard
+# hit off the beat still wins over a soft kick on it
+LEAN_GRID = 0.15
+LEAN_THREE = 0.2
+LEAN_ONE = 0.3
+CROWD_BRIDGE_S = 0.45        # a wait this long between two crowded pulses ends the rumble
+LIFT = 0.45                  # how far a full rumble lifts the level
+LIFT_SMOOTH_S = 0.35
+LIFT_RATE = 30.0             # lift samples a media second
+DUCK = 0.75                  # how much of the lift lets go ahead of a whole pulse
+DUCK_LEAD_S = 0.16           # ...starting this long before it (wall seconds)
+DUCK_BACK_S = 0.22           # ...and back up this long after
+# heat: how long the kicks have kept coming fast, for anything that wants
+# to glow hotter the longer they do. it is read over a wider stretch than
+# the rumble (a busy pattern with a burst on every beat fuses, but is not
+# a run), and it climbs and cools slowly: a burst does not warm, a long
+# run gets hot
+HEAT_WINDOW_S = 1.5          # the pulses in this long a stretch (wall seconds)...
+HEAT_FROM = 4.5              # ...start to warm at this many a second
+HEAT_FULL = 6.0              # ...and are fully hot at this many
+HEAT_UP_S = 1.2
+HEAT_DOWN_S = 0.9
+HEAT_RATE = 10.0             # heat samples a media second
 
 MAX_BEATS = 40_000
 MAX_HITS = 40_000
@@ -167,37 +199,139 @@ _WINDOW = np.hanning(N_FFT).astype(np.float32)
 _WIDE_WINDOW = np.hanning(WIDE_FFT).astype(np.float32)
 
 
-def _wide_bins(lo_hz: float, hi_hz: float) -> tuple[int, int]:
-    hz = SR / WIDE_FFT
-    return max(1, int(round(lo_hz / hz))), int(round(hi_hz / hz)) + 1
-
-
-def _mel_bank() -> np.ndarray:
-    """N_MEL triangles from MEL_HZ[0] to MEL_HZ[1] over the wide frame's bins."""
-    def mel(f):
-        return 2595.0 * np.log10(1.0 + f / 700.0)
-
-    def hz(m):
-        return 700.0 * (10.0 ** (m / 2595.0) - 1.0)
-    edges = hz(np.linspace(mel(MEL_HZ[0]), mel(MEL_HZ[1]), N_MEL + 2))
-    freqs = np.fft.rfftfreq(WIDE_FFT, 1.0 / SR)
-    bank = np.zeros((N_MEL, freqs.size), np.float32)
-    for k in range(N_MEL):
+def _net_bank(n_fft: int) -> np.ndarray:
+    """NET_BANDS triangles over an n_fft frame's bins. centres step by a
+    wide bin while that is the larger step, then by equal ratios up to
+    NET_HZ[1]; a triangle too narrow to hold a bin reads the nearest one."""
+    step = SR / WIDE_FFT
+    linear = [NET_HZ[0]]
+    while True:
+        rest = NET_BANDS + 1 - len(linear)
+        ratio = (NET_HZ[1] / linear[-1]) ** (1.0 / rest)
+        if linear[-1] * (ratio - 1.0) >= step:
+            break
+        linear.append(linear[-1] + step)
+    edges = np.array([linear[0] - step] + linear
+                     + [linear[-1] * ratio ** k for k in range(1, rest + 1)])
+    freqs = np.fft.rfftfreq(n_fft, 1.0 / SR)
+    bank = np.zeros((NET_BANDS, freqs.size), np.float32)
+    for k in range(NET_BANDS):
         lo, c, hi = edges[k], edges[k + 1], edges[k + 2]
         up = (freqs - lo) / max(c - lo, 1e-9)
         down = (hi - freqs) / max(hi - c, 1e-9)
         bank[k] = np.clip(np.minimum(up, down), 0.0, None)
-        if bank[k].sum() == 0.0:
+        if bank[k].sum() < 0.5:
+            bank[k] = 0.0
             bank[k, int(np.argmin(np.abs(freqs - c)))] = 1.0
-    return bank
+    # a steady tone reads the same in both: the wide window sums twice as much
+    return bank * (N_FFT / n_fft)
 
 
-_KICK = _wide_bins(*KICK_HZ)
-_WIDE_TOP = _wide_bins(0.0, WIDE_TOP_HZ)[1]
-_MEL_FB = _mel_bank()
-_KICK_WEIGHTS = np.asarray(kick_model.WEIGHTS, dtype=float)
+def _spans(bank: np.ndarray) -> tuple[tuple[int, int, np.ndarray], ...]:
+    """a bank of triangles as (first bin, past the last, weights) per
+    band: nine bins in ten of every row are zero, and a product that
+    skips them is twenty times quicker."""
+    out = []
+    for row in bank:
+        nz = np.flatnonzero(row)
+        out.append((int(nz[0]), int(nz[-1]) + 1, row[nz[0]:nz[-1] + 1].copy()))
+    return tuple(out)
+
+
+def _band_sums(mag: np.ndarray, spans) -> np.ndarray:
+    """[frames, bins] magnitudes -> [frames, bands]."""
+    out = np.empty((mag.shape[0], len(spans)), np.float32)
+    for k, (lo, hi, w) in enumerate(spans):
+        out[:, k] = mag[:, lo:hi] @ w
+    return out
+
+
+def _frames(buf: np.ndarray, size: int, first: int, count: int) -> np.ndarray:
+    """`count` frames of `size` samples, a HOP apart, from frame `first`
+    of buf: a view, nothing is copied."""
+    view = np.lib.stride_tricks.sliding_window_view(buf, size)
+    return view[first * HOP:(first + count - 1) * HOP + 1:HOP]
+
+
+_KICK, _SNARE, _BEAT, _DOWNBEAT = (kick_net.OUTPUTS.index(k) for k in ("kick", "snare", "beat", "downbeat"))
+_NET_NARROW = _spans(_net_bank(N_FFT))
+_NET_WIDE = _spans(_net_bank(WIDE_FFT))
 _LAG_MIN = int(round(60.0 / BPM_MAX / FRAME_S))
 _LAG_MAX = int(round(60.0 / BPM_MIN / FRAME_S))
+
+
+# ---------- crowded pulses ----------
+
+def _crowding(times: np.ndarray, strengths: np.ndarray, lean: np.ndarray, duration: float,
+              speed: float) -> tuple[np.ndarray, tuple[float, ...], np.ndarray, tuple[float, ...]]:
+    """what each pulse shows, the lift under them (LIFT_RATE samples a
+    media second), how crowded each pulse that stays whole is (0 for the
+    rest), and the heat (HEAT_RATE samples a media second), for pulses at
+    these media times played at this speed.
+
+    a pulse is crowded when it sits in a run of CROWD_GAPS gaps that goes
+    faster than CROWD_FROM a second. among the crowded ones, the hardest
+    stay whole, ACCENT_GAP_S apart at the least, with a head start for
+    the ones the bar leans on (`lean`, added to the strength). the rest
+    fuse: they keep TREMOR of their strength, and the level lifts under
+    the run."""
+    n = times.size
+    levels = strengths.astype(float).copy()
+    none = np.zeros(n)
+    if n <= CROWD_GAPS or (TREMOR >= 1.0 and LIFT <= 0.0):
+        return levels, (), none, ()
+    wall = times / speed
+    rate = CROWD_GAPS / np.maximum(wall[CROWD_GAPS:] - wall[:-CROWD_GAPS], 1e-6)
+    x = np.clip((rate - CROWD_FROM) / max(1e-6, CROWD_FULL - CROWD_FROM), 0.0, 1.0)
+    fast = x * x * (3.0 - 2.0 * x)
+    crowd = np.zeros(n)
+    for k in range(CROWD_GAPS + 1):           # every run a pulse is part of
+        np.maximum(crowd[k:k + fast.size], fast, out=crowd[k:k + fast.size])
+    busy = np.flatnonzero(crowd > 0.0)
+    if busy.size == 0:
+        return levels, (), none, ()
+    whole = np.zeros(n, dtype=bool)
+    kept: list[float] = []
+    for i in busy[np.argsort(-(strengths[busy] + lean[busy]), kind="stable")]:
+        t = float(wall[i])
+        k = bisect_left(kept, t)
+        if ((k > 0 and t - kept[k - 1] < ACCENT_GAP_S)
+                or (k < len(kept) and kept[k] - t < ACCENT_GAP_S)):
+            continue
+        kept.insert(k, t)
+        whole[i] = True
+    fused = (crowd > 0.0) & ~whole
+    levels[fused] *= 1.0 - crowd[fused] * (1.0 - TREMOR)
+
+    # the heat: toward 1 while the kicks stay fast, back toward 0 after
+    at = np.arange(int(duration * HEAT_RATE) + 2) / (HEAT_RATE * speed)
+    count = (np.searchsorted(wall, at + HEAT_WINDOW_S / 2.0, side="right")
+             - np.searchsorted(wall, at - HEAT_WINDOW_S / 2.0, side="left"))
+    x = np.clip((count / HEAT_WINDOW_S - HEAT_FROM) / max(1e-6, HEAT_FULL - HEAT_FROM), 0.0, 1.0)
+    run = x * x * (3.0 - 2.0 * x)
+    step = 1.0 / (HEAT_RATE * speed)
+    up, down = -math.expm1(-step / HEAT_UP_S), -math.expm1(-step / HEAT_DOWN_S)
+    heat = [0.0] * run.size
+    going = np.flatnonzero(run > 0.0)
+    h = 0.0
+    for i, r in enumerate(run[int(going[0]):].tolist() if going.size else (), int(going[0]) if going.size else 0):
+        h += (r - h) * (up if r > h else down)
+        heat[i] = h
+    if LIFT <= 0.0:
+        return levels, (), none, tuple(heat)
+    # the lift: up between two crowded pulses with no long wait, smoothed
+    # so it swells in ahead of the run and settles after it
+    at = np.arange(int(duration * LIFT_RATE) + 2) / LIFT_RATE
+    j = np.searchsorted(times, at, side="right") - 1
+    inside = (j >= 0) & (j < n - 1)
+    j = np.clip(j, 0, n - 2)
+    held = (wall[j + 1] - wall[j]) <= CROWD_BRIDGE_S
+    raw = np.where(inside & held, np.minimum(crowd[j], crowd[j + 1]), 0.0)
+    w = max(3, int(round(LIFT_SMOOTH_S * speed * LIFT_RATE)) | 1)
+    k = np.hanning(w + 2)[1:-1]
+    lift = LIFT * np.convolve(np.pad(raw, w // 2, mode="edge"), k / k.sum(), mode="valid")
+    return (levels, tuple(float(v) for v in np.clip(lift, 0.0, 1.0)), np.where(whole, crowd, 0.0),
+            tuple(heat))
 
 
 # ---------- the map ----------
@@ -208,13 +342,21 @@ class Beat:
     strength: float
     phase: int        # 0 is the strongest of four; 0 and 2 carry half-time
     period: float     # local beat period in media seconds
-    pulse: bool = True  # false: no kick landed on this beat
+    pulse: bool = True  # false: no kick landed on this beat, and it earned no soft pulse
 
 
 @dataclass(frozen=True, slots=True)
 class Hit:
     time: float
     strength: float
+
+
+def _fused_release(release: float, level: float, strength: float) -> float:
+    """a pulse's release, shortened by how far it has fused into a rumble."""
+    if level >= strength or strength <= 0.0 or TREMOR >= 1.0:
+        return release
+    fused = min(1.0, (1.0 - level / strength) / (1.0 - TREMOR))
+    return release + (min(release, TREMOR_RELEASE_S) - release) * fused
 
 
 def _shape(t: float, strength: float, position: float, speed: float,
@@ -244,10 +386,87 @@ class BeatMap:
     loudness_rate: float = LOUDNESS_RATE
     _beat_times: tuple[float, ...] = field(init=False, repr=False, compare=False)
     _hit_times: tuple[float, ...] = field(init=False, repr=False, compare=False)
+    _shown: dict = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "_beat_times", tuple(b.time for b in self.beats))
         object.__setattr__(self, "_hit_times", tuple(h.time for h in self.hits))
+        object.__setattr__(self, "_shown", {})
+
+    def shown(self, speed: float = 1.0) -> tuple:
+        """(level per beat, level per hit, lift, whole pulse times, their
+        crowding, heat) as the pulse shows them at this speed: strengths,
+        but for the kicks that fuse where pulses crowd (see _crowding). a
+        beat that does not pulse shows 0. the whole pulses are the ones
+        that stay whole inside a rumble, the ones it ducks for."""
+        key = round(speed, 2) if math.isfinite(speed) and speed > 0.0 else 1.0
+        got = self._shown.get(key)
+        if got is None:
+            beats = [(b.time, b.strength, LEAN_ONE if b.phase == 0 else LEAN_THREE if b.phase == 2 else LEAN_GRID, i)
+                     for i, b in enumerate(self.beats) if b.pulse]
+            hits = [(h.time, h.strength, 0.0, -1 - i) for i, h in enumerate(self.hits)]
+            both = sorted(beats + hits)
+            beat_levels = [0.0] * len(self.beats)
+            hit_levels = [0.0] * len(self.hits)
+            lift: tuple[float, ...] = ()
+            whole_times: tuple[float, ...] = ()
+            whole_crowd: tuple[float, ...] = ()
+            heat: tuple[float, ...] = ()
+            if both:
+                times = np.array([e[0] for e in both])
+                levels, lift, whole, heat = _crowding(times, np.array([e[1] for e in both]),
+                                                      np.array([e[2] for e in both]), self.duration, key)
+                for (_t, _s, _lean, i), v in zip(both, levels):
+                    if i >= 0:
+                        beat_levels[i] = float(v)
+                    else:
+                        hit_levels[-1 - i] = float(v)
+                at = np.flatnonzero(whole > 0.0)
+                whole_times = tuple(float(v) for v in times[at])
+                whole_crowd = tuple(float(v) for v in whole[at])
+            if len(self._shown) >= 4:
+                self._shown.clear()
+            got = self._shown[key] = (tuple(beat_levels), tuple(hit_levels), lift,
+                                      whole_times, whole_crowd, heat)
+        return got
+
+    def heat_at(self, position: float, speed: float = 1.0) -> float:
+        """0..1: how long the kicks have been coming too fast to show one
+        by one. it climbs through a run and cools after it."""
+        heat = self.shown(speed)[5]
+        if not heat or not math.isfinite(position):
+            return 0.0
+        x = max(0.0, position * HEAT_RATE)
+        i = int(x)
+        if i >= len(heat) - 1:
+            return heat[-1]
+        return heat[i] + (x - i) * (heat[i + 1] - heat[i])
+
+    def lift_at(self, position: float, speed: float = 1.0) -> float:
+        """how far the level is held up here, 0..LIFT: over 0 inside a run
+        of pulses too fast to show one by one. it lets go just ahead of
+        each pulse that stays whole, and comes back after it."""
+        lift, whole_times, whole_crowd = self.shown(speed)[2:5]
+        if not lift:
+            return 0.0
+        x = max(0.0, position * LIFT_RATE)
+        i = int(x)
+        up = lift[-1] if i >= len(lift) - 1 else lift[i] + (x - i) * (lift[i + 1] - lift[i])
+        if up <= 0.0 or not whole_times:
+            return up
+        duck = 0.0
+        k = bisect_left(whole_times, position)
+        if k < len(whole_times):                 # the next one
+            ahead = (whole_times[k] - position) / speed
+            if ahead < DUCK_LEAD_S:
+                x = min(1.0, (DUCK_LEAD_S - ahead) / max(1e-6, DUCK_LEAD_S - ATTACK_S))
+                duck = whole_crowd[k] * x * x * (3.0 - 2.0 * x)
+        if k > 0:                                # the one just gone
+            age = (position - whole_times[k - 1]) / speed
+            if age < DUCK_BACK_S:
+                x = 1.0 - age / DUCK_BACK_S
+                duck = max(duck, whole_crowd[k - 1] * x * x * (3.0 - 2.0 * x))
+        return up * (1.0 - DUCK * duck)
 
     def covers(self, position: float) -> bool:
         return (math.isfinite(position)
@@ -269,9 +488,12 @@ class BeatMap:
         floor and depth come from the swell (how loud this stretch is
         against the whole song); the beats ride on top. the attack starts
         early and peaks on the beat; the release is a fraction of the
-        beat period so fast songs stay crisp and slow ones breathe."""
+        beat period so fast songs stay crisp and slow ones breathe. where
+        pulses crowd, the level lifts and the kicks between the whole
+        pulses ride it as a tremor (see _crowding)."""
         if not math.isfinite(speed) or speed <= 0.0 or not self.covers(position):
             return None
+        beat_levels, hit_levels = self.shown(speed)[:2]
         swell = self.swell_at(position)
         floor = FLOOR_FROM_SWELL * swell
         depth = DEPTH_MIN + (1.0 - DEPTH_MIN) * swell
@@ -286,12 +508,15 @@ class BeatMap:
             pulse_period = 2.0 * b.period if b.period < HALF_TIME_PERIOD_S else b.period
             release = min(RELEASE_MAX_S, max(
                 RELEASE_MIN_S, RELEASE_FRACTION * pulse_period / speed))
-            env = max(env, _shape(b.time, b.strength, position, speed, release))
+            env = max(env, _shape(b.time, beat_levels[i], position, speed,
+                                  _fused_release(release, beat_levels[i], b.strength)))
         lo = bisect_left(self._hit_times, position - reach)
         hi = bisect_right(self._hit_times, position + ATTACK_S * speed)
         for i in range(lo, hi):
-            h = self.hits[i]
-            env = max(env, _shape(h.time, h.strength, position, speed, HIT_RELEASE_S))
+            env = max(env, _shape(self._hit_times[i], hit_levels[i], position, speed,
+                                  _fused_release(HIT_RELEASE_S, hit_levels[i], self.hits[i].strength)))
+        up = self.lift_at(position, speed)
+        env = up + (1.0 - up) * env
         return max(0.0, min(1.0, floor + (1.0 - floor) * depth * env))
 
     def payload(self) -> dict:
@@ -551,8 +776,16 @@ def _prefer_octave(lag: int, acf: np.ndarray) -> int:
     return best if acf[best] >= 0.5 * acf[lag] else lag
 
 
-def _tempo(onset: np.ndarray) -> tuple[float, float, np.ndarray | None]:
-    """global tempo (bpm), confidence 0..1, and a per-frame local period."""
+def _tempo(onset: np.ndarray, marked: bool = False) -> tuple[float, float, np.ndarray | None]:
+    """global tempo (bpm), confidence 0..1, and a per-frame local period.
+    `marked`: the curve is the net's beat, a bump on every beat and little
+    between, so it repeats at the beat and its multiples and never at a
+    fraction: the beat is the shortest lag that is nearly as periodic as
+    the best. a curve of rises repeats at every level of the rhythm, and
+    there a prior around 120 bpm has to choose. (on 189 songs no net had
+    learned from, either rule lands on the reference's level about 70%
+    of the time; this one's misses are mostly a clean double, the
+    prior's a half, and a doubled grid only adds beats that don't pulse.)"""
     n = onset.size
     if n < 2 * _LAG_MAX + 2:
         return 0.0, 0.0, None
@@ -566,9 +799,15 @@ def _tempo(onset: np.ndarray) -> tuple[float, float, np.ndarray | None]:
     mean_acf = acfs.mean(axis=0)
     lags = np.arange(_LAG_MIN, _LAG_MAX + 1)
     bpm = 60.0 / (lags * FRAME_S)
-    prior = np.exp(-0.5 * (np.log2(bpm / TEMPO_PRIOR_BPM) / TEMPO_PRIOR_OCTAVES) ** 2)
-    best = int(lags[int(np.argmax(mean_acf[lags] * prior))])
-    best = _prefer_octave(best, mean_acf)
+    if marked:
+        a = mean_acf[lags]
+        tops = np.flatnonzero((a >= mean_acf[lags - 1]) & (a >= np.append(a[1:], a[-1]))
+                              & (a >= BEAT_LAG_SHARE * a.max()) & (bpm <= BEAT_FASTEST_BPM))
+        best = int(lags[tops[0] if tops.size else int(np.argmax(a))])
+    else:
+        prior = np.exp(-0.5 * (np.log2(bpm / TEMPO_PRIOR_BPM) / TEMPO_PRIOR_OCTAVES) ** 2)
+        best = int(lags[int(np.argmax(mean_acf[lags] * prior))])
+        best = _prefer_octave(best, mean_acf)
     peak = float(mean_acf[best])
     confidence = max(0.0, min(1.0, (peak - 0.05) / 0.25))
     lo = max(_LAG_MIN, int(math.floor(best * (1.0 - LOCAL_DRIFT))))
@@ -644,22 +883,6 @@ def _refine(idx: np.ndarray, full: np.ndarray, reach: int = 2) -> np.ndarray:
     return out
 
 
-def _onset_frame(low: np.ndarray, full: np.ndarray, i: int) -> int:
-    """the summed curve peaks a frame or two after the attack; find the
-    single-frame rise underneath it, then time the kick by its attack: the
-    sharp full-band rise up to ATTACK_BACK_S before. a beater's click
-    leads the body by a frame; an 808 that sweeps down from 300 hz is
-    heard a frame or two before it reaches the low band."""
-    lo = max(0, i - LOW_SUM_FRAMES)
-    f = lo + int(np.argmax(low[lo:min(low.size, i + 2)]))
-    back = max(0, f - ATTACK_BACK)
-    window = full[back:f + 1]
-    # the latest frame nearly as sharp as the sharpest: a hi-hat a few ms
-    # ahead of the kick should not drag the pulse early
-    near_top = np.flatnonzero(window >= ATTACK_NEAR_TOP * window.max())
-    return back + int(near_top[-1])
-
-
 def _sliding(x: np.ndarray, k: int, axis: int, fn) -> np.ndarray:
     """fn over a centred window of k along axis, edges held (like
     scipy.ndimage with mode="nearest"). chunked so a long song never
@@ -680,131 +903,90 @@ def _sliding(x: np.ndarray, k: int, axis: int, fn) -> np.ndarray:
     return out
 
 
-def _kick_signal(wide: np.ndarray) -> np.ndarray:
-    """per frame: the low-band rise of the percussive part, summed over
-    LOW_SUM_FRAMES like the tracker's low band."""
-    if wide.shape[0] == 0:
-        return np.zeros(0)
-    sustained = _sliding(wide, SPLIT_TIME, 0, np.median)
-    percussive = _sliding(wide, SPLIT_FREQ, 1, np.median)
-    mask = percussive * percussive / (percussive * percussive + sustained * sustained + 1e-12)
-    lo, hi = _KICK
-    sq = np.sqrt(wide[:, lo:hi] * mask[:, lo:hi])
-    rise = np.zeros(wide.shape[0])
-    rise[1:] = np.maximum(sq[1:] - sq[:-1], 0.0).sum(axis=1)
-    out = rise.copy()
-    for k in range(1, LOW_SUM_FRAMES):
-        out[k:] += rise[:-k]
-    return out
+def _net_peaks(p: np.ndarray, thr: float) -> tuple[np.ndarray, np.ndarray]:
+    """peaks of an odds curve over thr: their frames (fractional: a peak
+    between two frames is timed by its shape) and their odds."""
+    n = p.size
+    if n < 3:
+        return np.zeros(0), np.zeros(0)
+    top = _sliding(p[:, None], 2 * NET_REACH + 1, 0, np.max)[:, 0]
+    idx = np.flatnonzero((p >= top) & (p >= thr))
+    idx = idx[(idx > 0) & (idx < n - 1)]
+    if idx.size:
+        idx = idx[np.concatenate(([True], np.diff(idx) > NET_REACH))]
+    a, b, c = p[idx - 1], p[idx], p[idx + 1]
+    shift = 0.5 * (a - c) / np.minimum(a - 2.0 * b + c, -1e-6)
+    return idx + np.clip(shift, -0.5, 0.5), b
 
 
-def _local_max(frames: np.ndarray, values: np.ndarray, reach: int) -> np.ndarray:
-    """per entry: the largest value among the entries within reach frames."""
-    out = np.empty(values.size)
-    lo = np.searchsorted(frames, frames - reach, side="left")
-    hi = np.searchsorted(frames, frames + reach, side="right")
-    for k in range(values.size):
-        out[k] = values[lo[k]:hi[k]].max()
-    return out
-
-
-def _kick_rows(logmel: np.ndarray, kick: np.ndarray, cand: np.ndarray,
-               kick_ref: float, local: np.ndarray, body: np.ndarray) -> np.ndarray:
-    """what the model reads at each candidate: the log-mel rise over a few
-    frames against the frame before the attack, the level at the attack
-    against the song's loud frames, the kick signal against the song's full
-    kick and against its neighbours, and how far the kick band has fallen
-    a little later."""
-    ref = float(np.percentile(logmel.mean(axis=1), 95)) if logmel.size else 0.0
-    base = logmel[cand - PATCH_PRE]
-    rise = np.stack([logmel[cand - PATCH_PRE + 1 + k] - base for k in range(PATCH_FRAMES)], axis=1)
-    level = logmel[cand] - ref
-    v = kick[cand]
-    peak = np.maximum.reduce([body[cand + k] for k in range(3)]) + 1e-6
-    decay = np.stack([np.log((body[cand + k] + 1e-6) / peak) for k in DECAY_FRAMES], axis=1)
-    return np.hstack((rise.reshape(cand.size, -1), level,
-                      np.log(v / kick_ref + 1e-6)[:, None],
-                      np.log(v / (local + 1e-9) + 1e-6)[:, None], decay))
-
-
-def _kick_odds(rows: np.ndarray) -> np.ndarray:
-    z = rows @ _KICK_WEIGHTS + kick_model.BIAS
-    return 1.0 / (1.0 + np.exp(-np.clip(z, -40.0, 40.0)))
-
-
-def _kick_candidates(wide: np.ndarray, mel: np.ndarray, n: int):
-    """kick-signal peaks the model can judge: their frames, the kick
-    signal, the song's full kick, the local references, the model's rows
-    and how much longer each rings than the song's strongest hits."""
-    kick = _kick_signal(wide)[:n]
-    none = (np.zeros(0, np.int64), kick, 1.0, np.zeros(0), np.zeros((0, 0)), np.zeros(0))
-    if kick.size < 2 * PEAK_REACH + 1:
-        return none
-    top = _sliding(kick[:, None], 2 * PEAK_REACH + 1, 0, np.max)[:, 0]
-    cand = np.flatnonzero((kick >= top) & (kick > 0))
-    if cand.size:
-        cand = cand[np.concatenate(([True], np.diff(cand) > 1))]
-    if cand.size == 0:
-        return none
-    vals = kick[cand]
-    kick_ref = max(1e-9, float(np.percentile(vals[vals > 0.05 * vals.max()], KICK_REF_PERCENTILE)))
-    local = _local_max(cand, vals, int(round(LOCAL_S / FRAME_S)))
-    usable = (cand - PATCH_PRE >= 0) & (cand - PATCH_PRE + PATCH_FRAMES < n) & (cand + DECAY_FRAMES[-1] < n)
-    cand, local = cand[usable], local[usable]
-    logmel = np.log(1e-3 + mel[:n])
-    body = wide[:n, _KICK[0]:_KICK[1]].sum(axis=1)
-    rows = _kick_rows(logmel, kick, cand, kick_ref, local, body)
-    late = rows[:, -1]
-    strong = kick[cand] >= STRONG_SHARE * kick_ref
-    ring = late - float(np.median(late[strong] if strong.any() else late)) if cand.size else late
-    return cand, kick, kick_ref, local, rows, ring
-
-
-def _slot_distance(t: float, beat_times: np.ndarray) -> tuple[float, float]:
-    """distance from t to the nearest slot of the local grid and how far
-    off a slot may be, both in seconds."""
-    j = int(np.searchsorted(beat_times, t)) - 1
-    if j < 0 or j + 1 >= beat_times.size:
-        return 0.0, 1.0
-    a, b = float(beat_times[j]), float(beat_times[j + 1])
-    slot = (b - a) / (4 if b - a <= SLOW_BEAT_S else 8)
-    x = (t - a) / slot
-    return abs(x - round(x)) * slot, max(SLOT_MIN_S, SLOT_TOL * slot)
-
-
-def _kicks(low: np.ndarray, full: np.ndarray, wide: np.ndarray, mel: np.ndarray,
-           times: np.ndarray, beat_times: np.ndarray) -> list[tuple[int, float, float]]:
-    """(frame, time, strength) of every kick, one per drum."""
-    cand, kick, kick_ref, local, rows, ring = _kick_candidates(wide, mel, low.size)
-    if cand.size == 0:
+def _net_kicks(odds: np.ndarray, low: np.ndarray) -> list[tuple[int, float, float]]:
+    """(frame, time, strength) of every pulse, from the net's odds
+    ([frames, kick_net.OUTPUTS]) and the low band's rise."""
+    n = low.size
+    if n < 2 * PUNCH_REACH + 1 or odds.shape[0] < n:
         return []
-    odds = _kick_odds(rows)
-    hand_ref = np.clip(local * LOCAL_SHARE, LOCAL_FLOOR * kick_ref, kick_ref)
-    sure_t = times[cand[odds >= SURE_P]]
-    found = []
-    for i, p, ref, r in zip(cand, odds, hand_ref, ring):
-        if r > RING_MAX:
+    rise = low.copy()
+    for k in range(1, LOW_SUM_FRAMES):
+        rise[k:] += low[:-k]
+    punch_at = _sliding(rise[:, None], 2 * PUNCH_REACH + 1, 0, np.max)[:, 0]
+
+    def when(pos: np.ndarray) -> np.ndarray:
+        return (pos * HOP + N_FFT / 2.0) / SR + NET_LEAD_S
+
+    kick_pos, kick_p = _net_peaks(odds[:n, _KICK], NET_KICK)
+    if kick_pos.size == 0:
+        return []
+    kick_f = np.clip(np.round(kick_pos).astype(np.int64), 0, n - 1)
+    punch = punch_at[kick_f]
+    sure = kick_p >= PUNCH_SURE
+    ref = max(1e-9, float(np.percentile(punch[sure] if sure.sum() >= 4 else punch,
+                                        KICK_REF_PERCENTILE)))
+    kick_t = when(kick_pos)
+    found = [(int(f), float(t), float(min(1.0, max(KICK_FLOOR, v / ref))), float(p))
+             for f, t, v, p in zip(kick_f, kick_t, punch, kick_p)]
+    snare_pos, snare_p = _net_peaks(odds[:n, _SNARE], NET_SNARE)
+    for pos, p in zip(snare_pos, snare_p):
+        f = int(min(n - 1, max(0, round(float(pos)))))
+        t = float(when(pos))
+        v = punch_at[f] / ref
+        j = int(np.searchsorted(kick_t, t))
+        near = min((abs(kick_t[k] - t) for k in (j - 1, j) if 0 <= k < kick_t.size), default=math.inf)
+        if v >= SNARE_PUNCH and near > SNARE_CLEAR_S:
+            found.append((f, t, float(min(SNARE_TOP, v)), float(p)))
+    return _merge(sorted(found, key=lambda e: e[1]))
+
+
+def _soft(grid: np.ndarray, grid_times: np.ndarray, periods: list[float], strengths: np.ndarray,
+          odds: np.ndarray, hit: np.ndarray) -> np.ndarray:
+    """strengths for the beats that pulse softly (0 for the rest): beats
+    no kick landed on, with no drums around, where the net hears a steady
+    beat and the music rises on it. `hit` is that rise per frame, 0..1
+    against the song's big ones. drums are the kicks and snares the net
+    hears, pulsing or not: a verse with a thin snare and no kick is a
+    stretch with drums, and stays as it was."""
+    out = np.zeros(grid.size)
+    n = hit.size
+    if SOFT_TOP <= 0.0 or grid.size == 0 or n < 2 * SOFT_REACH + 1:
+        return out
+    width = 2 * SOFT_REACH + 1
+    beat_at = _sliding(odds[:n, _BEAT].astype(float)[:, None], width, 0, np.max)[:, 0][grid]
+    hit_at = _sliding(hit[:, None], width, 0, np.max)[:, 0][grid]
+    kick_pos, kick_p = _net_peaks(odds[:n, _KICK], NET_KICK)
+    snare_pos, snare_p = _net_peaks(odds[:n, _SNARE], NET_SNARE)
+    order = np.argsort(np.concatenate((kick_pos, snare_pos)))
+    drum_t = (np.concatenate((kick_pos, snare_pos))[order] * HOP + N_FFT / 2.0) / SR + NET_LEAD_S
+    sure = np.concatenate((kick_p, snare_p))[order] >= DRUM_SURE
+    around = np.convolve((beat_at >= SOFT_BEAT).astype(int), np.ones(2 * SOFT_AROUND + 1, int), mode="same")
+    steady = (beat_at >= SOFT_BEAT_MIN) & (around >= SOFT_STEADY)
+    for j in np.flatnonzero((strengths <= 0.0) & steady & (hit_at >= SOFT_HIT)):
+        t, period = float(grid_times[j]), periods[j]
+        lo = int(np.searchsorted(drum_t, t - max(DRUMS_BACK_BEATS * period, DRUMS_BACK_S)))
+        hi = int(np.searchsorted(drum_t, t + DRUMS_AHEAD_BEATS * period))
+        if hi - lo >= 2 or sure[lo:hi].any():
             continue
-        f = _onset_frame(low, full, int(i))
-        t = float(times[f])
-        on_slot = True
-        if beat_times.size:
-            d, tol = _slot_distance(t, beat_times)
-            on_slot = d <= tol
-        need = KICK_SURE if on_slot else min(0.95, KICK_SURE + OFF_SLOT_EXTRA)
-        at = float(times[i])
-        lone = int(np.searchsorted(sure_t, at + LONE_S, side="right")
-                   - np.searchsorted(sure_t, at - LONE_S, side="left")) < LONE_MIN
-        if lone:
-            need = max(need, LONE_P)
-        ok = p >= need
-        if not ok and not lone:
-            rel = kick[i] / ref
-            ok = (p >= KICK_VETO and rel >= (HAND_SLOT if on_slot else HAND_FREE)
-                  or on_slot and rel >= HAND_SURE)
-        if ok:
-            found.append((f, t, min(1.0, float(kick[i]) / kick_ref), float(p)))
-    return _merge(sorted(found))
+        share = (hit_at[j] - SOFT_HIT) / max(1e-6, 1.0 - SOFT_HIT)
+        out[j] = SOFT_LOW + (SOFT_TOP - SOFT_LOW) * min(1.0, share)
+    return out
 
 
 def _merge(found: list[tuple[int, float, float, float]]) -> list[tuple[int, float, float]]:
@@ -859,15 +1041,21 @@ def _swell(rms: np.ndarray, times: np.ndarray, duration: float) -> np.ndarray:
     return np.interp(grid, times, sm)
 
 
-def _build(low: np.ndarray, full: np.ndarray, rms: np.ndarray,
-           wide: np.ndarray, mel: np.ndarray, complete: bool,
-           level: np.ndarray | None = None) -> BeatMap:
+def _build(low: np.ndarray, full: np.ndarray, rms: np.ndarray, odds: np.ndarray,
+           complete: bool, level: np.ndarray | None = None) -> BeatMap:
     n = low.size
     duration = n * FRAME_S
     times = (np.arange(n) * HOP + N_FFT / 2.0) / SR + ONSET_LEAD_S
     ref_full = float(np.percentile(full, 98)) if n else 0.0
     onset = np.clip(full / max(ref_full, 1e-6), 0.0, 1.0)
-    tempo, confidence, period = _tempo(onset)
+    beat = odds[:n, _BEAT].astype(float)
+    heard = float(np.percentile(beat, 98)) if n else 0.0
+    by_net = heard >= BEAT_HEARD
+    if by_net:
+        tempo, confidence, period = _tempo(beat, marked=True)
+        by_net = period is not None and confidence >= CONFIDENCE_FLOOR
+    if not by_net:
+        tempo, confidence, period = _tempo(onset)
     grid = np.zeros(0, dtype=np.int64)
     if period is not None and confidence >= CONFIDENCE_FLOOR:
         # a kick's attack spans a few frames and splits across their edges
@@ -880,17 +1068,20 @@ def _build(low: np.ndarray, full: np.ndarray, rms: np.ndarray,
             low2[k:] += low[:-k]
         ref_low = float(np.percentile(low2, 98))
         low_norm = np.clip(low2 / max(ref_low, 1e-6), 0.0, 1.0)
-        score = _smooth((1.0 - LOW_WEIGHT) * onset + LOW_WEIGHT * low_norm)
-        grid = _refine(_track_beats(score, period), full)
+        hit = (1.0 - LOW_WEIGHT) * onset + LOW_WEIGHT * low_norm
+        score = hit
+        if by_net:
+            score = (1.0 - BEAT_WEIGHT) * hit + BEAT_WEIGHT * np.clip(beat / heard, 0.0, 1.0)
+        grid = _refine(_track_beats(_smooth(score), period), full)
         grid = grid[(grid >= 0) & (grid < n)]
     grid_times = times[grid]
-    kicks = _kicks(low, full, wide, mel, times, grid_times)
+    kicks = _net_kicks(odds, low)
     kick_times = np.array([t for _f, t, _s in kicks])
     used: set[int] = set()
     beats: list[Beat] = []
     if grid.size:
         # each beat moves onto the nearest kick within its reach; a beat
-        # with none keeps its grid place and does not pulse
+        # with none keeps its grid place, and pulses softly or not at all
         periods = [float(period[i] * FRAME_S) for i in grid]
         beat_times = grid_times.copy()
         strengths = np.zeros(grid.size)
@@ -907,8 +1098,14 @@ def _build(low: np.ndarray, full: np.ndarray, rms: np.ndarray,
                 used.add(best)
                 beat_times[j] = kick_times[best]
                 strengths[j] = kicks[best][2]
-        # the bar starts on whichever beat of four carries the most kick
-        first = int(np.argmax([strengths[j::4].mean() for j in range(4)])) if grid.size >= 4 else 0
+        # the bar starts where the net hears its first beat; without the
+        # net's grid, on whichever beat of four carries the most kick
+        first = 0
+        if grid.size >= 4:
+            weight = odds[grid, _DOWNBEAT] if by_net else strengths
+            first = int(np.argmax([weight[j::4].mean() for j in range(4)]))
+        if by_net:
+            strengths = strengths + _soft(grid, grid_times, periods, strengths, odds, hit)
         last = -math.inf
         for j in range(grid.size):
             t = max(float(beat_times[j]), last + 1e-3)
@@ -939,8 +1136,9 @@ class Analysis:
         self._level: list[np.ndarray] = []
         self._full: list[np.ndarray] = []
         self._rms: list[np.ndarray] = []
-        self._wide: list[np.ndarray] = []
-        self._mel: list[np.ndarray] = []
+        self._net_narrow: list[np.ndarray] = []
+        self._net_wide: list[np.ndarray] = []
+        self._front = kick_net.Front()
         self.frames = 0
 
     @property
@@ -955,12 +1153,12 @@ class Analysis:
         if n <= 0:
             self._tail = buf
             return
-        idx = np.arange(N_FFT)[None, :] + HOP * np.arange(n)[:, None]
-        mag = np.abs(np.fft.rfft(buf[idx] * _WINDOW, axis=1))
+        mag = np.abs(np.fft.rfft(_frames(buf, N_FFT, 0, n) * _WINDOW, axis=1))
         # full band: log flux, the usual onset measure, robust to dynamics.
         # low band: square-root flux, so a kick's energy outweighs the low
         # leakage of a snare or a strummed chord instead of being logged
         # down to nearly the same rise.
+        self._net_narrow.append(_band_sums(mag, _NET_NARROW))
         logm = np.log1p(mag)
         band = mag[:, _LOW[0]:_LOW[1]]
         sq = np.sqrt(band)
@@ -979,16 +1177,14 @@ class Analysis:
         self._tail = buf[n * HOP:]
         self.frames += n
 
-    def _wide_spectra(self, buf: np.ndarray, n: int) -> tuple[np.ndarray, np.ndarray]:
-        out_low = np.empty((n, _WIDE_TOP), np.float32)
-        out_mel = np.empty((n, N_MEL), np.float32)
+    def _wide_bands(self, buf: np.ndarray, n: int) -> np.ndarray:
+        """the net's bands of n wide frames of buf."""
+        out = np.empty((n, NET_BANDS), np.float32)
         for s in range(0, n, 1024):
             e = min(n, s + 1024)
-            idx = np.arange(WIDE_FFT)[None, :] + HOP * np.arange(s, e)[:, None]
-            mag = np.abs(np.fft.rfft(buf[idx] * _WIDE_WINDOW, axis=1)).astype(np.float32)
-            out_low[s:e] = mag[:, :_WIDE_TOP]
-            out_mel[s:e] = mag @ _MEL_FB.T
-        return out_low, out_mel
+            mag = np.abs(np.fft.rfft(_frames(buf, WIDE_FFT, s, e - s) * _WIDE_WINDOW, axis=1))
+            out[s:e] = _band_sums(mag, _NET_WIDE)
+        return out
 
     def _push_wide(self, pcm: np.ndarray) -> None:
         buf = np.concatenate((self._wide_tail, pcm))
@@ -996,33 +1192,37 @@ class Analysis:
         if n <= 0:
             self._wide_tail = buf
             return
-        low, mel = self._wide_spectra(buf, n)
-        self._wide.append(low)
-        self._mel.append(mel)
+        self._net_wide.append(self._wide_bands(buf, n))
         self._wide_tail = buf[n * HOP:]
         self._wide_frames += n
 
-    def _wide_now(self) -> tuple[np.ndarray, np.ndarray]:
-        """the wide spectra for every narrow frame so far: the last few
-        need audio past the frontier, read as silence until it arrives."""
-        wide = list(self._wide)
-        mel = list(self._mel)
+    def net_input(self) -> np.ndarray:
+        """[frames, 2, NET_BANDS]: the narrow and the wide band spectra
+        for every frame so far. the last few wide frames need audio past
+        the frontier, read as silence until it arrives."""
+        if not self.frames:
+            return np.zeros((0, 2, NET_BANDS), np.float32)
+        wide = list(self._net_wide)
         missing = self.frames - self._wide_frames
         if missing > 0:
             buf = np.concatenate((self._wide_tail, np.zeros(missing * HOP + WIDE_FFT, np.float32)))
-            low, m = self._wide_spectra(buf, missing)
-            wide.append(low)
-            mel.append(m)
-        if not wide:
-            return np.zeros((0, _WIDE_TOP), np.float32), np.zeros((0, N_MEL), np.float32)
-        return np.concatenate(wide)[:self.frames], np.concatenate(mel)[:self.frames]
+            wide.append(self._wide_bands(buf, missing))
+        return np.stack((np.concatenate(self._net_narrow)[:self.frames],
+                         np.concatenate(wide)[:self.frames]), axis=1)
+
+    def odds(self) -> np.ndarray:
+        """the kick net's answer for every frame so far: [frames, kick_net.OUTPUTS]."""
+        w = kick_net.weights()
+        # the wide frames past the frontier were read with silence ahead
+        # of them; they settle when the audio arrives
+        return kick_net.finish(self._front.update(self.net_input(), w, settled=self._wide_frames),
+                               w, self.frames)
 
     def build(self, complete: bool = False) -> BeatMap | None:
         if self.frames < 4:
             return None
-        wide, mel = self._wide_now()
         return _build(np.concatenate(self._low), np.concatenate(self._full),
-                      np.concatenate(self._rms), wide, mel, complete,
+                      np.concatenate(self._rms), self.odds(), complete,
                       level=np.concatenate(self._level))
 
 

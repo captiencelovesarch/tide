@@ -1410,6 +1410,11 @@ class MiniPlayer(QWidget):
         except RuntimeError:
             pass
 
+    def set_heat(self, level: float) -> None:
+        """AmbientController target: how hot a run of fast kicks is, for
+        the halo around the mini."""
+        self.central_bg.set_heat(level)
+
     # ---------- bass pulse fan-out (AmbientController target) ----------
 
     def set_pulse(self, level: float) -> None:

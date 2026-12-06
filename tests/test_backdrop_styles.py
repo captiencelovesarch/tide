@@ -259,6 +259,49 @@ class BackdropStyleMatrixTest(unittest.TestCase):
                 self.assertTrue(big.save(path), f"could not save {path}")
 
 
+class HeatTest(unittest.TestCase):
+    """The backdrop carries the heat of a run of fast kicks to the halo:
+    eased in, and cooling by itself once nothing feeds it."""
+
+    def setUp(self) -> None:
+        _app()
+
+    def test_heat_eases_in_and_cools_when_the_feed_stops(self) -> None:
+        from unittest import mock
+        from tide.ui import central_bg
+        host = QWidget()
+        w = CentralBg(host)
+        w._enabled = True
+        w.set_style("halo")
+        host.show()
+        w.show()                                # the backdrop starts hidden
+        self.addCleanup(host.close)
+        now = [1000.0]
+        seen: list[float] = []
+        w.on_frame = lambda _pulse: seen.append(w.heat())
+        with mock.patch.object(central_bg.time, "monotonic", lambda: now[0]):
+            w._last_tick = now[0]
+            for _ in range(60):                 # about a second of feed
+                now[0] += 0.016
+                w.set_heat(0.8)
+                w._tick()
+            self.assertGreater(seen[1], 0.0)
+            self.assertLess(seen[1], 0.2)       # no pop on the first frames
+            self.assertEqual(seen, sorted(seen))
+            self.assertAlmostEqual(seen[-1], 0.8, delta=0.02)
+            for _ in range(120):                # the feed stops: a pause, a song with no map
+                now[0] += 0.016
+                w._tick()
+            self.assertEqual(w.heat(), 0.0)
+
+    def test_heat_is_kept_in_range(self) -> None:
+        w = CentralBg(QWidget())
+        w.set_heat(7.0)
+        self.assertEqual(w._heat, 1.0)
+        w.set_heat(-1.0)
+        self.assertEqual(w._heat, 0.0)
+
+
 class PlaybackSpeedTest(unittest.TestCase):
     """The scene clocks run at the song's speed: the fx and liquid phases
     (on top of the motion setting) and the song clock the gradients and

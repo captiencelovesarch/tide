@@ -225,6 +225,20 @@ class AmbientController(QObject):
             except RuntimeError:
                 pass
 
+    def _send_heat(self, level: float) -> None:
+        """how hot a run of fast kicks is, to the backdrops that take it
+        (the halo glows whiter). only the beat map knows; nothing is sent
+        without one, and a backdrop cools by itself when the feed stops."""
+        if not self._backdrop_pulses():
+            return
+        for target in self._targets:
+            take = getattr(target, "set_heat", None)
+            if take is not None:
+                try:
+                    take(level)
+                except RuntimeError:
+                    pass
+
     def _set_pulse(self, level: float, targets=None) -> None:
         if targets is not None:
             self._send(level, targets)
@@ -507,6 +521,7 @@ class AmbientController(QObject):
                     value = self._beat_map.value_at(media + _BEAT_LEAD_S * speed, speed)
                     if value is not None:
                         source = ("beat", id(self._beat_map))
+                        self._send_heat(self._beat_map.heat_at(media + _BEAT_LEAD_S * speed, speed))
                 if (value is None and len(self._anchors) >= 2 and self._scoped
                         and now - self._frame_seen <= MAX_CLOCK_GAP
                         and now >= self._accept_after):

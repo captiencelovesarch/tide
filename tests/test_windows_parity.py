@@ -290,6 +290,48 @@ def test_linux_keeps_its_input_mask(monkeypatch):
     assert handle.setMask.call_count == 1
 
 
+# ---------- the halo's heat ----------
+
+def _painted(glow, pulse, heat):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QColor, QImage, QRegion
+    glow._margin, glow._pulse, glow._heat = 50, pulse, heat
+    glow._color = glow._from = QColor("#3060c0")
+    glow._blend = 1.0
+    glow.setGeometry(glow._host.rect())
+    img = QImage(400, 300, QImage.Format_ARGB32_Premultiplied)
+    img.fill(QColor("#000000"))
+    glow.render(img, QPoint(), QRegion(), QWidget.RenderFlag(0))
+    return img
+
+
+def test_a_hot_halo_has_a_white_core_and_the_same_fringe(monkeypatch):
+    glow, _handle = _halo(monkeypatch, "linux")
+    cold, hot = _painted(glow, 0.6, 0.0), _painted(glow, 0.6, 1.0)
+    edge = (200, 48)                  # just above the card: the core
+    assert hot.pixelColor(*edge).red() > cold.pixelColor(*edge).red() + 60
+    assert hot.pixelColor(*edge).blue() >= cold.pixelColor(*edge).blue()
+    fringe = (200, 12)                # far out: still the glow's own colour
+    assert abs(hot.pixelColor(*fringe).red() - cold.pixelColor(*fringe).red()) <= 6
+
+
+def test_the_halo_repaints_when_the_heat_moves(monkeypatch):
+    glow, _handle = _halo(monkeypatch, "linux")
+    glow._margin = 50
+    level = [0.0]
+    glow._bg.heat = lambda: level[0]
+    seen = []
+    monkeypatch.setattr(glow, "update", lambda *a: seen.append(a))
+    glow._on_bg_frame(0.0)
+    assert seen == []
+    level[0] = 0.4
+    glow._on_bg_frame(0.0)
+    assert len(seen) == 1 and glow._heat == 0.4
+    level[0] = 0.0
+    glow._on_bg_frame(0.0)
+    assert len(seen) == 2 and glow._heat == 0.0
+
+
 # ---------- the windows launcher (windows/launch.py) ----------
 
 def _launcher():

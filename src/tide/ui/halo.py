@@ -27,6 +27,12 @@ which is exact because the glow is uniform along an edge. Bass both
 brightens the glow and throws it further out: at rest it hugs the app,
 a hit reaches the full margin. The reach is quantised to a few steps,
 so a song's worth of hits reuses a handful of cached tiles.
+
+Heat is the second thing the music does to it. While kicks come too fast
+to show one by one (``beat_map`` calls that a rumble), a near-white core
+grows inside the glow, hugging the app, and fades when the run is over:
+the glow heats up like metal. It is the same 9-slice again, drawn over
+the first one, tighter and whiter, at a strength that follows the heat.
 """
 from __future__ import annotations
 
@@ -47,6 +53,9 @@ _BASS = 0.65              # what a full hit adds on top
 _REACH_REST = 0.65        # how far out the glow reaches at rest, of margin
 _REACH_STEP = 3           # px steps the reach moves in (tile cache key)
 _FADE_MS = 1400           # the colour crossfade on a new song (= central_bg)
+_HEAT_WHITE = 0.85        # the hot core's colour: this far from the glow's to white
+_HEAT_REACH = 0.6         # the core reaches this share of the glow's reach
+_HEAT_GAIN = 0.9          # the core at full heat, against the glow under it
 
 
 def _tile(color: QColor, margin: int, radius: int) -> QImage:
@@ -94,6 +103,7 @@ class HaloGlow(QWidget):
         self._active = False
         self._margin = 0
         self._pulse = 0.0
+        self._heat = 0.0
         self._color = self._accent(theming.manager().current_effective())
         self._from = QColor(self._color)
         self._blend = 1.0
@@ -210,22 +220,17 @@ class HaloGlow(QWidget):
                                a.blueF() + (b.blueF() - a.blueF()) * t)
 
     def _on_bg_frame(self, pulse: float) -> None:
-        if self._margin > 0 and abs(pulse - self._pulse) > 0.01:
+        heat = float(self._bg.heat()) if hasattr(self._bg, "heat") else 0.0
+        if self._margin > 0 and (abs(pulse - self._pulse) > 0.01
+                                 or abs(heat - self._heat) > 0.01
+                                 or (heat == 0.0) != (self._heat == 0.0)):
             self._pulse = pulse
+            self._heat = heat
             self.update(self._ring())
 
     # ------------------------------------------------------------ paint
 
-    def paintEvent(self, _ev) -> None:
-        m = self._margin
-        if m <= 0:
-            return
-        card = self._card()
-        radius = int(getattr(self._bg, "_radius", 0) or 0)
-        col = self._shown()
-        pulse = max(0.0, min(1.0, self._pulse))
-        reach = m * (_REACH_REST + (1.0 - _REACH_REST) * pulse)
-        reach = max(_REACH_STEP, int(reach) // _REACH_STEP * _REACH_STEP)
+    def _tile_for(self, col: QColor, reach: int, radius: int) -> QImage:
         # Quantised so a crossfade reuses a handful of tiles, not one
         # per frame.
         key = (col.red() >> 2, col.green() >> 2, col.blue() >> 2, reach,
@@ -235,15 +240,15 @@ class HaloGlow(QWidget):
             if len(self._tiles) > 96:
                 self._tiles.clear()
             tile = self._tiles[key] = _tile(col, reach, radius)
-        m = reach
+        return tile
+
+    @staticmethod
+    def _slices(p: QPainter, tile: QImage, card: QRect, m: int, radius: int) -> None:
+        """One glow around ``card``, reaching ``m`` px: the tile's four
+        corners, and its middle row and column stretched along the edges."""
         k = max(1, radius)
         e = m + k                         # corner tile size
         mid = e                           # the stretchable row/column
-        p = QPainter(self)
-        # No smooth-scaling hint: corners go down 1:1 and an edge is one
-        # pixel row stretched, so nearest gives the same picture (off by
-        # at most 1/255, measured) at about a quarter of the paint time.
-        p.setOpacity(min(1.0, _REST + _BASS * pulse))
         x0, y0 = card.left() - m, card.top() - m
         x1, y1 = card.right() + 1 + m, card.bottom() + 1 + m
         inner_w = max(0, (x1 - x0) - 2 * e)
@@ -265,4 +270,32 @@ class HaloGlow(QWidget):
         put(x0 + e, y1 - e, inner_w, e, mid, s - e, 1, e)
         put(x0, y0 + e, e, inner_h, 0, mid, e, 1)
         put(x1 - e, y0 + e, e, inner_h, s - e, mid, e, 1)
+
+    def paintEvent(self, _ev) -> None:
+        m = self._margin
+        if m <= 0:
+            return
+        card = self._card()
+        radius = int(getattr(self._bg, "_radius", 0) or 0)
+        col = self._shown()
+        pulse = max(0.0, min(1.0, self._pulse))
+        heat = max(0.0, min(1.0, self._heat))
+        reach = m * (_REACH_REST + (1.0 - _REACH_REST) * pulse)
+        reach = max(_REACH_STEP, int(reach) // _REACH_STEP * _REACH_STEP)
+        p = QPainter(self)
+        # No smooth-scaling hint: corners go down 1:1 and an edge is one
+        # pixel row stretched, so nearest gives the same picture (off by
+        # at most 1/255, measured) at about a quarter of the paint time.
+        glow = min(1.0, _REST + _BASS * pulse)
+        p.setOpacity(glow)
+        self._slices(p, self._tile_for(col, reach, radius), card, reach, radius)
+        if heat > 0.0:
+            # the hot core: whiter, tighter, over the glow. it rides the
+            # same pulse, so it breathes with the beat as it heats
+            hot = QColor.fromRgbF(col.redF() + (1.0 - col.redF()) * _HEAT_WHITE,
+                                  col.greenF() + (1.0 - col.greenF()) * _HEAT_WHITE,
+                                  col.blueF() + (1.0 - col.blueF()) * _HEAT_WHITE)
+            core = max(_REACH_STEP, int(reach * _HEAT_REACH) // _REACH_STEP * _REACH_STEP)
+            p.setOpacity(min(1.0, glow * _HEAT_GAIN * heat))
+            self._slices(p, self._tile_for(hot, core, radius), card, core, radius)
         p.end()

@@ -255,13 +255,17 @@ class MapView:
         self.map = beat_map
         beats = beat_map.beats
         self.times = np.array([b.time for b in beats], dtype=float)
-        self.strengths = np.array([b.strength for b in beats], dtype=float)
+        # what each pulse shows, not what the kick weighed: where pulses
+        # crowd, the kicks between the whole ones fuse (beat_map._crowding),
+        # so they ring small and neither flash nor ripple
+        beat_levels, hit_levels = beat_map.shown()[:2]
+        self.strengths = np.array(beat_levels, dtype=float)
         self.phases = np.array([b.phase for b in beats], dtype=int)
         self.periods = np.array([b.period for b in beats], dtype=float)
         self.pulse = np.array([b.pulse for b in beats], dtype=bool)
         self.bars = np.cumsum(self.phases == 0) if len(beats) else np.zeros(0, int)
         self.hit_times = np.array([h.time for h in beat_map.hits], dtype=float)
-        self.hit_strengths = np.array([h.strength for h in beat_map.hits], dtype=float)
+        self.hit_strengths = np.array(hit_levels, dtype=float)
         self.swell = np.array(beat_map.swell, dtype=float)
         self.swell_rate = float(beat_map.swell_rate)
         # the full mix's level at 16 Hz (beat_map.loudness). a map cached

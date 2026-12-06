@@ -201,3 +201,26 @@ def check(songs_and_truth):
     e = np.array(errs) * 1000
     print(f"precision {p:.3f} recall {r:.3f} f {2 * p * r / max(1e-9, p + r):.3f}  "
           f"timing {np.median(e) if e.size else float('nan'):+.1f} ms")
+
+
+def agreed_for(name, corpus="bench"):
+    """a song's truth from all three teachers (label.py, targets.py)
+    instead of the stem rules alone: kicks two of them agree on must show,
+    kicks only one hears may or may not, and a pulse on any other drum the
+    teachers hear is tolerated. None if the song has no labels."""
+    import targets
+    path = common.cache_dir() / "lab" / corpus / (name + ".npz")
+    if not path.exists():
+        return None
+    z = np.load(path)
+    sure, unsure = targets.kick_events(z)
+    keep = np.concatenate(([True], np.diff(sure) >= MERGE_S)) if sure.size else np.zeros(0, bool)
+    snare_sure, snare_maybe = targets.snare_events(z)
+    # a kick only one teacher hears goes with the other drums: a pulse
+    # there is fine, no pulse there is fine too
+    others = np.sort(np.concatenate([z["others"].astype(float), snare_sure, snare_maybe, unsure] + [
+        targets.pick(z["act_stem"][:, k], 0.2) for k in (2, 3, 4)]))
+    kicks = [[float(t), 1.0] for t in sure[keep]]
+    return dict(kicks=kicks, others=others.tolist(),
+                drumless=z["drumless"].astype(float).tolist(),
+                beats=z["beats"].astype(float).tolist(), downbeats=z["downbeats"].astype(float).tolist())
