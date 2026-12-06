@@ -36,9 +36,9 @@ from PySide6.QtWidgets import (
 )
 
 from .. import theming
-from . import icon_sets, typefaces
+from . import choice_rows, icon_sets, typefaces
 
-SAMPLE_TEXT = "the quick brown fox · 0:42 / 3:10 · 1.25×"
+SAMPLE_TEXT = "the quick brown fox  0:42 / 3:10  1.25×"
 
 
 # --------------------------------------------------------------------------
@@ -109,7 +109,9 @@ class IconSetPicker(QWidget):
         self.rows: dict[str, _SetRow] = {}
         for name in icon_sets.SETS:
             row = _SetRow(name)
-            theming.say(row, icon_sets.LABELS[name], setter="setToolTip")
+            # the set's description line, the name is on the row already
+            tip = choice_rows.split(icon_sets.LABELS[name])[1] or name
+            theming.say(row, tip, setter="setToolTip")
             row.clicked.connect(lambda _=False, n=name: self._pick(n))
             self.rows[name] = row
             col.addWidget(row)
@@ -190,7 +192,7 @@ class FontBrowser(QFrame):
         theme_item.setData(Qt.UserRole, "")
         self.list.addItem(theme_item)
         for fam in font_families():
-            label = (theming.phrase("{}  ·  bundled", fam)
+            label = (theming.phrase("{} (bundled)", fam)
                      if fam in typefaces.BUNDLED else fam)
             it = QListWidgetItem(label)
             it.setData(Qt.UserRole, fam)
@@ -405,14 +407,12 @@ class TypeRolesEditor(QWidget):
         theming.manager().theme_changed.connect(self._recase)
 
     def _add_said(self, combo: QComboBox, words: str, data) -> None:
-        combo.addItem(theming.phrase(words), data)
-        self._said_rows.append((combo, combo.count() - 1, words))
+        row = choice_rows.add(combo, theming.phrase(words), data)
+        self._said_rows.append((combo, row, words))
 
     def _recase(self, _theme=None) -> None:
         for combo, row, words in self._said_rows:
-            now = theming.phrase(words)
-            if combo.itemText(row) != now:
-                combo.setItemText(row, now)
+            choice_rows.set_shown(combo, row, theming.phrase(words))
 
     # -- contract ----------------------------------------------------------
 

@@ -969,12 +969,12 @@ class AuthorLine(QWidget):
         self.badge.setVisible(official)
 
     def set_credit(self, author: str, official: bool, note: str = "") -> None:
-        """the author's name, or "someone"; ``note`` is tide's, after a dot."""
+        """the author's name, or "someone"; ``note`` is tide's, in brackets."""
         if author:
             tail = note.replace("{", "{{").replace("}", "}}")
-            self.set_author("{} · " + tail if note else "{}", official, author)
+            self.set_author("{} (" + tail + ")" if note else "{}", official, author)
         else:
-            self.set_author(f"someone · {note}" if note else "someone", official)
+            self.set_author(f"someone ({note})" if note else "someone", official)
 
     def official(self) -> bool:
         return not self.badge.isHidden()
@@ -1883,10 +1883,10 @@ class PluginPage(QWidget):
             self.previews.set_items(name, (head,) + tuple(entry.previews))
             self._repo = entry.repo
             if m is not None and m.version != entry.version:
-                theming.say(self.facts, "version {} · you have {} · {}",
+                theming.say(self.facts, "version {} (you have {}), {}",
                             entry.version, m.version, size_text(entry.size))
             else:
-                theming.say(self.facts, "version {} · {}", entry.version, size_text(entry.size))
+                theming.say(self.facts, "version {}, {}", entry.version, size_text(entry.size))
             uses = entry.uses
             needs = entry.needs
         else:
@@ -1897,7 +1897,7 @@ class PluginPage(QWidget):
             self.banner.set_art(name, None, None, None, icon if icon.is_file() else None)
             self.previews.set_items(name, ())
             self._repo = ""
-            theming.say(self.facts, "version {} · in {}", m.version, m.path)
+            theming.say(self.facts, "version {}, in {}", m.version, m.path)
             uses = m.uses
             needs = ()
         self.about.setVisible(bool(self.about.text()))

@@ -70,10 +70,10 @@ SIZES: dict[str, tuple[float, float, float, float]] = {
     "huge": (2.1, 2.6, 1.7, 3.6),
 }
 SIZE_BLURBS: dict[str, str] = {
-    "small": "small · the size of the text around it",
+    "small": "small\nthe size of the text around it",
     "medium": "medium",
     "large": "large",
-    "huge": "huge · for across the room",
+    "huge": "huge\nfor across the room",
 }
 DEFAULT_SIZE = "large"
 
@@ -319,9 +319,9 @@ def size_choices() -> tuple[tuple[str, str], ...]:
 # (lyrics = "list" | "beside" | "center"; say nothing and it's the list),
 # and the "lyrics layout" setting can override the theme.
 LAYOUTS: dict[str, str] = {
-    "list": "list · the lines down the left",
-    "beside": "beside the cover · the art and title on the left",
-    "center": "center · the lines down the middle",
+    "list": "list\nthe lines down the left",
+    "beside": "beside the cover\nthe art and title on the left",
+    "center": "center\nthe lines down the middle",
 }
 LAYOUT_THEME = "theme"
 # beside needs room for the cover and the lines; a narrower tab shows the list
@@ -347,7 +347,7 @@ def layout_pref() -> str:
 
 
 def layout_choices() -> tuple[tuple[str, str], ...]:
-    return ((LAYOUT_THEME, "the theme's · whatever the theme picks"),) + tuple(LAYOUTS.items())
+    return ((LAYOUT_THEME, "the theme's\nwhatever the theme picks"),) + tuple(LAYOUTS.items())
 
 
 def layout_for(theme) -> str:
@@ -1593,7 +1593,7 @@ class LyricsView(QWidget):
         self._current_track = track
         self._current_key = lyric_timing.track_key(track)
         self._result = None
-        self.heading.set_label("lyrics · {}", track.title or "")
+        self.heading.set_label("lyrics", detail=("{}", track.title or ""))
         self._side_track(track)
         self._show_status("loading")
         self._clear_timed()
@@ -1771,7 +1771,7 @@ class LyricsView(QWidget):
         self._ends = real_line_ends(sheet, self._result)
         self._sync_stage()
         tag = TIMING_TAGS[timing_of(sheet)]
-        self.karaoke_check.setText(theming.phrase("karaoke mode · {}", tag))
+        self.karaoke_check.setText(theming.phrase("karaoke mode ({})", tag))
         self._resync()
         self._load_roman(fresh=not same)
 

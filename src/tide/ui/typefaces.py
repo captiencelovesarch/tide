@@ -53,24 +53,24 @@ BUNDLED: tuple[str, ...] = ("Inter", "IBM Plex Sans", "IBM Plex Mono",
 PAIRINGS: dict[str, tuple[tuple[str, str, dict], ...]] = {
     "modern": (
         ("theme", "the theme's own", {}),
-        ("inter", "inter · jetbrains numbers", {
+        ("inter", "inter\njetbrains numbers", {
             "ui": {"family": "Inter"},
             "title": {"family": "Inter", "weight": 600, "size": 110,
                       "spacing": -2},
             "numbers": {"family": "JetBrains Mono"},
         }),
-        ("plex", "plex sans · plex mono numbers", {
+        ("plex", "plex sans\nplex mono numbers", {
             "ui": {"family": "IBM Plex Sans"},
             "title": {"family": "IBM Plex Sans", "weight": 600},
             "numbers": {"family": "IBM Plex Mono"},
         }),
-        ("editorial", "editorial · big plex titles", {
+        ("editorial", "editorial\nbig plex titles", {
             "ui": {"family": "Inter", "weight": 400},
             "title": {"family": "IBM Plex Sans", "weight": 700, "size": 125,
                       "spacing": -3},
             "numbers": {"family": "Inter", "weight": 500},
         }),
-        ("airy", "airy · light + wide", {
+        ("airy", "airy\nlight + wide", {
             "ui": {"family": "Inter", "weight": 300, "spacing": 4},
             "title": {"family": "Inter", "weight": 500, "spacing": 2},
             "numbers": {"family": "IBM Plex Mono", "weight": 400},
@@ -78,7 +78,7 @@ PAIRINGS: dict[str, tuple[tuple[str, str, dict], ...]] = {
     ),
     "brutalist": (
         ("theme", "the theme's own", {}),
-        ("plex", "plex mono · bold titles", {
+        ("plex", "plex mono\nbold titles", {
             "ui": {"family": "IBM Plex Mono"},
             "title": {"family": "IBM Plex Mono", "weight": 700},
             "numbers": {"family": "IBM Plex Mono"},
@@ -88,13 +88,13 @@ PAIRINGS: dict[str, tuple[tuple[str, str, dict], ...]] = {
             "title": {"family": "JetBrains Mono", "weight": 700},
             "numbers": {"family": "JetBrains Mono"},
         }),
-        ("terminal", "terminal · wide tracking", {
+        ("terminal", "terminal\nwide tracking", {
             "ui": {"family": "IBM Plex Mono", "spacing": 6},
             "title": {"family": "JetBrains Mono", "weight": 700,
                       "spacing": 10},
             "numbers": {"family": "JetBrains Mono", "weight": 700},
         }),
-        ("poster", "poster · sans headlines", {
+        ("poster", "poster\nsans headlines", {
             "ui": {"family": "IBM Plex Mono"},
             "title": {"family": "IBM Plex Sans", "weight": 700, "size": 130,
                       "spacing": -2},

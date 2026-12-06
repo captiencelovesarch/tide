@@ -33,8 +33,8 @@ from ..lyric_words import WordLine
 from . import legibility, motion as motion_module
 
 STYLES: tuple[tuple[str, str], ...] = (
-    ("sweep", "sweep · the light runs through each word as it's sung"),
-    ("word", "word · each word lights up whole"),
+    ("sweep", "sweep\nthe light runs through each word as it's sung"),
+    ("word", "word\neach word lights up whole"),
 )
 DEFAULT_STYLE = "sweep"
 FRAME_MS = 16

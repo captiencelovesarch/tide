@@ -184,7 +184,7 @@ class _GenericSourceDialog(QDialog):
         status_lbl.setWordWrap(True)
 
         caps = sorted(source.capabilities) if source.capabilities else ["search only"]
-        caps_lbl = theming.say(QLabel(), "capabilities · {}", ", ".join(caps))
+        caps_lbl = theming.say(QLabel(), "capabilities: {}", ", ".join(caps))
         caps_lbl.setObjectName("sourceStatus")
         caps_lbl.setWordWrap(True)
 

@@ -136,7 +136,7 @@ def fullscreen_visualizer_choices() -> tuple[tuple[str, str], ...]:
     """Off, then every fullscreen visualizer with what it is."""
     from . import fs_vis
     return tuple(
-        (slug, slug if slug == fs_vis.OFF else f"{slug} · {fs_vis.blurb(slug)}")
+        (slug, slug if slug == fs_vis.OFF else f"{slug}\n{fs_vis.blurb(slug)}")
         for slug in fs_vis.slugs()
     )
 
@@ -172,11 +172,11 @@ def output_device_rows(
     for name, desc in devices:
         label = desc
         if counts[desc] > 1:
-            label = f"{desc} · {name.split('/', 1)[0]}"
+            label = f"{desc} ({name.split('/', 1)[0]})"
         rows.append((name, label))
     labels = [label for _n, label in rows]
     rows = [
-        (name, f"{label} · {name}" if labels.count(label) > 1 else label)
+        (name, f"{label} ({name})" if labels.count(label) > 1 else label)
         for name, label in rows
     ]
     if saved and saved not in seen:
@@ -257,7 +257,7 @@ def glyph_pack_choices() -> tuple[tuple[str, str], ...]:
     """Every registered glyph pack, labelled with a preview of its faces."""
     from .. import glyphs
     return tuple(
-        (name, f"{glyphs.PACK_LABELS.get(name, name)} · {glyphs.sample(name)}")
+        (name, f"{glyphs.PACK_LABELS.get(name, name)}\n{glyphs.sample(name)}")
         for name in glyphs.packs()
     )
 
@@ -268,12 +268,12 @@ def nav_icon_choices() -> tuple[tuple[str, str], ...]:
     rows: list[tuple[str, str]] = []
     for set_name in nav_icons.VALID_SETS:
         if set_name == "off":
-            rows.append(("off", "off · text only"))
+            rows.append(("off", "off\ntext only"))
         elif set_name == "svg":
-            rows.append(("svg", "svg · line-art icons"))
+            rows.append(("svg", "svg\nline-art icons"))
         else:
             bag = nav_icons.NAV_ICON_SETS[set_name]
-            rows.append((set_name, f"{set_name} · {' '.join(bag.values())}"))
+            rows.append((set_name, f"{set_name}\n{' '.join(bag.values())}"))
     return tuple(rows)
 
 
@@ -282,32 +282,32 @@ def corner_choices() -> tuple[tuple[str, str], ...]:
     central_bg.CORNER_RADII."""
     from .central_bg import CORNER_RADII
     return tuple(
-        (style, f"{style} · {px}px") for style, px in CORNER_RADII.items()
+        (style, f"{style} ({px}px)") for style, px in CORNER_RADII.items()
     )
 
 
 # Indexed (not .get) on purpose: a new registry value without a blurb
 # fails the schema meta-test instead of KeyError-ing at picker-open.
 _MOTION_BLURBS: dict[str, str] = {
-    "off": "off · instant transitions",
-    "lite": "lite · signature + everyday",
-    "full": "full · everything including ambient",
+    "off": "off\ninstant transitions",
+    "lite": "lite\nsignature + everyday",
+    "full": "full\neverything including ambient",
 }
 
 _LOADING_BLURBS: dict[str, str] = {
     "off": "off",
-    "numbers": "numbers · 42%",
-    "blocks": "blocks · █████░░░░░",
-    "dots": "dots · ●●●●●○○○○○",
-    "ascii": "ascii · [#####-----]",
+    "numbers": "numbers\n42%",
+    "blocks": "blocks\n█████░░░░░",
+    "dots": "dots\n●●●●●○○○○○",
+    "ascii": "ascii\n[#####-----]",
 }
 
 _CASE_BLURBS: dict[str, str] = {
     "lower": "lowercase",
     "upper": "UPPERCASE",
     "normal": "As Written",
-    "leet": "l33t · L1K3 TH1Z",
-    "zalgo": "zalgo · c̛u̅rsed",
+    "leet": "l33t\nL1K3 TH1Z",
+    "zalgo": "zalgo\nc̛u̅rsed",
 }
 
 
@@ -355,7 +355,7 @@ def scale_choices() -> tuple[tuple[str, str], ...]:
     from . import scale as scale_module
     factors = getattr(scale_module, "_FACTORS")
     return tuple(
-        (s.value, f"{s.value} · {factors[s]:.2f}×") for s in scale_module.Scale
+        (s.value, f"{s.value} ({factors[s]:.2f}×)") for s in scale_module.Scale
     )
 
 
@@ -401,7 +401,7 @@ REGISTRY: tuple[OptionDesc, ...] = (
     ),
     OptionDesc(
         key="theme_picker_show_all",
-        label="show all themes · including the other personality's",
+        label="show all themes, including the other personality's",
         kind="bool", tab="appearance", section="theme",
         # No live applier: this reshapes the PICKER above it, not the
         # app — the dialog rebuilds the theme rows on the spot via
@@ -586,7 +586,7 @@ REGISTRY: tuple[OptionDesc, ...] = (
         tab="appearance", section="chrome",
         choices=(
             ("theme", "follow the theme"),
-            ("classic", "classic · the launcher's icon"),
+            ("classic", "classic\nthe launcher's icon"),
         ),
         live="apply_app_icon_setting",
         tooltip="the window icon, and the tray's when tray icon is set to "
@@ -632,8 +632,8 @@ REGISTRY: tuple[OptionDesc, ...] = (
         key="home_layout", label="home layout", kind="choice",
         tab="appearance", section="chrome",
         choices=(
-            ("patterns", "patterns · hero, grids, mosaics, charts, moods"),
-            ("shelves", "plain shelves · the classic rows"),
+            ("patterns", "patterns\nhero, grids, mosaics, charts, moods"),
+            ("shelves", "plain shelves\nthe classic rows"),
         ),
         tooltip="picked up the next time the home page rebuilds.",
     ),
@@ -696,7 +696,7 @@ REGISTRY: tuple[OptionDesc, ...] = (
     ),
     OptionDesc(
         key="ui_sounds_enabled",
-        label="ui sounds (nav · modals · toggles · auto-mutes during "
+        label="ui sounds (nav, modals, toggles; muted during "
               "playback)",
         kind="bool", tab="appearance", section="motion & sound",
         per_preset=True, live="apply_ui_sounds_setting",
@@ -825,10 +825,10 @@ REGISTRY: tuple[OptionDesc, ...] = (
         key="radio_mix", label="radio mix", kind="choice",
         tab="playback", section="radio",
         choices=(
-            ("balanced", "balanced · songs you know + new finds"),
-            ("familiar", "familiar · mostly songs you know"),
-            ("discover", "discover · mostly new to you"),
-            ("all", "all · youtube's plain radio"),
+            ("balanced", "balanced\nsongs you know + new finds"),
+            ("familiar", "familiar\nmostly songs you know"),
+            ("discover", "discover\nmostly new to you"),
+            ("all", "all\nyoutube's plain radio"),
         ),
         tooltip="youtube music only. a radio that's already playing "
                 "switches on its next refill.",
@@ -993,7 +993,7 @@ REGISTRY: tuple[OptionDesc, ...] = (
         key="mini_progress_style", label="progress", kind="choice",
         tab="windows", section="mini player",
         choices=(
-            ("ring", "border ring · the window edge fills"),
+            ("ring", "border ring\nthe window edge fills"),
             ("thin", "thin bar"),
         ),
         live="apply_mini_setting",
@@ -1015,7 +1015,7 @@ REGISTRY: tuple[OptionDesc, ...] = (
     ),
     OptionDesc(
         key="mini_pulse_resize",
-        label="window swells too · resizes on bass",
+        label="window swells too (resizes on bass)",
         kind="bool", tab="windows", section="mini player",
         live="apply_mini_setting",
         tooltip="the window grows from its center on the bass. it "

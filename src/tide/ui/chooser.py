@@ -852,8 +852,8 @@ class ChooserDialog(QDialog):
 
         footer = theming.say(
             QLabel(),
-            "you can change your mind any time in settings · appearance."
-            "    ← → to compare · enter to choose · esc to decide later")
+            "you can change your mind any time in settings → appearance."
+            "    ← → to compare, enter to choose, esc to decide later")
         footer.setObjectName("chooserFooter")
         footer.setAlignment(Qt.AlignCenter)
         footer.setWordWrap(True)

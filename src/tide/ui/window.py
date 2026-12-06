@@ -407,7 +407,7 @@ ACTIONS: tuple[ShortcutAction, ...] = (
     # [settings] included — never skip a number relative to the rail.
     ShortcutAction("search", "focus search", "Ctrl+L", "navigation",
                    lambda w: w.search.setFocus()),
-    ShortcutAction("search_alt", "focus search ·alt·", "Ctrl+F", "navigation",
+    ShortcutAction("search_alt", "focus search (alt)", "Ctrl+F", "navigation",
                    lambda w: w.search.setFocus()),
     ShortcutAction("toggle_rail", "collapse / expand the rail", "Ctrl+B",
                    "navigation", lambda w: w.toggle_nav_rail()),
@@ -429,7 +429,7 @@ ACTIONS: tuple[ShortcutAction, ...] = (
                    lambda w: w._switch_view("audio_fx")),
     ShortcutAction("open_settings", "open settings", "Ctrl+9", "navigation",
                    lambda w: w.open_settings()),
-    ShortcutAction("open_settings_alt", "open settings ·alt·", "Ctrl+,",
+    ShortcutAction("open_settings_alt", "open settings (alt)", "Ctrl+,",
                    "navigation", lambda w: w.open_settings()),
     # -- playback.
     ShortcutAction("play_pause", "play / pause", "Space", "playback",
@@ -2165,7 +2165,7 @@ class MainWindow(QMainWindow):
             self.heading.set_label("no results")
             self.statusBar().showMessage(theming.phrase("no results"))
             return
-        self.heading.set_label(f"results · {len(items)}")
+        self.heading.set_label("results", detail=str(len(items)))
         self.statusBar().showMessage(theming.phrase(f"{len(items)} results"))
 
         is_cards = filter_ in ("albums", "artists", "playlists")
@@ -2336,7 +2336,7 @@ class MainWindow(QMainWindow):
     def _queue_add(self, track: api.Track) -> None:
         self.queue.add(track)
         self.statusBar().showMessage(theming.phrase(
-            f"added to queue · {self.queue.upcoming_count} upcoming"))
+            f"added to queue ({self.queue.upcoming_count} upcoming)"))
         if self.queue.current is None:
             self.queue.set_current(self.queue.rowCount() - 1)
             self._play_track(track)
@@ -2344,7 +2344,7 @@ class MainWindow(QMainWindow):
     def _queue_next(self, track: api.Track) -> None:
         self.queue.add_next(track)
         self.statusBar().showMessage(theming.phrase(
-            f"queued next · {self.queue.upcoming_count} upcoming"))
+            f"queued next ({self.queue.upcoming_count} upcoming)"))
         if self.queue.current is None:
             self.queue.set_current(0)
             self._play_track(self.queue.current)
@@ -2711,7 +2711,7 @@ class MainWindow(QMainWindow):
         self.now_label.setStatus("error")
         from .toast import show_toast
         show_toast(self.toast_host(),
-                   theming.phrase("couldn't get audio · {}", msg[:80]),
+                   theming.phrase("couldn't get audio: {}", msg[:80]),
                    cased=True)
 
     def _on_play_clicked(self) -> None:
@@ -2918,7 +2918,7 @@ class MainWindow(QMainWindow):
         thread = QThread()
         worker = _PlaylistMutateWorker(
             lambda: bool(src.create_playlist_remote(name, video_ids=ids)),
-            theming.phrase("created {} · {} tracks", name, len(ids)) if ids
+            theming.phrase("created {} ({} tracks)", name, len(ids)) if ids
             else theming.phrase("created {}", name))
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -3243,7 +3243,7 @@ class MainWindow(QMainWindow):
         self.queue.radio_state_changed.connect(lambda _e: self._schedule_session_save())
 
     def _on_queue_size_changed(self, *_args) -> None:
-        self.queue_heading.set_label(f"queue · {self.queue.rowCount()}")
+        self.queue_heading.set_label("queue", detail=str(self.queue.rowCount()))
         self._refresh_nav_buttons()
         self._refresh_up_next()
 
@@ -3839,7 +3839,7 @@ class MainWindow(QMainWindow):
         self._fit_strip_inset(theme)
         self.apply_app_icon_setting()
         self.heading.set_label("results")
-        self.queue_heading.set_label(f"queue · {self.queue.rowCount()}")
+        self.queue_heading.set_label("queue", detail=str(self.queue.rowCount()))
         self._refresh_shortcut_tooltips()
         # If the theme's aesthetic flipped (brutalist ↔ modern), stale slot
         # overrides from the previous aesthetic should reset to the new
@@ -5165,7 +5165,7 @@ class MainWindow(QMainWindow):
         # Swapped slot widgets come in at default size / visibility.
         self._apply_bar_extras()
 
-        self.statusBar().showMessage(theming.phrase("layout · {}", layout.name))
+        self.statusBar().showMessage(theming.phrase("layout: {}", layout.name))
 
     def apply_strip_overrides(self, overrides: dict) -> None:
         """The strip builder's accept path — the ONE sanctioned route
@@ -6111,7 +6111,7 @@ class MainWindow(QMainWindow):
             self.now_label.setTrack(current.artists, current.title, current.album)
             self.now_label.setStatus("paused")
             self.statusBar().showMessage(theming.phrase(
-            "restored session · paused at {}", _mmss(snapshot.position_seconds)))
+            "session restored, paused at {}", _mmss(snapshot.position_seconds)))
             self._fetch_art(current)
 
             # A song from a plugin's source (soundcloud, local files) can't
@@ -6180,7 +6180,7 @@ class MainWindow(QMainWindow):
         self.play_btn.setEnabled(True)
         self._refresh_nav_buttons()
         self.statusBar().showMessage(
-            theming.phrase("restored session · paused at {}", _mmss(saved_pos)))
+            theming.phrase("session restored, paused at {}", _mmss(saved_pos)))
 
     def _on_restore_failed(self, _video_id: str, message: str) -> None:
         self.statusBar().showMessage(

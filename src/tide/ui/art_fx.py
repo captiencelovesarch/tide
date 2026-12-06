@@ -33,12 +33,12 @@ from . import motion
 
 STYLES: tuple[str, ...] = ("flip", "slide", "pop", "blocks", "fade", "off")
 BLURBS: dict[str, str] = {
-    "flip": "flip · the cover turns over",
-    "slide": "slide · the next cover pushes the last one out",
-    "pop": "pop · the new cover pops up in place",
-    "blocks": "blocks · breaks into squares and rebuilds",
-    "fade": "fade · a plain crossfade",
-    "off": "off · the cover just changes",
+    "flip": "flip\nthe cover turns over",
+    "slide": "slide\nthe next cover pushes the last one out",
+    "pop": "pop\nthe new cover pops up in place",
+    "blocks": "blocks\nbreaks into squares and rebuilds",
+    "fade": "fade\na plain crossfade",
+    "off": "off\nthe cover just changes",
 }
 DEFAULT_STYLE = "flip"
 

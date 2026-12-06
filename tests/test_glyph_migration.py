@@ -305,21 +305,23 @@ class BackdropChoicesMigrationTest(unittest.TestCase):
         ("liquid cover", "liquid"),
         ("contours", "contours"),
         ("vinyl", "vinyl"),
-        ("off · flat", "off"),
+        ("off", "off"),
     ]
+    # the closed combos show the names; the descriptions ride under them
+    # in the open list (choice_rows.DESC_ROLE)
     OLD_STYLE_COMBO = [
-        ("living fields · a soft gradient in the cover's colours", "field"),
-        ("diagonal band · classic sweep", "band"),
-        ("bass arch · hazy hill swells on bass", "vbeam"),
-        ("sunset horizon · sun low over water", "horizon"),
-        ("lightning · strikes on the beat", "lightning"),
-        ("ripples · every kick drops a ring on the water", "ripples"),
-        ("stage lights · beams sweep through the haze", "stage"),
-        ("rim light · light along the window's edges", "rimlight"),
-        ("halo · the cover's colour glows around the window", "halo"),
-        ("liquid cover · the album art, melted", "liquid"),
-        ("contours · topo lines that shift with the bass", "contours"),
-        ("vinyl · a huge record, the cover as its label", "vinyl"),
+        ("living fields", "field"),
+        ("diagonal band", "band"),
+        ("bass arch", "vbeam"),
+        ("sunset horizon", "horizon"),
+        ("lightning", "lightning"),
+        ("ripples", "ripples"),
+        ("stage lights", "stage"),
+        ("rim light", "rimlight"),
+        ("halo", "halo"),
+        ("liquid cover", "liquid"),
+        ("contours", "contours"),
+        ("vinyl", "vinyl"),
     ]
 
     def test_mini_menu_choices_are_byte_identical(self) -> None:
@@ -346,7 +348,7 @@ class BackdropChoicesMigrationTest(unittest.TestCase):
                 mini_rows,
                 [("follow main backdrop style", "follow")]
                 + self.OLD_STYLE_COMBO
-                + [("off · flat card", "off")],
+                + [("off", "off")],
             )
         finally:
             dlg.deleteLater()

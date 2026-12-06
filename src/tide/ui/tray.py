@@ -140,6 +140,7 @@ class TideTray(QObject):
     def _on_current_changed(self, track) -> None:
         if track is None:
             self.now_action.setText(theming.phrase("nothing playing"))
+            self._tip_song = ""
             self._tray.setToolTip("tide")
             return
         title = theming.styled_case(track.title or "")
@@ -149,19 +150,19 @@ class TideTray(QObject):
         if len(label) > 72:
             label = label[:69] + "…"
         self.now_action.setText(label)
-        self._tray.setToolTip(f"tide · {label}")
+        self._tip_song = label
+        self._tray.setToolTip(label)
 
     def _on_state_changed(self, state) -> None:
         from ..player import PlayState
-        # Tooltip suffix for state.
-        cur_tip = self._tray.toolTip()
-        head = cur_tip.split(" · ", 1)[0] if " · " in cur_tip else "tide"
+        # the song, with the state after it in brackets
+        head = getattr(self, "_tip_song", "") or "tide"
         if state == PlayState.PLAYING:
-            self._tray.setToolTip(theming.phrase("{} · playing", head))
+            self._tray.setToolTip(theming.phrase("{} (playing)", head))
         elif state == PlayState.PAUSED:
-            self._tray.setToolTip(theming.phrase("{} · paused", head))
+            self._tray.setToolTip(theming.phrase("{} (paused)", head))
         elif state == PlayState.LOADING:
-            self._tray.setToolTip(theming.phrase("{} · loading", head))
+            self._tray.setToolTip(theming.phrase("{} (loading)", head))
         else:
             self._tray.setToolTip(head)
 

@@ -245,7 +245,7 @@ def item_info(kind: str, entry) -> ItemInfo | None:
         return None
     g = lambda name: str(getattr(entry, name, "") or "")  # noqa: E731
     if kind == "album":
-        sub = " · ".join(x for x in (g("artists"), g("year")) if x)
+        sub = ", ".join(x for x in (g("artists"), g("year")) if x)
         return ItemInfo("album", g("browse_id"), g("title"), sub, g("thumbnail"), entry)
     if kind == "playlist":
         return ItemInfo("playlist", g("playlist_id"), g("title"), g("description"),

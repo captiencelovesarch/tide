@@ -31,12 +31,12 @@ SETS_DIR = ICONS_DIR / "sets"
 SETS: tuple[str, ...] = ("regular", "thin", "bold", "filled", "duotone",
                          "rounded")
 LABELS: dict[str, str] = {
-    "regular": "regular · the outlines tide ships",
-    "thin": "thin · hairline outlines",
-    "bold": "bold · heavy outlines",
-    "filled": "filled · solid shapes",
-    "duotone": "duotone · outline over a soft fill",
-    "rounded": "rounded · chunky and soft",
+    "regular": "regular\nthe outlines tide ships",
+    "thin": "thin\nhairline outlines",
+    "bold": "bold\nheavy outlines",
+    "filled": "filled\nsolid shapes",
+    "duotone": "duotone\noutline over a soft fill",
+    "rounded": "rounded\nchunky and soft",
 }
 # Root stroke width per set; None = leave the file's own.
 _STROKE: dict[str, str | None] = {

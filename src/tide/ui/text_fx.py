@@ -33,10 +33,10 @@ from . import legibility, motion, scale
 
 STYLES: tuple[str, ...] = ("scramble", "sweep", "rise", "off")
 BLURBS: dict[str, str] = {
-    "scramble": "scramble · the letters decode",
-    "sweep": "sweep · a glow wipes the new title in",
-    "rise": "rise · the letters lift into place",
-    "off": "off · the text just changes",
+    "scramble": "scramble\nthe letters decode",
+    "sweep": "sweep\na glow wipes the new title in",
+    "rise": "rise\nthe letters lift into place",
+    "off": "off\nthe text just changes",
 }
 DEFAULT_STYLE = "scramble"
 

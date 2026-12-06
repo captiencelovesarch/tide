@@ -154,7 +154,7 @@ class HistoryView(QWidget):
             self._reload_remote()
             return
         entries = history.read_recent()
-        self.heading.set_label(f"history · {len(entries)}")
+        self.heading.set_label("history", detail=str(len(entries)))
         self.list.clear()
         marker = self._list_marker()
         for e in entries:
@@ -172,7 +172,7 @@ class HistoryView(QWidget):
     def _reload_remote(self) -> None:
         self._remote_gen += 1
         self.list.clear()
-        self.heading.set_label("history · youtube · loading…")
+        self.heading.set_label("youtube history", detail="loading…")
         thread = QThread()
         worker = _RemoteHistoryWorker(self.api, self._remote_gen)
         worker.moveToThread(thread)
@@ -188,7 +188,7 @@ class HistoryView(QWidget):
     def _on_remote(self, gen: int, tracks: list) -> None:
         if gen != self._remote_gen or self._side != "remote":
             return
-        self.heading.set_label(f"history · youtube · {len(tracks)}")
+        self.heading.set_label("youtube history", detail=str(len(tracks)))
         self.list.clear()
         marker = self._list_marker()
         for tr in tracks:
@@ -207,7 +207,7 @@ class HistoryView(QWidget):
     def _on_remote_failed(self, gen: int, msg: str) -> None:
         if gen != self._remote_gen or self._side != "remote":
             return
-        self.heading.set_label("history · youtube · failed")
+        self.heading.set_label("youtube history", detail="couldn't load")
         self.status_message.emit(theming.phrase("youtube history: {}", msg))
 
     # ---------- interactions ----------

@@ -188,7 +188,7 @@ class DescriptorSanityTests(unittest.TestCase):
 class PerPresetTests(unittest.TestCase):
     def test_per_preset_matches_stash_membership(self) -> None:
         # per_preset=True exactly when the field flips with the
-        # personality — the "·per personality·" markers depend on it
+        # personality — the "per personality" markers depend on it
         self.assertEqual(stash_membership_consistent(), [])
 
     def test_glyph_overrides_joined_stash_fields(self) -> None:

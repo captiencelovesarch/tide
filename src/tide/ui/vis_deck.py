@@ -1834,7 +1834,7 @@ class DeckTile(CanvasTile):
                 p.drawText(QPointF(x, y), theming.phrase(f"bar {info.bar}"))
         elif mv is not None and e.position is not None:
             p.setPen(pal.dim)
-            p.drawText(QPointF(self.PAD, y), theming.phrase("free time · hits only"))
+            p.drawText(QPointF(self.PAD, y), theming.phrase("free time, hits only"))
         else:
             p.setPen(pal.dim)
             label = "live" if e.playing else ("paused" if e.title else "nothing playing")

@@ -564,7 +564,7 @@ class MusicAndSpeedTests(Base):
         music.library("liked", lambda r: got.setdefault("liked", r))
         self.run_until(lambda: len(got) == 3)
         self.assertEqual([t.title for t in got["songs"]], ["daft one", "daft two"])
-        self.assertEqual(got["albums"][0].subtitle, "artist · 2001")
+        self.assertEqual(got["albums"][0].subtitle, "artist, 2001")
         self.assertEqual(got["liked"][0].title, "liked one")
         music.open(got["albums"][0], lambda r: got.setdefault("album", r))
         self.run_until(lambda: "album" in got)

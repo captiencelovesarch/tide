@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
 
 from . import smooth_scroll
 from .. import auth, settings as settings_module, theming
-from . import settings_schema
+from . import choice_rows, settings_schema
 from .headings import Heading, line_heading
 from . import scale
 
@@ -171,12 +171,14 @@ def _add_row(combo: QComboBox, value, label: str, said: bool = True,
              *args) -> None:
     """One combo row. tide's words get the case in force and are kept so
     a text-case change re-cases them; a name is shown as written. The
-    stored value (item data) is never touched."""
+    stored value (item data) is never touched. A label's second line is
+    its description, shown under the name in the open list
+    (``choice_rows``)."""
     if not said:
-        combo.addItem(label, value)
+        choice_rows.add(combo, label, value)
         return
-    combo.addItem(theming.phrase(label, *args), value)
-    combo.setItemData(combo.count() - 1, (label, args), _RAW)
+    i = choice_rows.add(combo, theming.phrase(label, *args), value)
+    combo.setItemData(i, (label, args), _RAW)
 
 
 def _recase_rows(combo: QComboBox) -> None:
@@ -184,9 +186,7 @@ def _recase_rows(combo: QComboBox) -> None:
         raw = combo.itemData(i, _RAW)
         if not raw:
             continue
-        now = theming.phrase(raw[0], *raw[1])
-        if now != combo.itemText(i):
-            combo.setItemText(i, now)
+        choice_rows.set_shown(combo, i, theming.phrase(raw[0], *raw[1]))
 
 
 class _RereadCombo(QComboBox):
@@ -749,7 +749,7 @@ class SettingsPage(QWidget):
             extras.append(self.font_browse_btn)
         marker: QLabel | None = None
         if desc.per_preset:
-            marker = theming.say(QLabel(), "·per personality·")
+            marker = theming.say(QLabel(), "per personality")
             marker.setProperty("class", "dim")
             theming.say(marker,
                         "each personality keeps its own value", setter="setToolTip")
@@ -776,7 +776,7 @@ class SettingsPage(QWidget):
         _narrow_combo(picker)
         _add_row(picker, "", "from theme")
         for f in ("IBM Plex Mono", "JetBrains Mono", "Inter"):
-            _add_row(picker, f, "{} · bundled", True, f)
+            _add_row(picker, f, "{} (bundled)", True, f)
         try:
             from PySide6.QtGui import QFont, QFontDatabase
             from PySide6.QtWidgets import QListView
@@ -1059,7 +1059,7 @@ class SettingsPage(QWidget):
             for preset_id in PANE_ORDER:
                 definition = presets.BUILTINS[preset_id]
                 _add_row(picker, preset_id,
-                         f"{definition.label} · {definition.blurb}")
+                         f"{definition.label}\n{definition.blurb}")
             active = str(getattr(self._settings, "preset", "") or "")
             idx = picker.findData(active)
             if idx < 0:
@@ -1212,8 +1212,8 @@ class SettingsPage(QWidget):
         tagline.setProperty("class", "dim")
         credits = theming.say(
             QLabel(),
-            "built on:  pyside6 · mpv · ytmusicapi · yt-dlp · cryptography\n"
-            "fonts:     ibm plex mono · ibm plex sans  (ofl)\n"
+            "built on:  pyside6, mpv, ytmusicapi, yt-dlp, cryptography\n"
+            "fonts:     ibm plex mono, ibm plex sans  (ofl)\n"
             "licensed:  gpl-3.0-or-later"
         )
         credits.setProperty("class", "dim")
@@ -1575,7 +1575,7 @@ class SettingsPage(QWidget):
         if remaining is None:
             return theming.phrase("signed in")
         if remaining <= 0:
-            return theming.phrase("signed in · session expired")
+            return theming.phrase("signed in, but the session expired")
         days = int(remaining // 86400)
         hours = int(remaining // 3600)
         if days >= 1:
@@ -1586,7 +1586,7 @@ class SettingsPage(QWidget):
             # Under an hour "0h" reads like a bug — count minutes, and
             # round anything under one up so it never says "0m".
             when = f"{max(1, int(remaining // 60))}m"
-        return theming.phrase("signed in · expires in {}", when)
+        return theming.phrase("signed in (expires in {})", when)
 
     def _on_refresh_session(self) -> None:
         win = self._find_main_window()

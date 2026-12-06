@@ -459,7 +459,7 @@ class YTMusicSource(MusicSource):
                 "cookies expired" if remaining <= 0
                 else f"cookies expire in {_ago(remaining)}"
             )
-        return " · ".join(parts)
+        return ", ".join(parts)
 
     # ---------- required ----------
 

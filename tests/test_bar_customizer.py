@@ -182,15 +182,15 @@ class WindowBarTests(_WindowCase):
         lbl.setInsightParts({"plays": "412m plays", "likes": "", "year": "2013"})
         lbl.setSource("youtube music")
         sc = lambda t: theming.styled_case(t, lbl._theme)  # noqa: E731
-        # stacked's own lines: the pre-2.3 text, punctuation and all
+        # stacked's own lines: the title line, then a plain list
         self.assertEqual(lbl._lines(), (
             sc("Daft Punk — Instant Crush"),
-            sc("RAM") + "  ·  " + sc("412m plays · 2013")))
+            sc("RAM") + ", " + sc("412m plays, 2013")))
         self.w.set_bar_layout({"line1": ["title"], "line2": ["year", "source"]},
                               persist=False)
         l1, l2 = lbl._lines()
         self.assertEqual(l1, sc("Instant Crush"))
-        self.assertEqual(l2, sc("2013") + "  ·  " + sc("youtube music"))
+        self.assertEqual(l2, sc("2013") + ", " + sc("youtube music"))
 
     def test_next_off_hides_up_next(self) -> None:
         self.w.set_bar_layout({"next": "off"}, persist=False)

@@ -1156,7 +1156,7 @@ class _Continue(QWidget):
                 bits.append("shuffle")
             if now.radio:
                 bits.append("radio")
-            text.addWidget(_Text(words=" · ".join(bits), names=tuple(names), ink="dim"))
+            text.addWidget(_Text(words=", ".join(bits), names=tuple(names), ink="dim"))
         text.addStretch(1)
         buttons = QHBoxLayout()
         buttons.setContentsMargins(0, 0, 0, 0)
@@ -1310,7 +1310,7 @@ class _Week(QWidget):
         head.addStretch(1)
         lc.addLayout(head)
         top = str(week.get("top") or "")
-        lc.addWidget(_Text(words="this week · mostly {}" if top else "this week",
+        lc.addWidget(_Text(words="this week, mostly {}" if top else "this week",
                            names=(top,) if top else (), ink="dim"))
         lc.addSpacing(_scale.px(10))
         self.chart = _BarChart(week.get("minutes") or [0.0] * 7,
@@ -1427,7 +1427,7 @@ class _Week(QWidget):
             bits.append("{} days in a row")
             names.append(streak)
         if bits:
-            col.addWidget(_Text(words=" · ".join(bits), names=tuple(names), ink="dim"))
+            col.addWidget(_Text(words=", ".join(bits), names=tuple(names), ink="dim"))
         col.addSpacing(_scale.px(6))
         self.chart = _DayBars(week.get("minutes") or [0.0] * 7)
         col.addWidget(self.chart)

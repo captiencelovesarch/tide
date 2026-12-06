@@ -220,7 +220,7 @@ class FullscreenPlayer(QWidget):
     def __init__(self, window) -> None:
         super().__init__(None)
         self._window = window
-        self.setWindowTitle("tide · fullscreen")
+        self.setWindowTitle("tide — fullscreen")
         self.setStyleSheet(_FS_QSS)
         self.setMouseTracking(True)
 
@@ -997,7 +997,7 @@ class FullscreenPlayer(QWidget):
         elif self._vis_failed:
             text = "this graphics card can't draw visualizers"
         else:
-            text = f"{slug} · {fs_vis.blurb(slug)}"
+            text = f"{slug}: {fs_vis.blurb(slug)}"
         self._vis_note.setText(theming.phrase(text))
         self._vis_note_timer.start()
         self._zen_wake()

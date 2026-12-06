@@ -65,7 +65,7 @@ def _default_fx_panel_key() -> str:
 
 class AudioFxButton(BracketButton):
     """Compact bracket-styled button: shows ``[fx]`` when active and
-    ``[fx·off]`` when bypassed. Click → opens the popover. Right-click
+    ``[fx off]`` when bypassed. Click → opens the popover. Right-click
     → toggle master.
     """
 
@@ -106,7 +106,7 @@ class AudioFxButton(BracketButton):
 
     def _refresh_label(self) -> None:
         on = bool(self._state.master_enabled)
-        self.setLabel("fx" if on else "fx·off")
+        self.setLabel("fx" if on else "fx off")
         if self._modern():
             self.setActiveState(on)
             self.setMuted(not on)
@@ -268,7 +268,7 @@ class AudioFxPopover(QFrame):
                 self._preset_combo.addItem(saved.name, saved.name)
             if self._preset_combo.findData(label) < 0:
                 ours = (not label
-                        or label.removesuffix(" · edited") in SOUNDS)
+                        or label.removesuffix(" (edited)") in SOUNDS)
                 self._preset_combo.addItem(
                     theming.phrase(label or "your own mix") if ours else label,
                     "custom")

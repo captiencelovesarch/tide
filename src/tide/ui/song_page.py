@@ -221,7 +221,7 @@ class _CommentRow(QWidget):
             head_bits.append(theming.phrase("♥ by artist"))
         if comment.by_uploader:
             head_bits.append(theming.phrase("uploader"))
-        head = QLabel(" · ".join(head_bits))
+        head = QLabel(", ".join(head_bits))
         head.setProperty("class", "dim")
         head.setTextFormat(Qt.PlainText)
 
@@ -439,8 +439,11 @@ class SongPage(QWidget):
         self._loaded_tabs: set[str] = set()
         self.heading.set_label("song")
         self.title_label.setText(track.title or "?")
-        bits = [b for b in (track.artists, track.album) if b]
-        self.byline_label.setText("  ·  ".join(bits))
+        if track.artists and track.album:
+            self.byline_label.setText(theming.phrase(
+                "{}, on {}", track.artists, track.album))
+        else:
+            self.byline_label.setText(track.artists or track.album or "")
         self.counts_label.setText("")
         self._render_art(track.thumbnail)
 
@@ -530,7 +533,7 @@ class SongPage(QWidget):
         year = getattr(insights, "year", "")
         if parts and year:
             parts.append(theming.styled_case(year))
-        self.counts_label.setText(" · ".join(parts))
+        self.counts_label.setText(", ".join(parts))
 
     # ---------- tabs ----------
 

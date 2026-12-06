@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import audio_capture, settings as settings_module, theming
+from . import choice_rows
 from .widgets import BracketButton
 
 
@@ -871,7 +872,11 @@ class VisualizerView(QWidget):
         group = QActionGroup(sub)
         group.setExclusive(True)
         for value, label in rows:
-            a = QAction(theming.phrase(str(label)), sub, checkable=True)
+            # a described row: the name in the menu, what it does as a tip
+            shown, tip = choice_rows.split(theming.phrase(str(label)))
+            a = QAction(shown, sub, checkable=True)
+            if tip:
+                a.setToolTip(tip)
             a.setChecked(value == current)
             a.triggered.connect(lambda _=False, v=value: self._set_setting(name, v))
             group.addAction(a)
@@ -891,8 +896,8 @@ class VisualizerView(QWidget):
             desc = settings_schema.by_key().get(key)
             if desc is None or not isinstance(desc.choices, tuple):
                 continue
-            label = desc.label.split("· ", 1)[-1]
-            sub = menu.addMenu(theming.phrase(label))
+            sub = menu.addMenu(theming.phrase(desc.label))
+            sub.setToolTipsVisible(True)
             self._radio(sub, desc.choices, getattr(s, key), key)
 
     def _plugin_knob_menu(self, menu: QMenu, entry) -> None:
@@ -1110,9 +1115,9 @@ class VisualizerView(QWidget):
         if quiet:
             return
         if ok:
-            self.status_message.emit(theming.phrase("visualizer · capturing from {}", self._feed.device))
+            self.status_message.emit(theming.phrase("visualizer: listening to {}", self._feed.device))
         else:
-            self.status_message.emit(theming.phrase("visualizer · no audio device"))
+            self.status_message.emit(theming.phrase("visualizer: no audio device"))
 
     def _check_capture(self) -> None:
         """the watchdog (1 Hz while on screen and playing). the shared

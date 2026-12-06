@@ -261,7 +261,7 @@ class ArtistView(QWidget):
         self._current = None
         self._current_cid = channel_id
         self._art_for_cid = channel_id
-        self.heading.set_label("artist · loading…")
+        self.heading.set_label("artist", detail="loading…")
         self.name_label.setText(theming.styled_case(name_hint) if name_hint
                                 else theming.phrase("loading…"))
         self.subscribe_btn.hide()
@@ -299,14 +299,14 @@ class ArtistView(QWidget):
             return
         self._current = detail
 
-        self.heading.set_label("artist · {}", detail.name)
+        self.heading.set_label("artist", detail=("{}", detail.name))
         self.name_label.setText(theming.styled_case(detail.name))
         meta_parts = [p for p in (
             theming.phrase("{} subscribers", detail.subscribers) if detail.subscribers else "",
             theming.phrase("{} monthly listeners", detail.monthly_listeners)
             if detail.monthly_listeners else "",
         ) if p]
-        self.subs_label.setText("  ·  ".join(meta_parts))
+        self.subs_label.setText(", ".join(meta_parts))
         self.description_label.setText(theming.styled_case(detail.description or ""))
         self.description_label.setVisible(bool(detail.description))
 

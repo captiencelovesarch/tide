@@ -1,7 +1,7 @@
 """The [audio fx] page (reworked in 3.1).
 
 Top to bottom:
-  1. "sound", the on switch, what's playing through it ("bass · edited"),
+  1. "sound", the on switch, what's playing through it ("bass (edited)"),
      and [hold to compare]: the rack is bypassed while it's held, at the
      same loudness (the chain is level-matched, see audio_fx).
   2. Sounds: one tap sets the whole rack (audio_fx.SOUNDS), then your
@@ -834,7 +834,7 @@ class AudioFxView(QWidget):
         col.addLayout(head)
         col.addWidget(self._section("sounds"))
         col.addWidget(self._sound_box)
-        col.addWidget(self._section("eq · drag a point, double-click to zero it"))
+        col.addWidget(self._section("eq: drag a point, double-click to zero it"))
         col.addWidget(self._curve)
         col.addLayout(grid)
         col.addStretch(1)
@@ -970,10 +970,10 @@ class AudioFxView(QWidget):
 
     def _refresh_readout(self) -> None:
         label = self._state.sound_label()
-        current = label.split(" · ")[0]
+        current = label.removesuffix(" (edited)")
         for name, chip in self._sound_chips.items():
             chip.setActiveState(name == current and self._state.master_enabled)
-        base = label.removesuffix(" · edited")
+        base = label.removesuffix(" (edited)")
         if not self._state.master_enabled:
             text = theming.phrase("off")
         elif not label:
@@ -981,7 +981,7 @@ class AudioFxView(QWidget):
         elif base in SOUNDS:
             text = theming.phrase(label)
         elif label != base:             # one of yours, changed since
-            text = theming.phrase("{} · edited", base)
+            text = theming.phrase("{} (edited)", base)
         else:
             text = styled_case(label)   # one of yours: a name
         self._readout.setText(text)

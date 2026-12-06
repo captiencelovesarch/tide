@@ -451,7 +451,7 @@ class _ThemeStep(_Step):
                 subtitle_parts.append(case)
             radius = int(t.t("layout", "radius_px", 0))
             subtitle_parts.append(f"{radius}px radius")
-            sub = " · ".join(subtitle_parts)
+            sub = ", ".join(subtitle_parts)
             card = _PickCard(slug, t.name, sub, swatch)
             card.clicked_signal.connect(self._on_picked)
             self._cards[slug] = card
@@ -634,7 +634,7 @@ class _SourcesStep(_Step):
                 "soundcloud, bandcamp, mixcloud, your subsonic or navidrome "
                 "server, spotify", needs_setup=False),
             "local": _SourceCard("local", "local files",
-                "the music on your computer · needs a music folder",
+                "the music on your computer (needs a music folder)",
                 needs_setup=True),
         }
         # Nothing arrives pre-checked (see OnboardingResult.sources_enabled).
@@ -1062,7 +1062,7 @@ class _AllSetStep(_Step):
                  "local": "local files"}
         enabled = list(dict.fromkeys(names.get(k, k) for k, v in
                                      result.sources_enabled.items() if v))
-        srcs = " · ".join(enabled) if enabled else "not signed in yet (sign in from settings)"
+        srcs = ", ".join(enabled) if enabled else "not signed in yet (sign in from settings)"
         themes = theming.discover_themes()
         theme_name = themes[result.theme_slug].name if result.theme_slug in themes else result.theme_slug
         # the theme's name is the theme's; the rest is tide's
@@ -1070,14 +1070,14 @@ class _AllSetStep(_Step):
             theming.phrase("theme: {} ({})", theme_name, result.aesthetic),
             theming.phrase(f"sources: {srcs}"),
             theming.phrase(
-                f"motion: {result.motion} · ui scale: {result.ui_scale}"
-                + (" · adaptive accent on" if result.adaptive_accent else "")),
+                f"motion: {result.motion}, ui scale: {result.ui_scale}"
+                + (", adaptive accent on" if result.adaptive_accent else "")),
         ]
         integrations = [name for name, on in (
             ("discord", result.discord_enabled),
         ) if on]
         if integrations:
-            bits.append(theming.phrase("integrations: " + " · ".join(integrations)))
+            bits.append(theming.phrase("integrations: " + ", ".join(integrations)))
         if result.report_plays_answered:
             bits.append(theming.phrase("play reporting: on" if result.report_plays
                                        else "play reporting: off"))

@@ -281,8 +281,8 @@ class SettingRowTests(unittest.TestCase):
             ("pipewire/dac1", "USB DAC"),
             ("pipewire/dac2", "USB DAC"),
         ]))
-        self.assertEqual(rows["pipewire/x"], "Built-in Audio · pipewire")
-        self.assertEqual(rows["pulse/x"], "Built-in Audio · pulse")
+        self.assertEqual(rows["pipewire/x"], "Built-in Audio (pipewire)")
+        self.assertEqual(rows["pulse/x"], "Built-in Audio (pulse)")
         self.assertEqual(len(set(rows.values())), len(rows))
 
     def test_a_saved_device_that_is_gone_stays_pickable(self) -> None:

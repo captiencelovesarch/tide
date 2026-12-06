@@ -650,7 +650,7 @@ class SoundTests(unittest.TestCase):
         s.apply_sound("bass")
         self.assertEqual(s.sound_label(), "bass")
         s.eq_bands[4] = 2.0
-        self.assertEqual(s.sound_label(), "bass · edited")
+        self.assertEqual(s.sound_label(), "bass (edited)")
 
     def test_saved_sound_round_trips(self):
         s = AudioFxState(master_enabled=True, chorus=True, chorus_amount=0.8)

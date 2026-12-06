@@ -28,18 +28,18 @@ SLUGS: tuple[str, ...] = (
 
 # Picker labels, verbatim from the shipped settings dialog.
 LABELS: dict[str, str] = {
-    "field": "living fields · a soft gradient in the cover's colours",
-    "band": "diagonal band · classic sweep",
-    "vbeam": "bass arch · hazy hill swells on bass",
-    "horizon": "sunset horizon · sun low over water",
-    "lightning": "lightning · strikes on the beat",
-    "ripples": "ripples · every kick drops a ring on the water",
-    "stage": "stage lights · beams sweep through the haze",
-    "rimlight": "rim light · light along the window's edges",
-    "halo": "halo · the cover's colour glows around the window",
-    "liquid": "liquid cover · the album art, melted",
-    "contours": "contours · topo lines that shift with the bass",
-    "vinyl": "vinyl · a huge record, the cover as its label",
+    "field": "living fields\na soft gradient in the cover's colours",
+    "band": "diagonal band\nclassic sweep",
+    "vbeam": "bass arch\nhazy hill swells on bass",
+    "horizon": "sunset horizon\nsun low over water",
+    "lightning": "lightning\nstrikes on the beat",
+    "ripples": "ripples\nevery kick drops a ring on the water",
+    "stage": "stage lights\nbeams sweep through the haze",
+    "rimlight": "rim light\nlight along the window's edges",
+    "halo": "halo\nthe cover's colour glows around the window",
+    "liquid": "liquid cover\nthe album art, melted",
+    "contours": "contours\ntopo lines that shift with the bass",
+    "vinyl": "vinyl\na huge record, the cover as its label",
 }
 
 # Styles that shipped once and were cut, mapped to the nearest one still
@@ -56,7 +56,7 @@ RETIRED: dict[str, str] = {
 FOLLOW = "follow"
 FOLLOW_LABEL = "follow main backdrop style"
 OFF = "off"
-OFF_LABEL = "off · flat card"
+OFF_LABEL = "off\nflat card"
 
 # surfaces resolve() knows — not the main window, which has no "follow"
 # to resolve (it IS the thing being followed)

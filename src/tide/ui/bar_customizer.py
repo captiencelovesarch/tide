@@ -524,7 +524,7 @@ class BarEditor(QWidget):
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(4)
         hint = theming.say(
-            QLabel(), "tick what shows · drag ⠿ to reorder · S / M / L to size")
+            QLabel(), "tick what shows, drag ⠿ to reorder, S / M / L to size")
         hint.setProperty("class", "dim")
         hint.setWordWrap(True)
         col.addWidget(hint)
@@ -544,7 +544,7 @@ class BarEditor(QWidget):
         head = QHBoxLayout()
         title = theming.say(
             QLabel(),
-            "line 1 · the big one" if which == "line1" else "line 2 · the small one")
+            "line 1 (the big one)" if which == "line1" else "line 2 (the small one)")
         head.addWidget(title)
         head.addStretch(1)
         own = BracketButton("style's own")
@@ -566,7 +566,7 @@ class BarEditor(QWidget):
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(8)
         hint = theming.say(QLabel(),
-                           "click a chip to show it · drag to reorder")
+                           "click a chip to show it, drag to reorder")
         hint.setProperty("class", "dim")
         hint.setWordWrap(True)
         col.addWidget(hint)

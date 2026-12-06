@@ -131,7 +131,7 @@ def _weekly_stats_parts() -> tuple:
     if len(top) > 24:
         top = top[:24].rstrip() + "…"
     if top:
-        return ("about {} this week · mostly {}", when, top)
+        return ("about {} this week, mostly {}", when, top)
     return ("about {} this week", when)
 
 
@@ -637,7 +637,7 @@ class HomeView(QWidget):
 
         if hasattr(self.api, "supports") and not self.api.supports("home"):
             src_name = theming.phrase(getattr(self.api, "name", "this source"))
-            self.heading.set_label(f"home · no shelves from {src_name}")
+            self.heading.set_label("home", detail=("no shelves from {}", src_name))
             placeholder = theming.say(
                 QLabel(),
                 "  this source has no home feed. search still works, and "
@@ -647,7 +647,7 @@ class HomeView(QWidget):
             self._loaded = True
             return
 
-        self.heading.set_label("home · loading…")
+        self.heading.set_label("home", detail="loading…")
         self.status_message.emit(theming.phrase("loading home…"))
         gen = self._gen
         worker = _ShelvesWorker(self.api, gen, plain=plain)
@@ -777,7 +777,7 @@ class HomeView(QWidget):
             self._queue_build(
                 lambda s=shelf, p=pattern: self._build_shelf_block(s, p, seed))
         self.status_message.emit(
-            theming.phrase("home · {} shelves", len(shelves)))
+            theming.phrase("home: {} shelves", len(shelves)))
 
     def _on_shelves_failed(self, gen: int, msg: str) -> None:
         if gen != self._gen:
@@ -785,7 +785,7 @@ class HomeView(QWidget):
         self._loaded = True
         if self._reco_note is not None:
             self._reco_note.set_failed(msg)
-        self.heading.set_label("home · shelves failed")
+        self.heading.set_label("home", detail="couldn't load shelves")
         self.status_message.emit(theming.phrase("home: {}", msg))
 
     def _show_reco_note(self, gen: int) -> None:
@@ -1002,7 +1002,7 @@ class HomeView(QWidget):
         artists = data.get("artists") or []
         label = data.get("selected") or ""
         if artists:
-            title = f"charts · {label}" if label else "charts · artists"
+            title = f"top artists ({label})" if label else "top artists"
             self._queue_build(lambda: self._build_ranked(
                 title, "charts_artists", artists))
         playlists = data.get("playlists") or []
@@ -1074,14 +1074,14 @@ class HomeView(QWidget):
         self._mode = "mood"
         self._clear_content()
         self.back_btn.show()
-        self.heading.set_label("moods · {} · loading…", cat.title)
+        self.heading.set_label("moods", detail=("{}, loading…", cat.title))
         self._spawn(_MoodWorker(self.api, cat.title, cat.params, self._gen),
                     self._on_mood, self._on_mood_failed)
 
     def _on_mood(self, gen: int, title: str, playlists: list) -> None:
         if gen != self._gen or self._mode != "mood":
             return
-        self.heading.set_label("moods · {}", title)
+        self.heading.set_label("moods", detail=("{}", title))
         if not playlists:
             self._dim_note("nothing in this category right now.")
             return
@@ -1095,7 +1095,7 @@ class HomeView(QWidget):
     def _on_mood_failed(self, gen: int, msg: str) -> None:
         if gen != self._gen:
             return
-        self.heading.set_label("moods · load failed")
+        self.heading.set_label("moods", detail="couldn't load")
         self.status_message.emit(theming.phrase("moods: {}", msg))
 
     def _leave_mood(self) -> None:

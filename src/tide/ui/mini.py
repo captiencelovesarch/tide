@@ -47,7 +47,7 @@ from .. import (audio_capture, backdrops, glyphs, lyric_timing,
                 settings as settings_module, theming)
 from ..lyric_tracker import LyricTracker
 from ..player import PlayState
-from . import art_cache, motion as motion_module, scale as _scale, text_fx
+from . import art_cache, choice_rows, motion as motion_module, scale as _scale, text_fx
 from .central_bg import CentralBg
 from .variants import ThinProgress
 from .visualizer import _Canvas
@@ -59,8 +59,8 @@ from .widgets import AlbumArt, BracketButton, MonoProgress, _color
 # name half of its "name · description" labels fits a QMenu column.
 _BACKDROP_CHOICES = (
     [("follow main", backdrops.FOLLOW)]
-    + [(label.split(" · ")[0], slug) for slug, label in backdrops.choices()]
-    + [("off · flat", backdrops.OFF)]
+    + [(choice_rows.name_of(label), slug) for slug, label in backdrops.choices()]
+    + [("off", backdrops.OFF)]
 )
 _PROGRESS_CHOICES = [
     ("border ring", "ring"),
@@ -237,7 +237,7 @@ class MiniPlayer(QWidget):
         self._window = window
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setWindowTitle("tide · mini")
+        self.setWindowTitle("tide — mini")
         self.setStyleSheet(_MINI_QSS)
         self.setMouseTracking(True)
 
@@ -1518,7 +1518,7 @@ class MiniPlayer(QWidget):
                 " : workspace.clientList();"
                 "for (var i = 0; i < list.length; ++i) {"
                 " var w = list[i];"
-                " if (w.caption && w.caption.indexOf('tide \\u00b7 mini') !== -1)"
+                " if (w.caption && w.caption.indexOf('tide \\u2014 mini') !== -1)"
                 f" {{ w.keepAbove = {flag}; }}"
                 "}"
             )

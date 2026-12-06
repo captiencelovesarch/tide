@@ -1302,7 +1302,7 @@ class NowPlayingLabel(QWidget):
         joined = [parts[k] for k in ("plays", "likes") if k in parts]
         if joined and "year" in parts:
             joined.append(parts["year"])
-        self.setInsights(" · ".join(joined))
+        self.setInsights(", ".join(joined))
         self._insight_parts = parts
         self.update()
 
@@ -1327,8 +1327,7 @@ class NowPlayingLabel(QWidget):
 
     def _compose_line(self, fields, *, primary: bool, skip: str = "") -> str:
         """One line's text from its fields, cased. Line 1 joins with an
-        em dash; line 2 groups adjacent numbers with " · " and separates
-        everything else with a wider dot — the pre-2.3 punctuation."""
+        em dash; line 2 is a plain list with commas."""
         # title, artist and album are the song's; status, source and the
         # counts are tide's words.
         def style(t: str, field: str = "") -> str:
@@ -1353,7 +1352,7 @@ class NowPlayingLabel(QWidget):
 
         def flush() -> None:
             if numbers:
-                groups.append(style(" · ".join(numbers), "plays"))
+                groups.append(style(", ".join(numbers), "plays"))
                 numbers.clear()
 
         for f in fields:
@@ -1377,7 +1376,7 @@ class NowPlayingLabel(QWidget):
             if t and t != skip:
                 groups.append(style(t, f))
         flush()
-        return "  ·  ".join(groups)
+        return ", ".join(groups)
 
     def _lines(self) -> tuple[str, str]:
         """(line 1, line 2) for this variant under the current fields."""

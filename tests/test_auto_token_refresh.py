@@ -347,7 +347,7 @@ class ExpiryLabelTest(_RefreshTestBase):
             dlg = SettingsDialog(settings_module.Settings(), parent=self.w)
         try:
             self.assertEqual(dlg.refresh_session_status.text(),
-                             theming.phrase("signed in · expires in 30m"))
+                             theming.phrase("signed in (expires in 30m)"))
         finally:
             dlg.deleteLater()
 

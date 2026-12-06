@@ -321,7 +321,7 @@ class LibraryView(QWidget):
             self._load_tab(name)
 
     def _load_tab(self, name: str) -> None:
-        self.index_heading.set_label(f"your library · loading {name}…")
+        self.index_heading.set_label("your library", detail=f"loading {name}…")
         thread = QThread()
         worker = _LibraryTabWorker(self.api, name, self._tabs_gen)
         worker.moveToThread(thread)
@@ -337,7 +337,7 @@ class LibraryView(QWidget):
     def _on_tab_done(self, gen: int, tab: str, entries: list) -> None:
         if gen != self._tabs_gen:
             return
-        self.index_heading.set_label(f"your library · {tab} · {len(entries)}")
+        self.index_heading.set_label("your library", detail=f"{len(entries)} {tab}")
         if tab == "songs":
             marker = self._list_marker()
             self.songs_list.clear()
@@ -367,7 +367,7 @@ class LibraryView(QWidget):
         if gen != self._tabs_gen:
             return
         self._tab_loaded.discard(tab)
-        self.index_heading.set_label(f"your library · {tab} failed")
+        self.index_heading.set_label("your library", detail=f"couldn't load {tab}")
         self.status_message.emit(theming.phrase("library {}: {}", tab, msg))
 
     # ---------- index ----------
@@ -420,7 +420,7 @@ class LibraryView(QWidget):
             self._load_tab(self._active_tab)
 
     def _on_playlists(self, items: list[api.PlaylistEntry]) -> None:
-        self.index_heading.set_label(f"your library · {len(items)}")
+        self.index_heading.set_label("your library", detail=str(len(items)))
         self._playlists_grid.clear()
         self._playlist_count = len(items)
         for p in items:
@@ -466,7 +466,7 @@ class LibraryView(QWidget):
         self._detail_gen += 1
         self._current_entry = entry
         self.tracks_list.clear()
-        self.detail_heading.set_label("{} · loading…", entry.title)
+        self.detail_heading.set_label("{}", entry.title, detail="loading…")
         self._refresh_edit_buttons()
         self.stack.setCurrentIndex(1)
         self.status_message.emit(theming.phrase("loading {}…", entry.title))
@@ -504,7 +504,8 @@ class LibraryView(QWidget):
             return   # straggler for a playlist the user already left
         self._current_detail = detail
         marker = self._list_marker()
-        self.detail_heading.set_label("{} · {}", detail.title, len(detail.tracks))
+        self.detail_heading.set_label("{}", detail.title,
+                                      detail=str(len(detail.tracks)))
         self.tracks_list.clear()
         for tr in detail.tracks:
             artist = theming.styled_case(tr.artists or "")
@@ -517,7 +518,7 @@ class LibraryView(QWidget):
             item = QListWidgetItem(label)
             item.setData(Qt.UserRole, tr)
             self.tracks_list.addItem(item)
-        self.status_message.emit(theming.phrase("{} · {} tracks", detail.title, len(detail.tracks)))
+        self.status_message.emit(theming.phrase("{} ({} tracks)", detail.title, len(detail.tracks)))
 
     def _on_detail_failed(self, gen: int, msg: str) -> None:
         if gen != self._detail_gen:
@@ -569,7 +570,7 @@ class LibraryView(QWidget):
             return
         pid = entry.playlist_id
         entry.title = new_title
-        self.detail_heading.set_label("{} · …", new_title)
+        self.detail_heading.set_label("{}", new_title, detail="…")
         self._spawn_mutation(
             lambda: self.api.edit_playlist_remote(pid, title=new_title),
             "renamed to {}", new_title,

@@ -184,7 +184,7 @@ class AlbumView(QWidget):
         self._current_browse_id = browse_id
         self._art_for_browse_id = browse_id
         self.add_library_btn.hide()
-        self.heading.set_label(f"album · loading…")
+        self.heading.set_label("album", detail="loading…")
         self.title_label.setText(theming.styled_case(title_hint) if title_hint
                                  else theming.phrase("loading…"))
         self.artist_label.setText("")
@@ -219,12 +219,12 @@ class AlbumView(QWidget):
             return  # user already navigated away
         self._current = detail
 
-        self.heading.set_label(f"album · {len(detail.tracks)}")
+        self.heading.set_label("album", detail=str(len(detail.tracks)))
         self.title_label.setText(theming.styled_case(detail.title))
         self.artist_label.setText(theming.styled_case(detail.artists or ""))
         meta_parts = [theming.styled_case(p) for p in (detail.year, detail.duration) if p]
         meta_parts.append(theming.phrase("{} tracks", detail.track_count))
-        self.meta_label.setText("  ·  ".join(meta_parts))
+        self.meta_label.setText(", ".join(meta_parts))
         self.description_label.setText(theming.styled_case(detail.description or ""))
         self.description_label.setVisible(bool(detail.description))
 
@@ -242,7 +242,7 @@ class AlbumView(QWidget):
             hasattr(self.api, "supports")
             and self.api.supports("playlist_edit")
             and detail.playlist_id))
-        self.status_message.emit(theming.phrase("{} · {} tracks", detail.title, len(detail.tracks)))
+        self.status_message.emit(theming.phrase("{} ({} tracks)", detail.title, len(detail.tracks)))
 
     def _on_failed(self, msg: str) -> None:
         self.heading.set_label("album load failed")

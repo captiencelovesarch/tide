@@ -171,7 +171,7 @@ class FontPlaceholderSaveTest(unittest.TestCase):
         from tide.ui.settings import SettingsPage
         dlg = SettingsPage(Settings())
         try:
-            dlg.font_picker.setCurrentIndex(1)   # "IBM Plex Mono · bundled"
+            dlg.font_picker.setCurrentIndex(1)   # "IBM Plex Mono (bundled)"
             dlg._on_save()
             self.assertEqual(dlg._settings.font_family_override, "IBM Plex Mono")
         finally:

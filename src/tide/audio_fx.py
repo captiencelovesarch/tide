@@ -269,7 +269,7 @@ class AudioFxState:
         """"bass", "bass · edited", or "" when nothing was picked and the
         rack isn't any sound."""
         if self.sound and self._sound_rack(self.sound) is not None:
-            return self.sound if self.matches_sound(self.sound) else f"{self.sound} · edited"
+            return self.sound if self.matches_sound(self.sound) else f"{self.sound} (edited)"
         for name in list(SOUNDS) + [x.name for x in self.saved_sounds]:
             if self.matches_sound(name):
                 return name

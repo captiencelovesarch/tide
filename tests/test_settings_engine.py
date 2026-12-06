@@ -102,7 +102,11 @@ class GenerationTests(_DialogCase):
                 continue
             with self.subTest(key=desc.key):
                 w = dlg.widget_for(desc.key)
-                rows = [(w.itemData(i), w.itemText(i))
+                # a row's description sits under its name (choice_rows)
+                from tide.ui.choice_rows import DESC_ROLE
+                rows = [(w.itemData(i), w.itemText(i)
+                         + (f"\n{w.itemData(i, DESC_ROLE)}"
+                            if w.itemData(i, DESC_ROLE) else ""))
                         for i in range(w.count())]
                 self.assertEqual(rows, list(schema.resolve_choices(desc)))
 
