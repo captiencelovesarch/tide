@@ -484,7 +484,9 @@ def start_media_controls(player, queue, window):
     service = SmtcService(player, queue, window, parent=window)
     if service.start():
         return service
-    service.deleteLater()
+    # let go of here, not with deleteLater: it can hold the last reference
+    # to its own parent, which then dies in the middle of its destructor
+    service.setParent(None)
     keys = MediaKeyHotkeys(player, window)
     if keys.start():
         return keys
