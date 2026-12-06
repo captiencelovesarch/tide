@@ -47,6 +47,7 @@ from typing import Callable, Optional
 from PySide6.QtCore import (
     QAbstractAnimation,
     QEasingCurve,
+    QEvent,
     QObject,
     QPoint,
     QPropertyAnimation,
@@ -586,17 +587,28 @@ def value_lerp(
     return anim
 
 
-# The longest single step a Tween takes, in ms. Anything longer was the
-# GUI thread stalling (the song-change restyle runs ~150-250 ms), and a
-# wall-clock animation would jump straight past that part of the curve.
-_TWEEN_MAX_STEP_MS = 40.0
+# The longest single step a Tween takes, in ms: one frame at 60 Hz, the
+# rate its timer runs at. A longer gap between ticks was the GUI thread
+# busy (a song change resolves, analyzes and recolours all at once), and
+# stepping on by the time lost skips the frames that belonged there. The
+# eased curves start steep, so at the 40 ms this used to allow, two late
+# ticks threw a cover half way through its move and it read as a snap.
+# A busy moment now plays the move a little late, and whole.
+_TWEEN_MAX_STEP_MS = 1000.0 / 60.0
+# How long a Tween holds a frame that hasn't been painted before it moves
+# on regardless. A window the compositor has stopped drawing (covered, on
+# another desktop) never paints, and the move still has to land.
+_TWEEN_PAINT_WAIT_MS = 50.0
 
 
 class Tween(QObject):
-    """A stall-tolerant value_lerp. It advances on its own clock and caps
-    each step at _TWEEN_MAX_STEP_MS, so a frozen event loop pauses the
-    motion instead of skipping it. Same stop() surface as a
-    QVariantAnimation, so the kind table can cancel it."""
+    """A value_lerp that shows every frame. It advances on its own clock,
+    one frame's worth at most per tick, so a frozen event loop pauses the
+    motion instead of skipping it. When its parent is a widget it also
+    waits for each frame to be painted before composing the next: a tick
+    that lands ahead of the paint would replace a frame nobody saw. Same
+    stop() surface as a QVariantAnimation, so the kind table can cancel
+    it."""
 
     def __init__(self, start: float, end: float, dur: int,
                  easing: QEasingCurve,
@@ -616,14 +628,50 @@ class Tween(QObject):
         self._timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._timer.setInterval(16)
         self._timer.timeout.connect(self._tick)
+        # The widget whose paint puts each frame on screen, if there is one.
+        self._canvas = parent if isinstance(parent, QWidget) else None
+        self._painted = True
+        self._held_since: Optional[float] = None
+        # Takes the tick a late paint held up, as soon as that paint is
+        # through, instead of a whole interval later.
+        self._catch_up = QTimer(self)
+        self._catch_up.setSingleShot(True)
+        self._catch_up.setInterval(0)
+        self._catch_up.timeout.connect(self._tick)
 
     def start(self) -> None:
         self._last = time.monotonic()
+        if self._canvas is not None:
+            self._canvas.installEventFilter(self)
         self._timer.start()
         self._emit(0.0)
 
     def stop(self) -> None:
         self._timer.stop()
+        self._catch_up.stop()
+        if self._canvas is not None:
+            try:
+                self._canvas.removeEventFilter(self)
+            except RuntimeError:
+                pass
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Type.Paint and not self._painted:
+            self._painted = True
+            if self._held_since is not None:
+                self._catch_up.start()
+        return False
+
+    def _showing(self) -> bool:
+        """Whether the canvas is somewhere a paint can be expected."""
+        canvas = self._canvas
+        try:
+            if canvas is None or not canvas.isVisible():
+                return False
+            handle = canvas.window().windowHandle()
+            return handle is not None and handle.isExposed()
+        except RuntimeError:
+            return False
 
     def state(self) -> QAbstractAnimation.State:
         return (QAbstractAnimation.Running if self._timer.isActive()
@@ -631,22 +679,33 @@ class Tween(QObject):
 
     def _emit(self, progress: float) -> None:
         eased = self._easing.valueForProgress(progress)
+        self._painted = False
         try:
             self._on_update(self._start + (self._end - self._start) * eased)
         except RuntimeError:
             # The target died mid-flight (C++ side deleted); nothing to
             # draw on anymore.
             self._timer.stop()
+            self._catch_up.stop()
 
     def _tick(self) -> None:
         now = time.monotonic()
+        if not self._painted and self._showing():
+            # The frame composed last tick isn't on screen yet. Hold it:
+            # the paint calls us back (eventFilter), or we give up waiting.
+            if self._held_since is None:
+                self._held_since = now
+                return
+            if (now - self._held_since) * 1000.0 < _TWEEN_PAINT_WAIT_MS:
+                return
+        self._held_since = None
         step = min(_TWEEN_MAX_STEP_MS, max(0.0, (now - self._last) * 1000.0))
         self._last = now
         self._elapsed += step
         progress = min(1.0, self._elapsed / self._dur)
         self._emit(progress)
         if progress >= 1.0:
-            self._timer.stop()
+            self.stop()
             if self._on_done is not None:
                 self._on_done()
 

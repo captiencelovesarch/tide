@@ -16,9 +16,9 @@ polaroid variants) goes through ``play``; hosts never touch the styles.
 
 Frames are composed into a pixmap the size of the new cover and handed to
 the label's setPixmap, so the label keeps drawing its own frame and
-background. The clock is ``motion.tween``: a song change also restyles
-the whole app, and a wall-clock animation lost the first part of the
-move to that stall.
+background. The clock is ``motion.tween``, which shows every frame: a
+song change is the busiest moment the app has, and a wall-clock animation
+lost the first part of the move to it.
 """
 from __future__ import annotations
 

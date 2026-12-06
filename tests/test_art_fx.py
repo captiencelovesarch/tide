@@ -5,8 +5,9 @@ frame the size of the incoming cover at every point of the curve, the
 motion OFF / style off snaps, AlbumArt landing on a fresh render after a
 transition, the circle and polaroid variants transitioning between the
 shapes they actually draw, a second cover mid-flight, the empty state
-cancelling a transition, and Tween's stall tolerance (the reason art
-transitions don't ride a wall-clock animation).
+cancelling a transition, and Tween showing every frame: a stall moves it
+one frame, and a frame waits for its paint (the reason art transitions
+don't ride a wall-clock animation).
 
 Run offscreen:  QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/
 """
@@ -17,7 +18,7 @@ import unittest
 from PySide6.QtCore import QEasingCurve, Qt
 from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from tide.settings import Settings
 from tide.ui import art_fx, motion
@@ -218,6 +219,10 @@ class ArtSlotSwapTest(_MotionCase):
             settings_module.save = real_save
 
 
+# one frame of a tween, in ms
+_FRAME = motion._TWEEN_MAX_STEP_MS
+
+
 class TweenTest(_MotionCase):
     def test_a_stall_pauses_instead_of_skipping(self) -> None:
         seen: list[float] = []
@@ -227,9 +232,53 @@ class TweenTest(_MotionCase):
         # Pretend the GUI thread just froze for 300 ms.
         tw._last = time.monotonic() - 0.3
         tw._tick()
-        self.assertLessEqual(seen[-1], 0.1 + 1e-6,
-                             "a 300 ms stall jumped the tween ahead")
+        self.assertLessEqual(seen[-1], _FRAME / 400 + 1e-6,
+                             "a 300 ms stall moved the tween more than a frame")
         tw.stop()
+
+    def _held_tween(self):
+        """A tween on a shown label, its timer stopped so the test drives
+        the ticks. The start frame is composed and not yet painted."""
+        label = QLabel()
+        label.resize(48, 48)
+        label.show()
+        QTest.qWaitForWindowExposed(label)
+        seen: list[float] = []
+
+        def frame(v: float) -> None:
+            seen.append(v)
+            label.setPixmap(_pix("#336699"))
+
+        tw = motion.tween(0.0, 1.0, on_update=frame, dur=400,
+                          easing=QEasingCurve(QEasingCurve.Linear),
+                          owner=label)
+        tw._timer.stop()
+        return label, tw, seen
+
+    def test_a_frame_is_held_until_it_is_painted(self) -> None:
+        label, tw, seen = self._held_tween()
+        time.sleep(0.02)
+        tw._tick()
+        self.assertEqual(len(seen), 1, "the start frame was replaced unseen")
+        # the paint lands, and the held tick is taken right behind it
+        deadline = time.monotonic() + 1.0
+        while len(seen) < 2 and time.monotonic() < deadline:
+            _app().processEvents()
+        self.assertEqual(len(seen), 2)
+        self.assertLessEqual(seen[-1], _FRAME / 400 + 1e-6)
+        tw.stop()
+        label.close()
+
+    def test_a_frame_nobody_paints_does_not_hang(self) -> None:
+        label, tw, seen = self._held_tween()
+        label.setUpdatesEnabled(False)       # no paint will ever come
+        tw._tick()
+        self.assertEqual(len(seen), 1)
+        time.sleep(motion._TWEEN_PAINT_WAIT_MS / 1000.0 + 0.01)
+        tw._tick()
+        self.assertEqual(len(seen), 2, "the tween waited on a paint forever")
+        tw.stop()
+        label.close()
 
     def test_off_snaps_to_the_end(self) -> None:
         motion.set_intensity("off")
