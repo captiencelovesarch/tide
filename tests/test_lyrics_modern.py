@@ -399,6 +399,58 @@ class NoteLineTest(_Base):
         self.assertFalse(view._line_widgets[1].isHidden())
 
 
+class BackVocalsTest(_Base):
+    """The label list (fullscreen, the visualizer tile, brutalist): words
+    in round brackets go under their line, small and without the
+    brackets."""
+
+    LINES = [(0.0, "a plain line"), (3.0, "hold me (hold me) tight"), (6.0, "(ooh, ooh)"),
+             (9.0, "(I can't get no"), (12.0, "satisfaction) no no no")]
+
+    def test_the_line_reads_whole_and_its_background_sits_under_it(self) -> None:
+        for slug in ("blackwater", "brutalist-mono"):
+            with self.subTest(slug):
+                self._apply(slug)
+                view = self._view()
+                view._show_timed(list(self.LINES))
+                QTest.qWait(20)
+                plain, mixed, whole, opens, closes = view._line_widgets
+                self.assertEqual(mixed.text(), "hold me tight")
+                self.assertEqual(mixed._back, "hold me")
+                self.assertFalse(mixed._back_only)
+                self.assertIsNone(plain._back)
+                self.assertGreater(mixed.heightForWidth(400), plain.heightForWidth(400))
+                # a line that is nothing else: in the words' place, no taller
+                self.assertEqual(whole.text(), " ")
+                self.assertEqual(whole._back, "ooh, ooh")
+                self.assertTrue(whole._back_only)
+                self.assertEqual(whole.heightForWidth(400), plain.heightForWidth(400))
+                # brackets left open carry to the line that closes them
+                self.assertEqual((opens.text(), opens._back), (" ", "I can't get no"))
+                self.assertEqual((closes.text(), closes._back), ("no no no", "satisfaction"))
+                mixed.grab()                    # and it paints
+                # the line as copied is still the line as written
+                self.assertEqual(view._timed_lines[1][1], "hold me (hold me) tight")
+
+    def test_the_sung_line_gets_the_sheets_word_on_brackets(self) -> None:
+        from tide import lyric_words
+        from tide.ui import lyrics
+        self._apply("blackwater")
+        lyrics.set_word_view(True)
+        self.addCleanup(lyrics.set_word_view, False)
+        on = lyrics.list_sweep()
+        lyrics.set_list_sweep(True)
+        self.addCleanup(lyrics.set_list_sweep, on)
+        view = self._view()
+        view._show_sheet(lyric_words.line_sheet(list(self.LINES)))
+        view.update_position(12.5)
+        QTest.qWait(30)
+        sweep = view._list_sweep
+        self.assertEqual(view._sweep_at, 4)
+        self.assertEqual(sweep._runs, [1, 0, 0, 0])
+        self.assertEqual(sweep._words(), ["satisfaction", "no", "no", "no"])
+
+
 class PicksTest(_Base):
     def test_round_trip_and_cleaning(self) -> None:
         from tide import lyrics_picks

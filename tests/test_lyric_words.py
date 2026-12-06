@@ -204,6 +204,35 @@ TTML = """<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/
 </tt>"""
 
 
+class BackVocalsTest(unittest.TestCase):
+    """Background vocals are the words in round brackets."""
+
+    def runs(self, text: str) -> list[int]:
+        return lw.back_vocals(text.split())[0]
+
+    def test_bracketed_words_are_background_wherever_they_sit(self) -> None:
+        self.assertEqual(self.runs("I've been waiting (waiting) for you"), [0, 0, 0, 1, 0, 0])
+        self.assertEqual(self.runs("(Ooh, ooh)"), [1, 1])
+        self.assertEqual(self.runs("Hold me close (hold me close, yeah)"), [0, 0, 0, 1, 1, 1, 1])
+        # each run in turn has its own number
+        self.assertEqual(self.runs("(Hey!) Now we're talking (yeah) (uh-huh)"), [1, 0, 0, 0, 2, 3])
+        self.assertEqual(self.runs("愛してる （ずっと） ね"), [0, 1, 0])
+        self.assertEqual(self.runs("“(whoa)” she said"), [1, 0, 0])
+
+    def test_a_bracket_inside_a_word_starts_nothing(self) -> None:
+        self.assertEqual(self.runs("walk(in') on :) sunshine"), [0, 0, 0, 0])
+        self.assertEqual(self.runs("no brackets here"), [0, 0, 0])
+
+    def test_a_run_carries_to_the_next_line_only_when_that_line_closes_it(self) -> None:
+        lines = ["(I can't get no", "satisfaction) no no no", "(never closed", "a normal line", "smile :)"]
+        self.assertEqual(lw.sheet_back_vocals([l.split() for l in lines]),
+                         [[1, 1, 1, 1], [1, 0, 0, 0], [1, 1], [0, 0, 0], [0, 0]])
+
+    def test_brackets_come_off(self) -> None:
+        self.assertEqual([lw.bare_back(w) for w in "(hold me, yeah)".split()], ["hold", "me,", "yeah"])
+        self.assertEqual(lw.bare_back("（ずっと）"), "ずっと")
+
+
 class ParseTtmlTest(unittest.TestCase):
     def test_clock_values(self) -> None:
         self.assertAlmostEqual(lw.ttml_time("12.5"), 12.5)

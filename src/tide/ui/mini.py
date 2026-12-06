@@ -841,6 +841,9 @@ class MiniPlayer(QWidget):
             sweep = self._ticker_sweep = SweepLine(self.ticker_lbl)
             sweep.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             sweep.set_plain(True)
+            # one line under the cover: background vocals stay where they
+            # are written, there is no room for a row of their own
+            sweep.set_back_rows(False)
             sweep.hide()
         # measured below, before it is ever shown: it needs the theme's
         # font now, or it measures in the default one and wraps differently

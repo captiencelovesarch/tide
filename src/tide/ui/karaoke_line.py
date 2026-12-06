@@ -42,6 +42,15 @@ FEATHER_EM = 0.4
 # how long past the last playhead report the clock keeps running on its
 # own; position reports arrive every ~0.25 s while playing
 MAX_COAST_S = 0.75
+# Background vocals, the words a sheet has in round brackets
+# (lyric_words.back_vocals): their own smaller, quieter rows under the
+# line they belong to, without the brackets. The line itself reads whole.
+# The lyrics tab's painted list (lyric_stage) draws them by the same
+# numbers.
+BACK_SCALE = 0.62           # of the line's type size
+BACK_REST = 0.72            # how solid they are next to the line's words
+BACK_SUNG = 0.9             # and once sung
+BACK_RUN_GAP = 2.4          # spaces between two bracketed runs on one row
 
 _style = DEFAULT_STYLE
 
@@ -122,6 +131,16 @@ class SweepLine(QWidget):
         self._layout_key: tuple | None = None
         self._rows: list[list[tuple[int, float, float]]] = []   # (word idx, x, width)
         self._row_h = 0.0
+        # rows from _small on are background vocals; _tops is each row's
+        # top from the first one's, _text_h what they take together
+        self._small = 0
+        self._tops: list[float] = []
+        self._back_h = 0.0
+        self._text_h = 0.0
+        self._back_rows = True
+        self._given: list[int] | None = None    # the sheet's word on which words are background
+        self._shown: list[str] = []             # the words as drawn
+        self._runs: list[int] = []              # 0 = the line's own, else its bracketed run
         self._timer = QTimer(self)
         self._timer.setInterval(FRAME_MS)
         self._timer.timeout.connect(self._tick)
@@ -178,6 +197,17 @@ class SweepLine(QWidget):
             self._apply_font()
             self.update()
 
+    def set_back_rows(self, on: bool) -> None:
+        """Whether background vocals (words in round brackets) get their
+        own small rows under the line. Off, they stay where they are
+        written, brackets and all: a one-line ticker has no room below."""
+        if bool(on) != self._back_rows:
+            self._back_rows = bool(on)
+            self._read_words()
+            self._layout_key = None
+            self.updateGeometry()
+            self.update()
+
     def set_opacity(self, value: float) -> None:
         """Fade the whole line (a new line easing in)."""
         value = max(0.0, min(1.0, float(value)))
@@ -200,6 +230,14 @@ class SweepLine(QWidget):
         self._layout_key = None
         self.updateGeometry()
 
+    def _back_f(self) -> QFont:
+        """The smaller face background vocals are in."""
+        f = self._f()
+        f.setPointSizeF(max(1.0, float(self._pt) * BACK_SCALE))
+        if not self._plain:
+            f.setWeight(QFont.DemiBold)
+        return f
+
     def _f(self) -> QFont:
         """The font the line is measured and painted in: the widget's own
         family (the theme's, through the app stylesheet) at this line's
@@ -209,10 +247,17 @@ class SweepLine(QWidget):
         body size (brutalist)."""
         return self._face(QFont(self.font()))
 
-    def set_line(self, line: WordLine | None) -> None:
-        if line == self._line:
+    def set_line(self, line: WordLine | None, runs: list[int] | None = None) -> None:
+        """The line to sing. ``runs`` is the sheet's word on which of its
+        words are background vocals (lyric_words.sheet_back_vocals: it
+        knows about a bracket the line before left open); without it the
+        line's own brackets decide."""
+        runs = list(runs) if runs is not None else None
+        if line == self._line and runs == self._given:
             return
         self._line = line
+        self._given = runs
+        self._read_words()
         self._layout_key = None
         self._last_state = None
         self.updateGeometry()
@@ -229,43 +274,80 @@ class SweepLine(QWidget):
 
     # ---------- layout ----------
 
-    def _words(self) -> list[str]:
+    def _read_words(self) -> None:
+        """The line's words as they are drawn, and which are background
+        vocals: those lose their brackets."""
         if self._line is None:
-            return []
+            self._shown, self._runs = [], []
+            return
         if self._line.words:
-            return [w.text for w in self._line.words]
-        return lyric_words.split_words(self._line.text)
+            words = [w.text for w in self._line.words]
+        else:
+            words = lyric_words.split_words(self._line.text)
+        if not self._back_rows:
+            runs = [0] * len(words)
+        elif self._given is not None and len(self._given) == len(words):
+            runs = self._given
+        else:
+            runs = lyric_words.back_vocals(words)[0]
+        self._runs = list(runs)
+        self._shown = [lyric_words.bare_back(w) if run else w for w, run in zip(words, runs)]
+
+    def _words(self) -> list[str]:
+        return self._shown
 
     def _relayout(self, width: float) -> None:
-        key = (id(self._line), self._line.text if self._line else "", round(width), self._f().key())
+        key = (id(self._line), self._line.text if self._line else "", round(width),
+               self._f().key(), tuple(self._runs))
         if key == self._layout_key:
             return
         self._layout_key = key
-        fm = QFontMetricsF(self._f())
-        space = fm.horizontalAdvance(" ")
+        fm, bfm = QFontMetricsF(self._f()), QFontMetricsF(self._back_f())
         self._row_h = fm.height() * 1.12
-        rows: list[list[tuple[int, float, float]]] = []
-        row: list[tuple[int, float, float]] = []
-        x = 0.0
+        self._back_h = bfm.height() * 1.15
         m = self.contentsMargins()
         avail = max(40.0, width - 8.0 - m.left() - m.right())
-        for i, w in enumerate(self._words()):
-            ww = fm.horizontalAdvance(w)
-            if row and x + ww > avail:
+
+        def flow(items, metrics, run_gap=0.0):
+            rows: list[list[tuple[int, float, float]]] = []
+            row: list[tuple[int, float, float]] = []
+            space = metrics.horizontalAdvance(" ")
+            x, last = 0.0, None
+            for i, word, run in items:
+                ww = metrics.horizontalAdvance(word)
+                if row and last is not None and run != last:
+                    x += space * run_gap
+                if row and x + ww > avail:
+                    rows.append(row)
+                    row, x = [], 0.0
+                row.append((i, x, ww))
+                x += ww + space
+                last = run
+            if row:
                 rows.append(row)
-                row, x = [], 0.0
-            row.append((i, x, ww))
-            x += ww + space
-        if row:
-            rows.append(row)
+            return rows
+
+        words = list(zip(range(len(self._shown)), self._shown, self._runs))
+        rows = flow([w for w in words if not w[2]], fm)
+        small = len(rows)
+        rows += flow([w for w in words if w[2] and w[1]], bfm, BACK_RUN_GAP)
         # centre each row (or start it at the left margin)
-        m = self.contentsMargins()
         placed = []
         for r in rows:
             total = r[-1][1] + r[-1][2]
             off = float(m.left()) if self._left else (width - total) / 2.0
             placed.append([(i, off + x0, ww) for i, x0, ww in r])
-        self._rows = placed
+        self._rows, self._small = placed, small
+        behind = len(rows) - small
+        self._tops = ([r * self._row_h for r in range(small)]
+                      + [small * self._row_h + r * self._back_h for r in range(behind)])
+        self._text_h = small * self._row_h + behind * self._back_h
+        if behind and not small and self._text_h < self._row_h:
+            # a line that is all background vocals keeps a line's height,
+            # its small rows in the middle of it
+            shift = (self._row_h - self._text_h) / 2.0
+            self._tops = [top + shift for top in self._tops]
+            self._text_h = self._row_h
 
     def hasHeightForWidth(self) -> bool:
         return True
@@ -273,10 +355,9 @@ class SweepLine(QWidget):
     def heightForWidth(self, width: int) -> int:
         self._relayout(float(width))
         fm = QFontMetricsF(self._f())
-        rows = max(1, len(self._rows))
         m = self.contentsMargins()
         air = 0.0 if (self._left or self._snug) else fm.height() * 0.5
-        return int(rows * self._row_h + air + m.top() + m.bottom() + 0.999)
+        return int(max(self._row_h, self._text_h) + air + m.top() + m.bottom() + 0.999)
 
     def sizeHint(self) -> QSize:
         w = max(200, self.width())
@@ -345,20 +426,28 @@ class SweepLine(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.TextAntialiasing, True)
         p.setOpacity(self._opacity)
-        p.setFont(self._f())
-        fm = QFontMetricsF(self._f())
-        total_h = len(self._rows) * self._row_h
+        faces = (self._f(), self._back_f())
+        metrics = (QFontMetricsF(faces[0]), QFontMetricsF(faces[1]))
+        total_h = self._text_h
         m = self.contentsMargins()
         inner_h = self.height() - m.top() - m.bottom()
         top = m.top() + (0.0 if (self._left or self._snug) else (inner_h - total_h) / 2.0)
-        fg = legibility.ink(self, self._fg)
-        accent = legibility.ink(self, self._accent)
+        inks = (legibility.ink(self, self._fg), legibility.ink(self, self._accent))
+        # background vocals: the same two colours, quieter
+        quiet = (QColor(inks[0]), QColor(inks[1]))
+        quiet[0].setAlphaF(inks[0].alphaF() * BACK_REST)
+        quiet[1].setAlphaF(inks[1].alphaF() * BACK_SUNG)
         idx, frac = self._progress(self.clock.now())
         stepped = self._stepped()
         whole = _style == "word"
-        feather = max(2.0, fm.height() * FEATHER_EM)
         for r, row in enumerate(self._rows):
-            base_y = top + r * self._row_h + fm.ascent() + (self._row_h - fm.height()) / 2.0
+            behind = r >= self._small
+            fm = metrics[behind]
+            row_h = self._back_h if behind else self._row_h
+            fg, accent = quiet if behind else inks
+            feather = max(2.0, fm.height() * FEATHER_EM)
+            p.setFont(faces[behind])
+            base_y = top + self._tops[r] + fm.ascent() + (row_h - fm.height()) / 2.0
             for i, x, ww in row:
                 text = words[i]
                 at = QPointF(x, base_y)

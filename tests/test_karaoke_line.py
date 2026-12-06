@@ -113,6 +113,78 @@ class SweepRenderTest(unittest.TestCase):
         self.assertGreater(self.w.heightForWidth(120), self.w.heightForWidth(600))
 
 
+class BackVocalsTest(unittest.TestCase):
+    """Words in round brackets are background vocals: small rows of
+    their own under the line."""
+
+    def setUp(self) -> None:
+        self.w = SweepLine()
+        self.w.resize(600, 160)
+        self.w.set_look(fg=FG, accent=ACCENT, modern=True, pt=28)
+        words = "hold me (hold me) tight".split()
+        self.line = WordLine(0.0, 5.0, " ".join(words),
+                             tuple(Word(float(i), i + 1.0, w) for i, w in enumerate(words)),
+                             "source")
+        self.w.set_line(self.line)
+        self.w._relayout(600.0)
+
+    def test_the_line_reads_whole_and_its_background_sits_under_it(self) -> None:
+        self.assertEqual([i for i, _x, _w in self.w._rows[0]], [0, 1, 4])
+        self.assertEqual([i for i, _x, _w in self.w._rows[1]], [2, 3])
+        self.assertEqual(self.w._small, 1)
+        self.assertEqual(self.w._words()[2:4], ["hold", "me"], "the brackets come off")
+        # the same word, in smaller type, on a shorter row below
+        self.assertLess(self.w._rows[1][0][2], self.w._rows[0][0][2])
+        self.assertGreater(self.w._tops[1], self.w._tops[0])
+        self.assertLess(self.w._back_h, self.w._row_h)
+        plain = SweepLine()
+        plain.set_look(fg=FG, accent=ACCENT, modern=True, pt=28)
+        plain.set_line(WordLine(0.0, 3.0, "hold me tight", self.line.words[:2] + self.line.words[4:],
+                                "source"))
+        self.assertGreater(self.w.heightForWidth(600), plain.heightForWidth(600))
+
+    def test_background_words_light_in_their_turn(self) -> None:
+        at = [0.0]
+        self.w.clock.now = lambda wall=None: at[0]
+
+        self.w.set_left_aligned(True)       # rows from the top: a row's band is its own
+        self.w._relayout(600.0)
+
+        def lit(row: int, word: int) -> bool:
+            _i, x, ww = self.w._rows[row][word]
+            img = self.w.grab().toImage()
+            top = int(self.w._tops[row])
+            tall = int(self.w._back_h if row >= self.w._small else self.w._row_h)
+            for px in range(int(x), int(x + ww)):
+                for py in range(top + 1, top + tall - 1):
+                    c = img.pixelColor(px, py)
+                    if c.alpha() >= 128 and c.red() > 150 and c.green() < 100:
+                        return True
+            return False
+        at[0] = 1.5                 # "hold me" sung, the brackets not yet
+        self.assertTrue(lit(0, 0))
+        self.assertFalse(lit(1, 0))
+        at[0] = 3.5                 # "(hold" sung, "me)" half way
+        self.assertTrue(lit(1, 0))
+        self.assertFalse(lit(0, 2), "the line's last word waits for its own time")
+
+    def test_the_sheet_can_say_which_words_are_background(self) -> None:
+        # a bracket the line before left open: only the sheet knows
+        words = "me now) come on".split()
+        line = WordLine(0.0, 4.0, " ".join(words),
+                        tuple(Word(float(i), i + 1.0, w) for i, w in enumerate(words)), "source")
+        self.w.set_line(line, [1, 1, 0, 0])
+        self.w._relayout(600.0)
+        self.assertEqual([i for i, _x, _w in self.w._rows[0]], [2, 3])
+        self.assertEqual(self.w._words()[:2], ["me", "now"])
+
+    def test_a_one_line_ticker_keeps_them_where_they_are_written(self) -> None:
+        self.w.set_back_rows(False)
+        self.w._relayout(600.0)
+        self.assertEqual(len(self.w._rows), 1)
+        self.assertEqual(self.w._words()[2:4], ["(hold", "me)"])
+
+
 class PlayClockTest(unittest.TestCase):
     def test_coasts_between_reports(self) -> None:
         c = PlayClock()

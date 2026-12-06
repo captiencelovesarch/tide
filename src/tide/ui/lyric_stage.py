@@ -41,6 +41,7 @@ a line and for the user scrolling.
 """
 from __future__ import annotations
 
+import math
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -53,9 +54,9 @@ from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImage, QLinear
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from .. import lyric_words
-from ..lyric_words import WordLine
+from ..lyric_words import WordLine, bare_back, sheet_back_vocals
 from . import motion as motion_module, scale as _scale
-from .karaoke_line import PlayClock
+from .karaoke_line import BACK_REST, BACK_RUN_GAP, BACK_SCALE, BACK_SUNG, PlayClock
 
 FRAME_MS = 16
 # where the sung line sits, as a share of the height from the top
@@ -71,15 +72,27 @@ STAGGER_S = 0.035           # each line below sets off this much later
 STAGGER_MAX = 8
 FEATHER_EM = 0.45           # the wipe's soft edge, in font heights
 FEATHER_STEPS = 6
-DOT_IN_S, DOT_OUT_S = 0.25, 0.35
-# A break's dots build up to the line: each is this much bigger once it
-# has filled, a little, a little more, then big. As the break ends the
-# last one goes this much further and fades out, the count landing on the
-# line. (They used to breathe by 6%, which on a 9 px dot is one pixel.)
-DOT_GROW = (0.22, 0.44, 0.8)
-DOT_POP = 0.5
-DOT_POP_SHARE = 0.6         # the burst is over this far into DOT_OUT_S,
-                            # before the next line slides into its place
+# Room for a break's dots opens and closes this slowly, on a sine: the
+# next line rises into their place as they leave, and at a quicker, cubic
+# pace that was a snap.
+DOT_IN_S, DOT_OUT_S = 0.4, 0.7
+# A break's dots count up to the line as one wave: each lights up and
+# swells, and as it settles back the next one is already on its way up.
+# The first swells by this much of its size, the second a bit more, the
+# third most. The third comes down over the break's last DOT_OUT_S, the
+# very stretch the room closes and the next line comes up in. Everything
+# rides a sine, up and down: nothing starts, stops or turns with a jerk.
+# A swell takes DOT_UP_S up and DOT_OUT_S down at most, so in a long
+# break it is still something that moves, with the dots resting between.
+DOT_GROW = (0.4, 0.65, 1.1)
+DOT_UP_S = 1.4
+# Background vocals, the words a sheet has in round brackets: their own
+# smaller, quieter rows under the line they belong to, without the
+# brackets, lit by their own timing. The line itself reads whole, with
+# nothing in the middle of it.
+# (How small and how quiet: karaoke_line's BACK_ numbers, shared with the
+# label list's sung line.)
+BACK_LIFT_EM = 0.1          # how far they tuck up under the line, in row heights
 PIX_CACHE = 96
 # (opacity, focus level) by lines away from the sung one; the last entry
 # holds for everything further. Focus: 0 sharp, 1 soft, 2 softer.
@@ -127,6 +140,49 @@ def _smooth(t: float) -> float:
     with a jerk."""
     t = max(0.0, min(1.0, t))
     return t * t * t * (t * (6.0 * t - 15.0) + 10.0)
+
+
+def _swing(t: float) -> float:
+    """A sine's half turn, 0 to 1: the gentlest way there, its top speed
+    the lowest of the lot."""
+    t = max(0.0, min(1.0, t))
+    return 0.5 - 0.5 * math.cos(math.pi * t)
+
+
+def _dot_turn(a: float, b: float) -> tuple[float, float, float]:
+    """A break from ``a`` to ``b`` as its dots take it: how far apart
+    their tops are (the first that far in, the last one a swell's way
+    down before the end), and how long a swell takes going up and coming
+    down."""
+    length = max(4e-3, b - a)
+    down = min(DOT_OUT_S, length / 4.0)
+    step = (length - down) / 3.0
+    return step, min(DOT_UP_S, step), down
+
+
+def dot_fills(a: float, b: float, t: float) -> tuple[float, float, float]:
+    """How lit each of a break's three dots is at ``t``: one after
+    another, each fully lit at the top of its swell and staying lit."""
+    step, _up, _down = _dot_turn(a, b)
+    return tuple(_swing((t - a - k * step) / step) for k in range(3))
+
+
+def dot_grow(a: float, b: float, t: float) -> tuple[float, float, float]:
+    """How much bigger than its own size each of a break's three dots is
+    at ``t`` (DOT_GROW at the top). One goes up as the one before comes
+    down; the third is back to size at ``b``, when the next line is
+    sung."""
+    step, up, down = _dot_turn(a, b)
+    out = []
+    for k in range(3):
+        since = t - (a + (k + 1) * step)        # since this dot's top
+        if -up < since <= 0.0:
+            out.append(DOT_GROW[k] * _swing(1.0 + since / up))
+        elif 0.0 < since < down:
+            out.append(DOT_GROW[k] * _swing(1.0 - since / down))
+        else:
+            out.append(0.0)
+    return tuple(out)
 
 
 def _bump(u: float) -> float:
@@ -214,6 +270,9 @@ class _Block:
     line: WordLine | None
     words: list[str]
     rows: list[list[tuple[int, float, float]]] = field(default_factory=list)   # word, x, width
+    tops: list[float] = field(default_factory=list)     # each row's top, from the block's
+    small: int = 0                 # rows from here on are background vocals
+    back: frozenset = frozenset()  # the words that are background vocals
     y: float = 0.0
     h: float = 0.0
     text_h: float = 0.0
@@ -446,50 +505,94 @@ class LyricStage(QWidget):
         self._held = {}
         fm = QFontMetricsF(self._font())
         rfm = QFontMetricsF(self._font(0.56, QFont.Medium))
-        space = fm.horizontalAdvance(" ")
+        bfm = QFontMetricsF(self._back_font())
+        space, bspace = fm.horizontalAdvance(" "), bfm.horizontalAdvance(" ")
         row_h = fm.height() * 1.16
+        back_h = bfm.height() * 1.2
         gap = fm.height() * 0.46
         avail = max(60.0, width - 2 * self._pad())
+        # what each line is, and its words
+        told: list[tuple[str, list[str]]] = []
+        for line in self._sheet:
+            text = " ".join((line.text or "").split())
+            if not text:
+                told.append(("blank", []))
+            elif not text.strip("♪♫ \t"):
+                told.append(("note", ["•", "•", "•"]))
+            else:
+                told.append(("line", [w.text for w in line.words] if line.words else text.split()))
+        voices = sheet_back_vocals([words if kind == "line" else [] for kind, words in told])
+
+        def flow(items, metrics, between, run_gap=0.0):
+            """Words onto rows: (word, text, run) in, rows of (word, x,
+            width) out. A new run on the same row starts ``run_gap``
+            further along."""
+            rows: list[list[tuple[int, float, float]]] = []
+            row: list[tuple[int, float, float]] = []
+            x, last = 0.0, None
+            for wi, word, run in items:
+                ww = metrics.horizontalAdvance(word)
+                if row and last is not None and run != last:
+                    x += run_gap
+                if row and x + ww > avail:
+                    rows.append(row)
+                    row, x = [], 0.0
+                row.append((wi, x, ww))
+                x += ww + between
+                last = run
+            if row:
+                rows.append(row)
+            return rows
+
         blocks: list[_Block] = []
         y = 0.0
-        for i, line in enumerate(self._sheet):
-            text = " ".join((line.text or "").split())
-            bare = text.strip("♪♫ \t")
-            if not text:
+        for i, (line, (kind, words), runs) in enumerate(zip(self._sheet, told, voices)):
+            if kind == "blank":
                 block = _Block(i, "blank", line, [], y=y, h=row_h * 0.38)
             else:
-                kind = "line" if bare else "note"
-                words = ([w.text for w in line.words] if (line.words and kind == "line")
-                         else (text.split() if kind == "line" else ["•", "•", "•"]))
-                rows: list[list[tuple[int, float, float]]] = []
-                row: list[tuple[int, float, float]] = []
-                x = 0.0
-                for wi, word in enumerate(words):
-                    ww = fm.horizontalAdvance(word)
-                    if row and x + ww > avail:
-                        rows.append(row)
-                        row, x = [], 0.0
-                    row.append((wi, x, ww))
-                    x += ww + space
-                if row:
-                    rows.append(row)
+                back = frozenset(wi for wi, run in enumerate(runs) if run)
+                # a background word is shown without its brackets
+                words = [bare_back(w) if wi in back else w for wi, w in enumerate(words)]
+                rows = flow([(wi, w, 0) for wi, w in enumerate(words) if wi not in back],
+                            fm, space)
+                small = len(rows)
+                rows += flow([(wi, w, runs[wi]) for wi, w in enumerate(words)
+                              if wi in back and w], bfm, bspace, bspace * BACK_RUN_GAP)
                 if self._centered:
                     rows = [[(wi, x0 + (avail - (r[-1][1] + r[-1][2])) / 2.0, ww)
                              for wi, x0, ww in r] for r in rows]
-                text_h = len(rows) * row_h
+                # the background rows tuck up under the line they belong to
+                under = small * row_h - (row_h * BACK_LIFT_EM if 0 < small < len(rows) else 0.0)
+                tops = [r * row_h if r < small else under + (r - small) * back_h
+                        for r in range(len(rows))]
+                text_h = under + (len(rows) - small) * back_h if len(rows) > small else small * row_h
                 roman = ""
                 if kind == "line" and i < len(self._roman) and self._roman[i]:
                     roman = str(self._roman[i])
                 h = text_h + (rfm.height() * 1.25 if roman else 0.0)
-                block = _Block(i, kind, line, words, rows, y, h, text_h,
+                block = _Block(i, kind, line, words, rows, tops, small, back, y, h, text_h,
                                max((r[-1][1] + r[-1][2] for r in rows), default=0.0), roman)
             blocks.append(block)
             y += block.h + gap
         self._blocks = blocks
         self._row_h = row_h
+        self._back_h = back_h
         # from the top of a row down to the line the letters sit on
         self._base_dy = fm.ascent() + (row_h - fm.height()) / 2.0
+        self._back_dy = bfm.ascent() + (back_h - bfm.height()) / 2.0
         self._content_h = y
+
+    def _back_font(self) -> QFont:
+        return self._font(BACK_SCALE, QFont.DemiBold)
+
+    def _row(self, block: _Block, r: int) -> tuple[float, float, float]:
+        """A row of a block: its top (from the block's), how tall it is,
+        and how far down the line its letters sit on is. A row of
+        background vocals is the smaller kind."""
+        top = block.tops[r] if r < len(block.tops) else r * self._row_h
+        if r >= block.small:
+            return top, self._back_h, self._back_dy
+        return top, self._row_h, self._base_dy
 
     def resizeEvent(self, ev) -> None:
         super().resizeEvent(ev)
@@ -583,7 +686,7 @@ class LyricStage(QWidget):
         shift = 0.0
         if (self._gap is not None and block.index >= int(self._gap[0])
                 and self._gap_note() < 0):
-            shift = self._dots_h() * _ease_in_out(self._gap_open(self._time(now)))
+            shift = self._dots_h() * _swing(self._gap_open(self._time(now)))
         return block.y + shift - self._scroll_of(block.index, now)
 
     def _glide(self) -> None:
@@ -618,12 +721,23 @@ class LyricStage(QWidget):
             return False
         return self._lit >= 0 or self._gap is not None or self._swell_live
 
+    def _dots_moving(self, now: float) -> bool:
+        """Whether one of a break's dots is swelling or settling, or the
+        room for them is opening or closing."""
+        if self._gap is None:
+            return False
+        t = self._time(now)
+        if any(self._dot_grow(t)):
+            return True
+        return self._gap_note() < 0 and 0.0 < self._gap_open(t) < 1.0
+
     def _frame_ms(self, now: float) -> int:
         """How long until the next frame. A word filling is fine at 60 a
-        second. A swell, a glide or a line change is slow, small movement,
+        second. A swell, a glide, a line change or a break's dot growing
+        is slow, small movement,
         which visibly steps at that pace on a 240 Hz screen, so those get
         a frame per screen refresh, up to MAX_FPS."""
-        fine = (self._swell_live or self._gliding(now)
+        fine = (self._swell_live or self._gliding(now) or self._dots_moving(now)
                 or any(now - t < max(SCALE_S, LIT_FADE_S) for _k, t in self._trans.values()))
         if not fine:
             return FRAME_MS
@@ -736,11 +850,15 @@ class LyricStage(QWidget):
             p.translate(ax, ay)
             p.scale(REST_SCALE, REST_SCALE)
             p.translate(-ax, -ay)
-        font = self._font()
-        p.setFont(font)
-        p.setPen(colour)
+        font, back_font = self._font(), self._back_font()
+        quiet = QColor(colour)
+        quiet.setAlphaF(colour.alphaF() * (BACK_REST if kind in ("coming", "past") else BACK_SUNG))
         for r, row in enumerate(block.rows):
-            base = m + r * self._row_h + self._base_dy
+            top, _rh, down = self._row(block, r)
+            base = m + top + down
+            behind = r >= block.small           # a row of background vocals
+            p.setFont(back_font if behind else font)
+            p.setPen(quiet if behind else colour)
             for wi, x, _ww in row:
                 # as shapes where the word has them: the same shapes a
                 # swelling word is drawn from, so a word going into or
@@ -785,6 +903,8 @@ class LyricStage(QWidget):
         the word's left, width, y from the line the letters sit on, the
         outline). None when it can't be drawn that way (an emoji has no
         outline), and then the word is drawn like any other."""
+        if wi in block.back:
+            return None             # background vocals are small type, drawn as text
         key = (block.index, wi)
         if key in self._glyph_cache:
             return self._glyph_cache[key]
@@ -884,7 +1004,7 @@ class LyricStage(QWidget):
         their own box."""
         m = float(self._margin())
         lean = float(_scale.px(2))
-        return [QRectF(m + x - lean, m + r * self._row_h, ww + 2 * lean, self._row_h)
+        return [QRectF(m + x - lean, m + self._row(block, r)[0], ww + 2 * lean, self._row_h)
                 for r, row in enumerate(block.rows) for wi, x, ww in row if wi in live]
 
     # ------------------------------------------------------------ paint
@@ -1021,8 +1141,12 @@ class LyricStage(QWidget):
         holds = self._holds(block)
         feather = 0.0 if stepped else self._row_h * FEATHER_EM
         spill = float(_scale.px(9))
+        whole = feather
         for r, row in enumerate(block.rows):
-            top = m + r * self._row_h
+            row_top, row_h, _down = self._row(block, r)
+            top = m + row_top
+            behind = r >= block.small           # background vocals: smaller type
+            feather = whole * row_h / self._row_h
             for wi, x, ww in row:
                 word = line.words[wi]
                 if t < word.start or (lit <= 0.0 and wi not in live):
@@ -1037,7 +1161,7 @@ class LyricStage(QWidget):
                 solid = max(0.0, min(ww, reach - feather))
                 glow_a = lit * (1.0 if t < word.end
                                 else max(0.0, 1.0 - (t - word.end) / GLOW_S))
-                if holds and span >= HELD_S and glow_a > 0.0:
+                if holds and not behind and span >= HELD_S and glow_a > 0.0:
                     # the wide glow comes up while the word is held. Its
                     # sides fade out: the pixmap holds every word's glow,
                     # and a straight cut would show as the edge of a box
@@ -1045,7 +1169,7 @@ class LyricStage(QWidget):
                     halo = self._pixmap(block, "halo")
                     strength = opacity * HALO_ALPHA * _ease_in_out(frac) * glow_a
                     x0, x1 = m + x - wide, m + x + min(ww, reach) + wide
-                    y0, hh = top - wide, self._row_h + 2 * wide
+                    y0, hh = top - wide, row_h + 2 * wide
                     step = wide / HALO_EDGE_STEPS
                     for k in range(HALO_EDGE_STEPS):
                         p.setOpacity(strength * (k + 0.5) / HALO_EDGE_STEPS)
@@ -1057,7 +1181,7 @@ class LyricStage(QWidget):
                     _blit(p, origin.x() + src.x(), origin.y() + src.y(), halo, src)
                 if glow_a > 0.0 and not stepped and wi not in live:
                     gw = min(ww, reach) + 2 * spill
-                    src = QRectF(m + x - spill, top - spill, gw, self._row_h + 2 * spill)
+                    src = QRectF(m + x - spill, top - spill, gw, row_h + 2 * spill)
                     p.setOpacity(opacity * GLOW_ALPHA * glow_a)
                     _blit(p, origin.x() + src.x(), origin.y() + src.y(), glow, src)
                 if wi in live:
@@ -1065,7 +1189,7 @@ class LyricStage(QWidget):
                                         reach, feather, opacity, lit, glow_a, base)
                     continue
                 if solid > 0.0:
-                    src = QRectF(m + x, top, solid, self._row_h)
+                    src = QRectF(m + x, top, solid, row_h)
                     p.setOpacity(opacity * lit)
                     _blit(p, origin.x() + src.x(), origin.y() + src.y(), sung, src)
                 if feather > 0.0 and frac < 1.0 + 1e-6 and reach > solid:
@@ -1075,7 +1199,7 @@ class LyricStage(QWidget):
                         x1 = min(ww, x0 + step)
                         if x1 <= x0 or x0 >= min(ww, reach):
                             break
-                        src = QRectF(m + x + x0, top, x1 - x0, self._row_h)
+                        src = QRectF(m + x + x0, top, x1 - x0, row_h)
                         p.setOpacity(opacity * lit * (1.0 - (k + 0.5) / FEATHER_STEPS))
                         _blit(p, origin.x() + src.x(), origin.y() + src.y(), sung, src)
 
@@ -1149,54 +1273,45 @@ class LyricStage(QWidget):
         p.setOpacity(0.7)
         p.setPen(colour)
         x = self.width() - self._pad() - fm.horizontalAdvance(text)
-        p.drawText(QPointF(x, y + self._row_h / 2.0 + fm.ascent() / 2.0 - fm.descent() / 2.0), text)
+        first = self._row(block, 0)[1] if block.rows else self._row_h
+        p.drawText(QPointF(x, y + first / 2.0 + fm.ascent() / 2.0 - fm.descent() / 2.0), text)
 
     def _dot_fills(self, t: float) -> tuple[float, float, float]:
-        """How filled each of the break's three dots is at ``t``: one
-        after another across the break, all letting go as it ends."""
+        """How lit each of the break's three dots is at ``t``: one after
+        another across the break, all letting go as it ends."""
         if self._gap is None:
             return 0.0, 0.0, 0.0
         a, b = float(self._gap[1]), float(self._gap[2])
-        q = max(0.0, min(1.0, (t - a) / max(1e-3, b - a)))
-        left = _smooth((b - t) / DOT_OUT_S)
-        return tuple(max(0.0, min(1.0, q * 3.0 - k)) * left for k in range(3))
+        left = _swing((b - t) / _dot_turn(a, b)[2])
+        return tuple(f * left for f in dot_fills(a, b, t))
 
-    def _dot_pop(self, t: float) -> float:
-        """How far through its end the break is, 0..1 over the last
-        DOT_OUT_S: when the third dot bursts."""
-        if self._gap is None:
-            return 0.0
-        out = 1.0 - max(0.0, min(1.0, (float(self._gap[2]) - t) / DOT_OUT_S))
-        return min(1.0, out / DOT_POP_SHARE)
+    def _dot_grow(self, t: float) -> tuple[float, float, float]:
+        """How swollen each of the break's dots is at ``t``. Not at all
+        with motion off: they only light up then."""
+        if self._gap is None or motion_module.intensity() == motion_module.Intensity.OFF:
+            return 0.0, 0.0, 0.0
+        return dot_grow(float(self._gap[1]), float(self._gap[2]), t)
 
     def _draw_dots(self, p: QPainter, y: float, t: float, fills, dim: float,
                    size: float = 1.0, *, soft: float = 0.0,
-                   pop: float = 0.0) -> None:
-        """Three dots centred on ``y``: ``dim`` opaque where unfilled, up
-        to solid and in the sung colour as each fills, and growing as it
-        does (DOT_GROW). ``soft`` blurs them (px), like a line that far
-        from the sung one. ``pop`` (0..1) is the break ending: the last
-        dot swells on past its size and fades out."""
+                   grow=(0.0, 0.0, 0.0)) -> None:
+        """Three dots centred on ``y``: ``dim`` opaque where unlit, up to
+        solid and in the sung colour as each lights. ``grow`` is how much
+        bigger than its size each one is right now (the break's count:
+        dot_grow). ``soft`` blurs them (px), like a line that far from
+        the sung one."""
         d = self._row_h * 0.26
         gap = d * 0.85
         pad = self._pad()
         left = pad + ((max(60.0, self.width() - 2 * pad) - (3 * d + 2 * gap)) / 2.0
                       if self._centered else 0.0)
-        moving = motion_module.intensity() != motion_module.Intensity.OFF
         p.save()
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setPen(Qt.NoPen)
         for k, fill in enumerate(fills):
             opacity = dim + (1.0 - dim) * fill
             colour = _mix(self._coming, self._sung, fill)
-            grow = DOT_GROW[k] * _smooth(fill) if moving else 0.0
-            r = d / 2.0 * size * (1.0 + grow)
-            if k == 2 and pop > 0.0 and moving:
-                # the burst: full size whatever the others are doing, on
-                # outward, and gone by the time the line starts
-                r = d / 2.0 * (1.0 + DOT_GROW[2] + DOT_POP * _smooth(pop))
-                opacity = (1.0 - pop) ** 1.5
-                colour = QColor(self._sung)
+            r = d / 2.0 * size * (1.0 + grow[k])
             if opacity <= 0.004 or r <= 0.05:
                 continue
             centre = QPointF(left + d / 2.0 + k * (d + gap), y)
@@ -1226,8 +1341,9 @@ class LyricStage(QWidget):
         like any line that far from the sung one."""
         mine = block.index == self._gap_note()
         fills = self._dot_fills(t) if mine else (0.0, 0.0, 0.0)
+        grow = self._dot_grow(t) if mine else (0.0, 0.0, 0.0)
         soft = BLUR_EM[min(level, len(BLUR_EM) - 1)] * self._row_h
-        self._draw_dots(p, y + block.h / 2.0, t, fills, opacity, soft=soft)
+        self._draw_dots(p, y + block.h / 2.0, t, fills, opacity, soft=soft, grow=grow)
 
     def _paint_dots(self, p: QPainter, now: float, t: float) -> None:
         """A break with no ♪ line of its own: three dots where the next
@@ -1235,12 +1351,12 @@ class LyricStage(QWidget):
         if self._gap is None or self._gap_note() >= 0:
             return
         nxt = int(self._gap[0])
-        open_ = _ease_in_out(self._gap_open(t))
+        open_ = _swing(self._gap_open(t))
         if open_ <= 0.01 or not (0 <= nxt < len(self._blocks)):
             return
         y = self._y_of(self._blocks[nxt], now) - self._dots_h() * 0.62
         self._draw_dots(p, y, t, self._dot_fills(t), 0.35 * open_, open_,
-                        pop=self._dot_pop(t))
+                        grow=self._dot_grow(t))
 
     # ------------------------------------------------------------ the mouse
 

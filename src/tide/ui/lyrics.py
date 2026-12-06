@@ -53,7 +53,7 @@ from .. import (
     lyrics_picks, lyrics_unison, qthreads, theming,
 )
 from . import legibility, motion as motion_module, scale as _scale
-from .karaoke_line import SweepLine
+from .karaoke_line import BACK_REST, BACK_SCALE, SweepLine
 from .headings import Heading, line_heading as _line_heading
 from .widgets import BracketButton
 
@@ -571,8 +571,8 @@ real_line_ends = lyric_breaks.real_line_ends
 def _paint_dots(p: QPainter, *, left: float, cy: float, d: float,
                 modern: bool, colors, scales=None) -> None:
     """The three dots of a break: round in modern, square in brutalist.
-    ``scales`` grows each round dot about its own centre (the build-up to
-    the line: lyric_stage.DOT_GROW)."""
+    ``scales`` grows each round dot about its own centre (the count up to
+    the line: lyric_stage.dot_grow)."""
     gap = d * 0.8
     p.setRenderHint(QPainter.Antialiasing, modern)
     p.setPen(Qt.NoPen)
@@ -584,6 +584,24 @@ def _paint_dots(p: QPainter, *, left: float, cy: float, d: float,
             p.drawEllipse(box.adjusted(-grow, -grow, grow, grow))
         else:
             p.drawRect(box)
+
+
+def _voices(words: list[str], runs: list[int]) -> tuple[str, str]:
+    """A line's own words, and its background vocals (the words in round
+    brackets, without them; a wide space between one bracketed run and
+    the next). The second is empty when it has none."""
+    if not any(runs):
+        return " ".join(words), ""
+    main = " ".join(w for w, run in zip(words, runs) if not run)
+    back: list[str] = []
+    last = 0
+    for word, run in zip(words, runs):
+        word = lyric_words.bare_back(word) if run else ""
+        if not word:
+            continue
+        back.append(("   " if last and run != last else " " if back else "") + word)
+        last = run
+    return main, "".join(back)
 
 
 def _dot_size(font_height: float) -> float:
@@ -748,6 +766,8 @@ class _GapMarker(QWidget):
     def set_look(self, *, lit: QColor, dim: QColor, modern: bool, pt: float, left: int) -> None:
         self._lit, self._dim, self._modern = QColor(lit), QColor(dim), bool(modern)
         self._pt, self._left = float(pt), int(left)
+        # round dots swell and settle; square cells only switch on
+        self._timer.setInterval(16 if self._modern else self.FRAME_MS)
         f = QFont(self.font())
         f.setPointSizeF(max(1.0, self._pt))
         self.setFont(f)
@@ -817,9 +837,22 @@ class _GapMarker(QWidget):
         elif not want and self._timer.isActive():
             self._timer.stop()
 
+    def _swell(self) -> tuple[float, float, float] | None:
+        """How much bigger each dot is right now (the list's count up to
+        the line: lyric_stage.dot_grow). None where dots do not grow:
+        brutalist, or motion off."""
+        if not self._modern or motion_module.intensity() == motion_module.Intensity.OFF:
+            return None
+        from .lyric_stage import dot_grow
+        start, end = self._span
+        return tuple(g * (1.0 - self._drain) for g in dot_grow(start, end, self.clock.now()))
+
     def _tick(self) -> None:
         p = self.progress()
         state = int(p * 3) if not self._modern else round(p * 90)
+        swell = self._swell()
+        if swell is not None:
+            state = (state, *(round(g * 60) for g in swell))
         if state != self._state:
             self._state = state
             self.update()
@@ -839,24 +872,20 @@ class _GapMarker(QWidget):
             return
         lit, dim = legibility.ink(self, self._lit), legibility.ink(self, self._dim)
         prog = self.progress()
+        if self._modern:
+            # lit one after another, each by the top of its swell, like
+            # the lyrics tab's list (lyric_stage)
+            from .lyric_stage import dot_fills
+            shares = dot_fills(*self._span, self.clock.now())
+        else:
+            shares = tuple(1.0 if prog * 3.0 - k >= 1.0 else 0.0 for k in range(3))
         colors = []
-        scales = None
-        if self._modern and (motion_module.intensity()
-                             != motion_module.Intensity.OFF):
-            scales = []
-        for k in range(3):
-            share = max(0.0, min(1.0, prog * 3.0 - k))
-            if not self._modern:
-                share = 1.0 if share >= 1.0 else 0.0
-            filled = share * (1.0 - self._drain)
-            c = _mix(dim, lit, filled)
+        for share in shares:
+            c = _mix(dim, lit, share * (1.0 - self._drain))
             c.setAlphaF(self._alpha)
             colors.append(c)
-            if scales is not None:
-                # a little, a little more, big: the same build-up the
-                # lyrics tab's list has (lyric_stage)
-                from .lyric_stage import DOT_GROW
-                scales.append(1.0 + DOT_GROW[k] * filled * filled * (3.0 - 2.0 * filled))
+        swell = self._swell()
+        scales = None if swell is None else [1.0 + g for g in swell]
         d = _dot_size(QFontMetrics(self.font()).height())
         left = (self.width() - _dots_width(d)) / 2.0 if self._centered else self._left
         p = QPainter(self)
@@ -957,6 +986,10 @@ class _LineLabel(legibility.InkLabel):
         self.setTextFormat(Qt.PlainText)
         self._dots: bool | None = None       # None = words; else modern?
         self._roman: str | None = None       # romanized line under the words
+        # background vocals: smaller and quieter under the words, or, for
+        # a line that is nothing else, in the words' place
+        self._back: str | None = None
+        self._back_only = False
 
     def set_centered(self, on: bool) -> None:
         # top: a romanized line takes the band under the words
@@ -969,6 +1002,51 @@ class _LineLabel(legibility.InkLabel):
             self.updateGeometry()
             self.update()
 
+    def set_back(self, text: str | None, only: bool = False) -> None:
+        """The line's background vocals (its words in round brackets,
+        without them). ``only``: the line has no other words."""
+        text = text or None
+        if (text, bool(only and text)) != (self._back, self._back_only):
+            self._back, self._back_only = text, bool(only and text)
+            self.updateGeometry()
+            self.update()
+
+    def _back_font(self) -> QFont:
+        f = QFont(self.font())
+        f.setPointSizeF(max(1.0, f.pointSizeF() * BACK_SCALE))
+        return f
+
+    def _text_indent(self) -> int:
+        indent = self.indent()
+        if indent < 0:
+            indent = self.fontMetrics().horizontalAdvance("x") // 2 if self.frameWidth() > 0 else 0
+        return indent
+
+    def _back_flags(self) -> int:
+        center = bool(self.alignment() & Qt.AlignHCenter)
+        return int(Qt.TextWordWrap | (Qt.AlignHCenter if center else Qt.AlignLeft))
+
+    def _back_h(self, w: int | None = None) -> int:
+        """How tall the background vocals are, wrapped to a label ``w``
+        wide (one row when the width isn't known yet)."""
+        if not self._back:
+            return 0
+        fm = QFontMetrics(self._back_font())
+        if w is None or w <= 0:
+            return fm.height() + 2
+        m = self.contentsMargins()
+        inner = max(1, w - m.left() - m.right() - 2 * self.frameWidth() - self._text_indent())
+        return fm.boundingRect(0, 0, inner, 100_000, self._back_flags(), self._back).height() + 2
+
+    def _with_back(self, own: int, w: int | None = None) -> int:
+        """A height of the words alone, with the background vocals added:
+        under the words, or in their place."""
+        if not self._back:
+            return own
+        if self._back_only:
+            return max(own, self._back_h(w) + (own - self.fontMetrics().height()))
+        return own + self._back_h(w)
+
     def _roman_font(self) -> QFont:
         f = QFont(self.font())
         f.setPointSizeF(max(1.0, f.pointSizeF() * 0.72))
@@ -979,16 +1057,16 @@ class _LineLabel(legibility.InkLabel):
         return QFontMetrics(self._roman_font()).height() + 2 if self._roman else 0
 
     def heightForWidth(self, w: int) -> int:
-        return super().heightForWidth(w) + self._roman_h()
+        return self._with_back(super().heightForWidth(w), w) + self._roman_h()
 
     def sizeHint(self):
         sh = super().sizeHint()
-        sh.setHeight(sh.height() + self._roman_h())
+        sh.setHeight(self._with_back(sh.height()) + self._roman_h())
         return sh
 
     def minimumSizeHint(self):
         sh = super().minimumSizeHint()
-        sh.setHeight(sh.height() + self._roman_h())
+        sh.setHeight(self._with_back(sh.height()) + self._roman_h())
         return sh
 
     def set_dots(self, modern: bool) -> None:
@@ -1001,6 +1079,8 @@ class _LineLabel(legibility.InkLabel):
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)            # the ink check, and the words
+        if self._back:
+            self._paint_back()
         if self._roman:
             self._paint_roman()
         if self._dots is None:
@@ -1017,6 +1097,25 @@ class _LineLabel(legibility.InkLabel):
         p = QPainter(self)
         _paint_dots(p, left=left, cy=r.center().y() + 0.5, d=d,
                     modern=self._dots, colors=(color, color, color))
+        p.end()
+
+    def _paint_back(self) -> None:
+        r = self.contentsRect()
+        indent = self._text_indent()
+        below = self._roman_h()
+        if self._back_only:
+            band = r.adjusted(indent, 0, 0, -below)
+            flags = self._back_flags() | int(Qt.AlignVCenter)
+        else:
+            h = self._back_h(self.width())
+            band = r.adjusted(indent, r.height() - below - h, 0, -below)
+            flags = self._back_flags() | int(Qt.AlignTop)
+        color = QColor(self.palette().color(self.foregroundRole()))
+        color.setAlphaF(color.alphaF() * BACK_REST)
+        p = QPainter(self)
+        p.setFont(self._back_font())
+        p.setPen(color)
+        p.drawText(band, flags, self._back)
         p.end()
 
     def _paint_roman(self) -> None:
@@ -1060,6 +1159,7 @@ class _KaraokeWidget(QWidget):
         super().__init__(parent)
         self._sheet: list = []
         self._starts: list[float] = []
+        self._runs: list[list[int]] = []     # which words are background vocals, per line
         # Effective, not base: built mid-song (mini panel, fullscreen)
         # the accent must be the adaptive one already in force.
         self._theme = theming.manager().current_effective()
@@ -1097,6 +1197,9 @@ class _KaraokeWidget(QWidget):
     def set_sheet(self, sheet: list) -> None:
         self._sheet = list(sheet)
         self._starts = [l.start for l in self._sheet]
+        self._runs = lyric_words.sheet_back_vocals(
+            [[w.text for w in l.words] if l.words else lyric_words.split_words(l.text)
+             for l in self._sheet])
         self._active_idx = -2
         self.set_position(self._current_secs)
 
@@ -1151,7 +1254,8 @@ class _KaraokeWidget(QWidget):
             next_text = self._sheet[0].text
         self.prev_label.setText(prev_text or " ")
         self.next_label.setText(next_text or " ")
-        self.current_line.set_line(self._sheet[idx] if 0 <= idx < n else None)
+        self.current_line.set_line(self._sheet[idx] if 0 <= idx < n else None,
+                                   self._runs[idx] if 0 <= idx < n else None)
 
 
 class LyricsView(QWidget):
@@ -1222,6 +1326,7 @@ class LyricsView(QWidget):
         # and the next line with words (index i + 1; [0] is for the intro).
         self._ends: list = []
         self._blank: list[bool] = []
+        self._back_runs: list[list[int]] = []    # which words are background vocals, per line
         self._note: list[bool] = []
         # NetEase's romanized line for each line (None where there's none),
         # and the song they're for.
@@ -1940,9 +2045,15 @@ class LyricsView(QWidget):
         self._note = [_is_note(text) for _t, text in lines]
         self._ends = [None] * len(lines)       # _show_sheet knows better
         self._next_sung = lyric_breaks.next_sung(self._blank)
+        # background vocals (words in round brackets) go under their line
+        tokens = [[] if (self._blank[i] or self._note[i]) else text.split()
+                  for i, (_t, text) in enumerate(lines)]
+        self._back_runs = lyric_words.sheet_back_vocals(tokens)
         for i, (_t, text) in enumerate(lines):
-            lbl = _LineLabel(text or " ", self._timed_host)
+            main, back = _voices(tokens[i], self._back_runs[i])
+            lbl = _LineLabel(((main or " ") if back else text) or " ", self._timed_host)
             lbl.set_centered(self._centered)
+            lbl.set_back(back, only=not main)
             if self._note[i]:
                 lbl.set_dots(self._modern())
             lbl._index = i
@@ -1994,8 +2105,9 @@ class LyricsView(QWidget):
               and not shows_roman
               and idx < len(self._line_widgets)
               and line.text == self._timed_lines[idx][1] and bool(line.text.strip()))
+        runs = self._back_runs[idx] if 0 <= idx < len(self._back_runs) else None
         if self._sweep_at == idx and ok:
-            self._list_sweep.set_line(line)
+            self._list_sweep.set_line(line, runs)
             return
         self._unplace_sweep()
         if not ok:
@@ -2009,7 +2121,7 @@ class LyricsView(QWidget):
             indent = lbl.fontMetrics().horizontalAdvance("x") // 2 if lbl.frameWidth() > 0 else 0
         left = lbl.contentsRect().left() + indent
         self._list_sweep.setContentsMargins(left, 4, left if self._centered else 0, 4)
-        self._list_sweep.set_line(line)
+        self._list_sweep.set_line(line, runs)
         self._timed_layout.insertWidget(self._timed_layout.indexOf(lbl), self._list_sweep)
         self._line_widgets[idx].hide()
         self._list_sweep.show()

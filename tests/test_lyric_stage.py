@@ -169,6 +169,64 @@ class StageTest(_Base):
         self.assertTrue(self.stage._timer.isActive())
 
 
+class BackVocalsTest(_Base):
+    """Words in round brackets are background vocals: small rows of
+    their own under the line, which reads whole without them."""
+
+    TEXTS = ["a plain line to start", "I've been waiting (waiting) for you", "(Ooh, ooh)"]
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.stage = LyricStage()
+        self.stage.resize(640, 480)
+        self.stage.set_look(sung=SUNG, coming=COMING, past=PAST, pt=18.0)
+        self.stage.show()
+        self.addCleanup(self.stage.close)
+        self.stage.set_sheet([_line(10.0 + 5.0 * i, t) for i, t in enumerate(self.TEXTS)])
+        QTest.qWait(20)
+
+    def test_the_line_reads_whole_and_its_background_sits_under_it(self) -> None:
+        plain, block, _whole = self.stage._blocks
+        self.assertEqual(block.back, frozenset({3}))
+        self.assertEqual([wi for wi, _x, _w in block.rows[0]], [0, 1, 2, 4, 5])
+        self.assertEqual([wi for wi, _x, _w in block.rows[1]], [3])
+        self.assertEqual(block.words[3], "waiting", "the brackets come off")
+        self.assertEqual(block.small, 1)
+        # a smaller row, below the line's own, and the block is taller for it
+        top, height, _down = self.stage._row(block, 1)
+        self.assertGreater(top, self.stage._row(block, 0)[0])
+        self.assertLess(height, self.stage._row(block, 0)[1])
+        self.assertGreater(block.h, plain.h)
+        self.assertLess(block.rows[1][0][2], block.rows[0][2][2], "the same word, in smaller type")
+
+    def test_a_line_all_in_brackets_is_a_small_line(self) -> None:
+        plain, _block, whole = self.stage._blocks
+        self.assertEqual(whole.small, 0)
+        self.assertEqual(whole.words, ["Ooh,", "ooh"])
+        self.assertLess(whole.h, plain.h)
+
+    def test_background_words_light_at_their_own_time(self) -> None:
+        import time
+        block = self.stage._blocks[1]
+        self.stage.set_state(1, 1, None)
+        pad = self.stage._pad()
+
+        def lit(row: int, word: int, at: float) -> bool:
+            self.stage.set_position(at)
+            self.stage.set_position(at)
+            img = self.stage.grab().toImage()
+            y = self.stage._y_of(block, time.monotonic())
+            top, height, _down = self.stage._row(block, row)
+            _wi, x, ww = block.rows[row][word]
+            return any(_reddish(img.pixelColor(int(pad + x + dx), int(y + top + dy)))
+                       for dx in range(1, int(ww)) for dy in range(2, int(height) - 1))
+        # words are half a second each from 15.0: "waiting" (in brackets) is 16.5 to 17.0
+        self.assertFalse(lit(1, 0, 16.2), "the background word, before it is sung")
+        self.assertTrue(lit(0, 2, 16.2), "the line's own third word, sung by then")
+        self.assertTrue(lit(1, 0, 17.4))
+        self.assertTrue(lit(0, 3, 17.4), "and the line goes on after it")
+
+
 class GlideTest(_Base):
     MOTION = "full"
 

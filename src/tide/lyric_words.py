@@ -70,6 +70,62 @@ def split_words(text: str) -> list[str]:
     return text.split()
 
 
+# Background vocals are written in round brackets: "hold me (hold me)".
+_BACK_OPEN, _BACK_CLOSE = "(（", ")）"
+_BACK_BRACKETS = {ord(ch): None for ch in _BACK_OPEN + _BACK_CLOSE}
+_QUOTES = "\"'“”‘’«»¿¡"
+
+
+def back_vocals(words: list[str], inside: bool = False) -> tuple[list[int], bool]:
+    """Which of a line's words are background vocals, the ones in round
+    brackets: a number per word, 0 for the lead and 1, 2, .. for each
+    bracketed run in turn. A run starts at a word that begins with a
+    bracket; one in the middle of a word ("walk(in')") starts nothing.
+    ``inside`` says the line begins within a run the line before left
+    open. Also returns whether this line ends within one."""
+    out: list[int] = []
+    run = 0
+    for word in words:
+        head = word.lstrip(_QUOTES)
+        if not inside and head[:1] and head[0] in _BACK_OPEN:
+            inside = True
+            run += 1
+        elif inside and run == 0:
+            run = 1                       # still in the run carried in
+        out.append(run if inside else 0)
+        if inside:
+            # the last bracket in the word says how the word leaves the run
+            for ch in word:
+                if ch in _BACK_CLOSE:
+                    inside = False
+                elif ch in _BACK_OPEN:
+                    inside = True
+    return out, inside
+
+
+def sheet_back_vocals(lines: list[list[str]]) -> list[list[int]]:
+    """:func:`back_vocals` for every line of a sheet. A run left open
+    carries into the next line only when that line closes it before
+    opening another ("(I can't get no" / "satisfaction)"); a bracket that
+    is simply never closed stops at the end of its own line."""
+    out: list[list[int]] = []
+    inside = False
+    for words in lines:
+        if inside:
+            text = " ".join(words)
+            closes = [text.find(ch) for ch in _BACK_CLOSE if ch in text]
+            opens = [text.find(ch) for ch in _BACK_OPEN if ch in text]
+            inside = bool(closes) and (not opens or min(closes) < min(opens))
+        runs, inside = back_vocals(words, inside)
+        out.append(runs)
+    return out
+
+
+def bare_back(word: str) -> str:
+    """A background word without its brackets."""
+    return word.translate(_BACK_BRACKETS)
+
+
 def norm(text: str) -> str:
     """Comparison form: lowercase letters/digits only, accents folded."""
     folded = unicodedata.normalize("NFKD", text or "")
