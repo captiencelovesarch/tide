@@ -207,9 +207,11 @@ def _upscale_art_url(url: str, px: int = 544) -> str:
 
 
 def _thumb(items: list[dict] | None) -> str:
-    if not items:
-        return ""
-    return _upscale_art_url(items[-1].get("url", ""))
+    # the last (largest) thumbnail that is really there
+    for item in reversed(items or []):
+        if isinstance(item, dict) and item.get("url"):
+            return _upscale_art_url(item["url"])
+    return ""
 
 
 def _parse_hms(s: str) -> int:
@@ -568,9 +570,24 @@ class YTMusicSource(MusicSource):
             return []
         out: list[Shelf] = []
         for shelf in raw:
+            if not isinstance(shelf, dict):
+                continue
+            contents = shelf.get("contents")
+            # a description shelf carries a string, not cards
+            if not isinstance(contents, list):
+                continue
             items: list[ShelfItem] = []
-            for c in shelf.get("contents", []) or []:
-                item = self._shelf_item_from_raw(c)
+            for c in contents:
+                # a card ytmusicapi has no parser for comes back as None
+                # (new card types turn up on the home page now and then);
+                # one of those, or one shaped oddly, costs that card only,
+                # never the whole page
+                if not isinstance(c, dict):
+                    continue
+                try:
+                    item = self._shelf_item_from_raw(c)
+                except Exception:
+                    continue
                 if item:
                     items.append(item)
             if items:
@@ -588,13 +605,14 @@ class YTMusicSource(MusicSource):
                 kind="video" if c.get("videoType") == "MUSIC_VIDEO_TYPE_OMV" else "song",
                 title=title, subtitle=tr.artists, thumbnail=thumb, track=tr,
             )
-        if c.get("browseId", "").startswith("MPREb") or c.get("type") == "Album":
+        browse_id = c.get("browseId") or ""
+        if browse_id.startswith("MPREb") or c.get("type") == "Album":
             return ShelfItem(
                 kind="album", title=title,
                 subtitle=_join_artists(c.get("artists")),
                 thumbnail=thumb,
                 album=AlbumEntry(
-                    browse_id=c.get("browseId", ""),
+                    browse_id=browse_id,
                     title=title,
                     artists=_join_artists(c.get("artists")),
                     year=str(c.get("year") or ""),
@@ -602,11 +620,11 @@ class YTMusicSource(MusicSource):
                     playlist_id=c.get("playlistId", "") or "",
                 ),
             )
-        if c.get("browseId", "").startswith("UC") and c.get("type") != "playlist":
+        if browse_id.startswith("UC") and c.get("type") != "playlist":
             return ShelfItem(
                 kind="artist", title=title, subtitle="artist", thumbnail=thumb,
                 artist=ArtistEntry(
-                    channel_id=c.get("browseId", ""),
+                    channel_id=browse_id,
                     name=title, thumbnail=thumb,
                 ),
             )
