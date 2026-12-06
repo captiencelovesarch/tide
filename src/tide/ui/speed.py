@@ -41,7 +41,7 @@ from ..speed_law import (  # noqa: F401  (re-exports)
 from ..speed_law import clamp as _clamp  # noqa: F401  (re-export)
 
 
-_TIP_NORMAL = "playback speed — right-click to reset to 1.0×"
+_TIP_NORMAL = "playback speed. right-click to reset to 1.0×"
 _TIP_UNSUPPORTED = "speed n/a on this source"
 
 

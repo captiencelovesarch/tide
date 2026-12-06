@@ -72,7 +72,7 @@ class Scene:
 
 OFF = "off"
 SCENES: tuple[Scene, ...] = (
-    Scene("wake", "the sound as a line of light", feedback=True, wave=True),
+    Scene("wake", "a glowing waveform that leaves a trail", feedback=True, wave=True),
     Scene("pillars", "bars with falling caps"),
     Scene("ink", "the cover's colours in water"),
     Scene("rush", "a tunnel that surges on the beat"),

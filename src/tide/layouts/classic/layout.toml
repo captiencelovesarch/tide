@@ -1,7 +1,7 @@
 [meta]
 name        = "classic"
 slug        = "classic"
-description = "the default — nav rail left, full strip at bottom"
+description = "the default: nav rail on the left, full strip at the bottom"
 mode        = "classic"
 window_default = [1100, 720]
 

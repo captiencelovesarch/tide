@@ -1,8 +1,8 @@
 # Changelog
 
-All notable changes to **tide** land here. Format roughly follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are [semver-ish](https://semver.org/) with a 4-segment patch when a release ships polish on top of an already-tagged feature drop.
+what changed in each tide release, newest first. the format loosely follows [keep a changelog](https://keepachangelog.com/en/1.1.0/), and versions are roughly [semver](https://semver.org/), with a fourth number for a polish release on top of a tagged one.
 
-The canonical source of truth for the diff lives in the [GitHub Releases](https://github.com/captiencelovesarch/tide/releases) — this file is for browsing history at a glance.
+downloads are on the [github releases](https://github.com/captiencelovesarch/tide/releases) page.
 
 ## [3.2.1] — 2026-11-17 — the selection follows the cover
 

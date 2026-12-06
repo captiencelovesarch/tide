@@ -18,7 +18,7 @@ deps are in `pyproject.toml`. on arch, installing the `tide` package pulls them 
 QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/
 ```
 
-keep it offscreen, or test windows will steal focus while you work. there's no CI, so your local run is the only run.
+keep it offscreen, or test windows will steal focus while you work. CI builds the packages but doesn't run these tests, so run them yourself.
 
 then open tide and try the change in **both** brutalist and modern. they take different paths through motion, controls and the backdrop, so a change that works in one can break in the other.
 

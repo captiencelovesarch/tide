@@ -35,7 +35,7 @@ a plugin is python that runs inside tide with your permissions. it can do anythi
 
 - tide crashing after you hand-edit `settings.toml` into something broken
 - a plugin you installed or wrote doing something bad after you turned it on
-- **tide reading your browser's cookies.** that's how youtube music sign-in works. google blocks outside logins, so tide imports the session from your own browser, and only after your keyring says yes. tide has no embedded browser.
+- **tide reading your browser's cookies** when you sign in by importing from a browser. tide only does it after your keyring says yes. the other way to sign in is the sign-in window, which is google's own page in your system's web view.
 
 ## what tide keeps, and where
 

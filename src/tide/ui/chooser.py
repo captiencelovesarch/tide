@@ -70,15 +70,15 @@ DEMO_FRACTION = 0.28
 TRAITS: dict[str, tuple[str, ...]] = {
     "brutalist": (
         "monospace type, hard edges, no gradients",
-        "nothing moves. ever.",
+        "no animation",
         "[bracket] buttons and block meters",
-        "album art still shows — art is content, not chrome",
+        "album art still shows",
     ),
     "modern": (
         "color pulled live from the album art",
         "springy controls with magnetic detents",
-        "backdrops that breathe with the track",
-        "soft corners and room to breathe",
+        "a backdrop that moves with the music",
+        "soft corners and more space",
     ),
 }
 
@@ -835,8 +835,8 @@ class ChooserDialog(QDialog):
         title.setObjectName("chooserTitle")
         title.setAlignment(Qt.AlignCenter)
 
-        sub = theming.say(QLabel(), "same library, same songs — two completely "
-                          "different players.")
+        sub = theming.say(QLabel(), "your library is the same in both. only "
+                          "the look changes.")
         sub.setObjectName("chooserSub")
         sub.setAlignment(Qt.AlignCenter)
         sub.setWordWrap(True)

@@ -60,7 +60,7 @@ _WIN_DEVICES_FRESH_S = 20.0
 
 # the picker's one disabled row when there's nothing to pick
 NO_SOURCES_TEXT = ("(no output devices found)" if _WINDOWS
-                   else "(no monitor sources found — check pactl)")
+                   else "(no monitor sources found. check pactl)")
 
 
 SAMPLE_RATE = 44_100
@@ -1194,12 +1194,12 @@ class AudioVisualizerFeed(QObject):
         if self._running:
             return True
         if _capture_tool_missing():
-            self.error.emit("parec not found — install libpulse")
+            self.error.emit("parec not found. install libpulse")
             return False
         self._explicit_source = source or None
         monitor, stream_idx = self._resolve_target()
         if monitor is None and stream_idx is None:
-            self.error.emit("couldn't resolve a sink monitor — check pactl info")
+            self.error.emit("couldn't find a sink monitor. check pactl info")
             return False
 
         try:
@@ -1528,7 +1528,7 @@ class AudioVisualizerFeed(QObject):
             if respawns > 3:
                 self._running = False
                 self.error.emit(_trouble(
-                    "audio capture stopped — parec keeps exiting",
+                    "audio capture stopped. parec keeps exiting",
                     "stopped listening to what's playing"))
                 return
             if self._stop.wait(0.5):

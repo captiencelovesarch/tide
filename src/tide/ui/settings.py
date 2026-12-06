@@ -752,8 +752,7 @@ class SettingsPage(QWidget):
             marker = theming.say(QLabel(), "·per personality·")
             marker.setProperty("class", "dim")
             theming.say(marker,
-                        "flips with the personality preset — each side "
-                        "remembers its own value", setter="setToolTip")
+                        "each personality keeps its own value", setter="setToolTip")
             self._preset_markers[desc.key] = marker
         if not extras and marker is None:
             return widget
@@ -921,8 +920,8 @@ class SettingsPage(QWidget):
             self.session_blurb = _dim(theming.say(
                 QLabel(),
                 "pulls fresh cookies from whichever browser is still signed "
-                "in to youtube music. use it when tide wakes up with "
-                "anonymous results because the saved session expired."
+                "in to youtube music. use it when tide shows signed-out "
+                "results because the saved session expired."
                 f"{key_line}"
             ))
             self.sign_out_btn = theming.say(QPushButton(),
@@ -949,8 +948,8 @@ class SettingsPage(QWidget):
         tools_heading = Heading("power tools", 34)
         tools_blurb = _dim(theming.say(
             QLabel(),
-            "the deep-cut editors. everything they change is previewable, "
-            "revertable and saved per-field — no config files, ever."
+            "the strip builder, and any editors your plugins add. they "
+            "preview as you go, no config files needed."
         ))
         self.strip_builder_btn = theming.say(QPushButton(), "strip builder  →")
         theming.say(self.strip_builder_btn,
@@ -977,8 +976,8 @@ class SettingsPage(QWidget):
         shortcuts_heading = Heading("shortcuts", 34)
         shortcuts_blurb = _dim(theming.say(
             QLabel(),
-            "every keyboard shortcut is rebindable. the keymap is global "
-            "— muscle memory doesn't flip with the personality."
+            "every keyboard shortcut can be rebound. both personalities "
+            "use the same keys."
         ))
         sc_col = QVBoxLayout()
         sc_col.setSpacing(6)
@@ -1019,9 +1018,9 @@ class SettingsPage(QWidget):
         heading = Heading("personality", 34)
         blurb = _dim(theming.say(
             QLabel(),
-            "tide is two players sharing one library. each side remembers "
-            "its own theme, layout, glyphs and tweaks — flipping back "
-            "brings yours back exactly as you left them."
+            "tide is two players sharing one library. each side keeps "
+            "its own theme, layout, glyphs and tweaks, so switching "
+            "back finds them as you left them."
         ))
         self.personality_picker = QComboBox()
         _narrow_combo(self.personality_picker)
@@ -1033,8 +1032,8 @@ class SettingsPage(QWidget):
         self._sync_personality_picker()
         self.chooser_btn = theming.say(QPushButton(), "choose your tide  →")
         theming.say(self.chooser_btn,
-                    "reopen the full-screen chooser — a live preview of "
-                    "both, side by side.", setter="setToolTip")
+                    "opens the full-screen chooser, both looks side by "
+                    "side.", setter="setToolTip")
         self.chooser_btn.clicked.connect(self._on_open_chooser)
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -1209,7 +1208,7 @@ class SettingsPage(QWidget):
         from .. import __version__
         title = theming.say(QLabel(), "tide  v{}", __version__)
         title.setStyleSheet("font-weight: 600;")
-        tagline = theming.say(QLabel(), "one music player, two personalities.")
+        tagline = theming.say(QLabel(), "a youtube music client.")
         tagline.setProperty("class", "dim")
         credits = theming.say(
             QLabel(),

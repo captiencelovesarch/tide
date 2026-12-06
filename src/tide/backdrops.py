@@ -28,18 +28,18 @@ SLUGS: tuple[str, ...] = (
 
 # Picker labels, verbatim from the shipped settings dialog.
 LABELS: dict[str, str] = {
-    "field": "living fields · layered ambience",
+    "field": "living fields · a soft gradient in the cover's colours",
     "band": "diagonal band · classic sweep",
     "vbeam": "bass arch · hazy hill swells on bass",
     "horizon": "sunset horizon · sun low over water",
     "lightning": "lightning · strikes on the beat",
     "ripples": "ripples · every kick drops a ring on the water",
     "stage": "stage lights · beams sweep through the haze",
-    "rimlight": "rim light · edges hold the light",
+    "rimlight": "rim light · light along the window's edges",
     "halo": "halo · the cover's colour glows around the window",
     "liquid": "liquid cover · the album art, melted",
     "contours": "contours · topo lines that shift with the bass",
-    "vinyl": "vinyl · the grooves catch the light",
+    "vinyl": "vinyl · a huge record, the cover as its label",
 }
 
 # Styles that shipped once and were cut, mapped to the nearest one still

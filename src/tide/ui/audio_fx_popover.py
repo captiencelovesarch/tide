@@ -80,7 +80,7 @@ class AudioFxButton(BracketButton):
         self._popover: AudioFxPopover | None = None
         self._popover_face_built: str = ""
         self.clicked.connect(self._open_popover)
-        theming.say(self, "audio fx — right-click to toggle the rack on/off",
+        theming.say(self, "audio fx. right-click to turn the rack on or off",
                     setter="setToolTip")
         self._refresh_label()
 

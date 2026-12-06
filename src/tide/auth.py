@@ -75,7 +75,7 @@ def save_browser_auth(
     the user's own browser, or pasted from it, is shared: leave it False.
     """
     if REQUIRED_COOKIE not in cookies:
-        raise ValueError(f"missing required cookie {REQUIRED_COOKIE} — user not fully signed in")
+        raise ValueError(f"missing the {REQUIRED_COOKIE} cookie, so this isn't a full sign-in")
 
     cookie_header = "; ".join(f"{k}={v}" for k, v in cookies.items())
     headers = {

@@ -407,8 +407,8 @@ REGISTRY: tuple[OptionDesc, ...] = (
         # app — the dialog rebuilds the theme rows on the spot via
         # _CHANGE_HOOKS → refresh_theme_choices.
         tooltip="the list above shows the themes built for the "
-                "personality you're wearing. tick this to see all of "
-                "them — picking one from the other side takes you to "
+                "personality you're on. tick this to see all of "
+                "them. picking one from the other side takes you to "
                 "that tide, with everything it remembers.",
     ),
     # ---- appearance · typography ----
@@ -431,8 +431,8 @@ REGISTRY: tuple[OptionDesc, ...] = (
         tab="appearance", section="typography",
         choices="case_choices", per_preset=True,
         live="apply_theme_bundle_setting", preview=True,
-        tooltip="beats the theme's typography.case everywhere chrome text "
-                "routes through styled_case (nav, buttons, toasts, …).",
+        tooltip="overrides the theme's text case for tide's own words: "
+                "the nav, buttons, toasts and so on.",
     ),
     OptionDesc(
         key="font_roles", label="type roles", kind="custom",
@@ -446,8 +446,8 @@ REGISTRY: tuple[OptionDesc, ...] = (
         key="ui_scale", label="ui scale", kind="choice",
         tab="appearance", section="typography",
         choices="scale_choices", live="apply_ui_scale_setting",
-        tooltip="multiplies the theme's type size, which cascades to "
-                "every widget. applied before the theme restyle.",
+        tooltip="scales the theme's text size, and everything sized "
+                "from it.",
     ),
     OptionDesc(
         key="lyrics_size", label="lyrics size", kind="choice",
@@ -548,8 +548,7 @@ REGISTRY: tuple[OptionDesc, ...] = (
         tab="appearance", section="chrome",
         choices="corner_choices", per_preset=True,
         live="apply_corner_setting",
-        tooltip="a sticky @radius override on the theming manager — every "
-                "widget that reads @radius matches the chosen softness.",
+        tooltip="how round the corners are, everywhere in tide.",
     ),
     OptionDesc(
         key="nav_icon_set", label="nav icons", kind="choice",
@@ -607,8 +606,7 @@ REGISTRY: tuple[OptionDesc, ...] = (
     ),
     OptionDesc(
         key="csd_titlebar",
-        label="tide titlebar (themed window chrome — matches the active "
-              "theme)",
+        label="tide titlebar (matches the theme)",
         kind="bool", tab="appearance", section="chrome",
         live="apply_csd_setting",
         tooltip="off = the compositor's native decoration.",
@@ -628,7 +626,7 @@ REGISTRY: tuple[OptionDesc, ...] = (
         key="loading_indicator_style", label="loading bar", kind="choice",
         tab="appearance", section="chrome",
         choices="loading_choices", live="apply_loading_setting",
-        tooltip="the status-bar loading indicator's rendering.",
+        tooltip="how the loading bar at the bottom looks.",
     ),
     OptionDesc(
         key="home_layout", label="home layout", kind="choice",
@@ -651,8 +649,7 @@ REGISTRY: tuple[OptionDesc, ...] = (
         label="tint central area with album-derived gradient",
         kind="bool", tab="appearance", section="backdrop",
         per_preset=True, live="apply_adaptive_setting",
-        tooltip="independent of the accent shift — either can be on "
-                "without the other.",
+        tooltip="works with or without the accent shift.",
     ),
     OptionDesc(
         key="adaptive_background_style", label="style", kind="choice",
@@ -821,7 +818,7 @@ REGISTRY: tuple[OptionDesc, ...] = (
         tab="playback", section="instant play",
         choices=((0, "off"), (2, "top 2"), (3, "top 3"), (5, "top 5")),
         tooltip="how many top search hits to resolve in the background. "
-                "read per-search — no restart needed.",
+                "takes effect on the next search.",
     ),
     # ---- playback · radio ----
     OptionDesc(
@@ -841,9 +838,9 @@ REGISTRY: tuple[OptionDesc, ...] = (
         key="preserve_pitch", label="preserve pitch when changing speed",
         kind="bool", tab="playback", section="speed",
         live="apply_pitch_setting",
-        tooltip="mpv's scaletempo keeps pitch steady as speed changes. "
-                "default off — the tide aesthetic is the slowed / "
-                "sped-with-pitch one.",
+        tooltip="mpv's scaletempo keeps the pitch as speed changes. "
+                "off by default, so a slowed song drops in pitch "
+                "like a record.",
     ),
     # ---- playback · pause ----
     OptionDesc(
@@ -860,9 +857,8 @@ REGISTRY: tuple[OptionDesc, ...] = (
         kind="bool", tab="integrations", section="play reporting",
         tooltip="on: tide sends the same play event the yt music web "
                 "player sends, to your own account and nowhere else, so "
-                "your recommendations learn from tide plays. read at "
-                "play time — no push needed. (the accept path must still "
-                "stamp report_plays_answered when this is touched.)",
+                "your recommendations learn from tide plays. off: tide "
+                "reports nothing.",
     ),
 
     # ---- integrations · discord presence ----
@@ -985,8 +981,7 @@ REGISTRY: tuple[OptionDesc, ...] = (
     OptionDesc(
         key="mini_mode_default", label="start in mini player",
         kind="bool", tab="windows", section="mini player",
-        tooltip="startup-only — the next launch opens straight into the "
-                "mini.",
+        tooltip="the next launch opens straight into the mini.",
     ),
     OptionDesc(
         key="mini_backdrop_style", label="backdrop", kind="choice",
@@ -1014,17 +1009,17 @@ REGISTRY: tuple[OptionDesc, ...] = (
         live="apply_mini_setting",
     ),
     OptionDesc(
-        key="mini_pulse", label="backdrop breathes with the bass",
+        key="mini_pulse", label="backdrop swells with the bass",
         kind="bool", tab="windows", section="mini player",
         per_preset=True, live="apply_mini_setting",
     ),
     OptionDesc(
         key="mini_pulse_resize",
-        label="window breathes too · resizes on bass",
+        label="window swells too · resizes on bass",
         kind="bool", tab="windows", section="mini player",
         live="apply_mini_setting",
-        tooltip="the card physically swells from its center on bass — "
-                "rides the pulse envelope, so it needs the pulse on.",
+        tooltip="the window grows from its center on the bass. it "
+                "follows the pulse, so the pulse has to be on.",
     ),
     OptionDesc(
         key="mini_show_visualizer", label="visualizer instead of album art",
@@ -1049,8 +1044,8 @@ REGISTRY: tuple[OptionDesc, ...] = (
         key="fullscreen_pulse", label="backdrop swells with the bass",
         kind="bool", tab="windows", section="fullscreen",
         per_preset=True, live="apply_fullscreen_setting",
-        tooltip="shares the mini's capture consumer; only runs while the "
-                "window is up.",
+        tooltip="uses the same audio capture as the mini, and only "
+                "while fullscreen is open.",
     ),
     OptionDesc(
         key="fullscreen_visualizer", label="visualizer", kind="choice",

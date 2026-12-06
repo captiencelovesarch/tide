@@ -45,7 +45,7 @@ BUILTINS: dict[str, PresetDef] = {
     "brutalist": PresetDef(
         id="brutalist",
         label="brutalist",
-        blurb="a music player. nothing else.",
+        blurb="monospace, hard edges, no motion.",
         theme="brutalist-mono",
         layout="classic",
         motion="off",
@@ -67,7 +67,7 @@ BUILTINS: dict[str, PresetDef] = {
     "modern": PresetDef(
         id="modern",
         label="modern",
-        blurb="the same songs, alive.",
+        blurb="springy motion and colour from the cover.",
         theme="adaptive",
         layout="classic",
         motion="full",

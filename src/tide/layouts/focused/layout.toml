@@ -1,7 +1,7 @@
 [meta]
 name        = "focused"
 slug        = "focused"
-description = "i'm listening, not browsing — big art, soft controls"
+description = "big art, soft controls, less to browse"
 mode        = "stage"
 window_default = [1000, 720]
 

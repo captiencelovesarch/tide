@@ -10,10 +10,10 @@
     <name>captience</name>
   </developer>
   <description>
-    <p>tide is a music player for linux that pulls from youtube music, subsonic and navidrome, soundcloud, bandcamp, mixcloud and your local files, and lets you mix all of them in one queue. a youtube search result, a bandcamp deep cut and a local flac sit in the same queue and each one plays through the right backend. native Qt on top of mpv.</p>
-    <p>it is two players. brutalist is a music player and nothing else: monospace type, hard edges, bracket buttons, nothing animates. modern is the same songs, alive: springy sliders, soft corners, icons, and a backdrop that takes its color from the album cover and moves with the bass. same library and same queue underneath, and each side remembers its own customizations.</p>
-    <p>sixteen themes ship with it and none of them is a palette swap. each picks its own fonts, casing, corners and visualizer. a theme editor, a strip builder for the player bar, a keymap editor and a glyph editor live in settings, all previewing live on the running app.</p>
-    <p>day to day: synced lyrics with a karaoke mode, a home feed with your listening stats, song pages with credits and comments, a mini player, a fullscreen mode, a sleep timer, a 10-band eq with reverb and an effects drawer, ten visualizers, mpris, and an optional discord presence. spotify search and library work; spotify playback does not (the readme explains why).</p>
+    <p>tide is a youtube music client: your home feed, library, playlists, song pages, radio and synced lyrics, played through mpv in a native qt window. likes, follows and playlist edits go to your account.</p>
+    <p>it has two looks. brutalist is monospace type, hard edges and bracket buttons, with no animation. modern has springy sliders, soft corners, icons, and a backdrop that takes its colour from the album cover and moves with the bass. both share one library and one queue, and each keeps its own settings.</p>
+    <p>17 themes ship with it, and each one sets its own fonts, casing, corners and visualizer as well as colours. the player bar can be rearranged in settings. the theme, glyph and keymap editors come from the plugin store.</p>
+    <p>also: a karaoke mode for lyrics, your listening stats on the home page, credits and comments on song pages, a mini player, fullscreen, a sleep timer, a 10-band eq with reverb and other effects, a visualizer, mpris and discord presence. soundcloud, bandcamp, mixcloud, subsonic and navidrome, and local files come as plugins.</p>
     <p>signing in to youtube music happens in your own browser. the sandbox can't read browser profiles on its own, so the sign-in window has a paste-headers option, and the readme explains how to open the sandbox to your browser instead.</p>
   </description>
   <launchable type="desktop-id">io.github.captiencelovesarch.tide.desktop</launchable>

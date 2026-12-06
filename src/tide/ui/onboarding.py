@@ -292,7 +292,7 @@ class _WelcomeStep(_Step):
 
         body = theming.say(
             QLabel(),
-            "let's get you set up. it takes about a minute,\n"
+            "setup takes about a minute,\n"
             "and you can change all of it later in settings.")
         body.setAlignment(Qt.AlignCenter)
         body.setWordWrap(True)
@@ -339,8 +339,8 @@ class _AestheticStep(_Step):
 
         sub = theming.say(
             QLabel(),
-            "same music, two very different players. you pick a "
-            "theme next, and you can switch any time in settings.")
+            "two looks for the same music. you pick a theme next, "
+            "and you can switch any time in settings.")
         sub.setProperty("class", "dim")
         sub.setWordWrap(True)
         sub.setAlignment(Qt.AlignCenter)
@@ -883,7 +883,7 @@ class _IntegrationsStep(_Step):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
 
-        prompt = theming.say(QLabel(), "plug tide into your profile?")
+        prompt = theming.say(QLabel(), "show what you play on discord?")
         f = QFont(prompt.font())
         f.setBold(True)
         f.setPointSize(f.pointSize() + 4)

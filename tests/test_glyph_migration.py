@@ -308,18 +308,18 @@ class BackdropChoicesMigrationTest(unittest.TestCase):
         ("off · flat", "off"),
     ]
     OLD_STYLE_COMBO = [
-        ("living fields · layered ambience", "field"),
+        ("living fields · a soft gradient in the cover's colours", "field"),
         ("diagonal band · classic sweep", "band"),
         ("bass arch · hazy hill swells on bass", "vbeam"),
         ("sunset horizon · sun low over water", "horizon"),
         ("lightning · strikes on the beat", "lightning"),
         ("ripples · every kick drops a ring on the water", "ripples"),
         ("stage lights · beams sweep through the haze", "stage"),
-        ("rim light · edges hold the light", "rimlight"),
+        ("rim light · light along the window's edges", "rimlight"),
         ("halo · the cover's colour glows around the window", "halo"),
         ("liquid cover · the album art, melted", "liquid"),
         ("contours · topo lines that shift with the bass", "contours"),
-        ("vinyl · the grooves catch the light", "vinyl"),
+        ("vinyl · a huge record, the cover as its label", "vinyl"),
     ]
 
     def test_mini_menu_choices_are_byte_identical(self) -> None:

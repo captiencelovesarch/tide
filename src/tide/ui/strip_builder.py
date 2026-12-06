@@ -128,9 +128,9 @@ class StripBuilder(QDialog):
         heading.setProperty("class", "dim")
         blurb = theming.say(
             QLabel(),
-            "one variant per slot. the miniature below is built from the "
-            "real widgets — what you see is what the bar becomes. nothing "
-            "changes until you accept; cancel walks away clean."
+            "one variant per slot. the preview below is made from the "
+            "real widgets, so the bar will look just like it. nothing "
+            "changes until you accept."
         )
         blurb.setProperty("class", "dim")
         blurb.setWordWrap(True)

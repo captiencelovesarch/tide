@@ -357,7 +357,7 @@ def _instance_message_handler(raise_target: list):
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="tide", description="a multi-source music player")
+    parser = argparse.ArgumentParser(prog="tide", description="a youtube music client")
     parser.add_argument("--theme", help="theme slug to load (overrides saved preference)")
     parser.add_argument("--list-themes", action="store_true", help="print available themes and exit")
     parser.add_argument("--no-plugins", action="store_true",

@@ -432,7 +432,7 @@ class _ControlRow(QWidget):
         if item in bar_config.ALWAYS_SHOWN:
             self.check.setEnabled(False)
             theming.say(self.check,
-                        "play stays — a bar you can't play from isn't a bar",
+                        "play is always on the bar",
                         setter="setToolTip")
         row.addWidget(self.check, stretch=1)
         # Capitals: a lowercase l in a mono face reads as a 1.

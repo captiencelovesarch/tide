@@ -47,7 +47,7 @@ your library is all there too: songs, albums, artists you follow, playlists. lik
   </tr>
 </table>
 
-pick one on first launch and switch whenever. each keeps its own theme and tweaks. 16 themes between them, and a theme editor for more in the plugin store.
+pick one on first launch and switch whenever. each keeps its own theme and tweaks. 17 themes between them, and a theme editor for more in the plugin store.
 
 ## the rest
 
@@ -62,7 +62,7 @@ also: a mini player, a 10-band eq and reverb rack, 0.5× to 2× speed, sleep tim
 
 ## plugins
 
-tide 3 ships with less. get the rest from the plugin store.
+some of tide comes as plugins, from the plugin store.
 
 the plugins button in the rail opens it. pick one, read what it does and what it can touch, click install, and it's running. uninstall is one click too, with an undo.
 
