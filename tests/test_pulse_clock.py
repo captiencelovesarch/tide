@@ -452,3 +452,48 @@ def test_detailed_frames_learn_and_replay_off_grid_hit_with_sparse_clock(h):
               if 4.13 <= wall <= 4.151 and level >= 0.899]
     assert caught
     assert caught[0][0] - 4.13 <= 0.020001
+
+
+# ---------- the beat map with a player that reports seldom ----------
+#
+# macOS's audio output can leave half a second or more between clock
+# reports. a beat map needs one known position, so its pulse keeps going
+# between them; before, it fell to the live fallback (nothing, with no
+# capture) 0.35 s after each report, and the glow went on and off.
+
+def _beat_map(value=0.6):
+    return SimpleNamespace(value_at=lambda position, speed=1.0: value,
+                           heat_at=lambda position, speed=1.0: 0.0)
+
+
+def test_beat_map_rides_out_half_second_reports(h):
+    h.start()
+    h.controller._beat_map = _beat_map(0.6)
+    for report in (0.5, 1.0, 1.5):
+        h.position(report, report)
+        for step in range(1, 25):
+            h.render(report + step / 50)       # every 20 ms until the next
+            assert h.controller._beat_active
+            if report + step / 50 >= 0.7:      # past the fade in from rest
+                assert h.samples[-1][1] == pytest.approx(0.6)
+
+
+def test_beat_map_still_lets_go_when_the_clock_really_stops(h):
+    h.start()
+    h.controller._beat_map = _beat_map(0.6)
+    h.position(0.5, 0.5)
+    h.render(0.9)
+    assert h.controller._beat_active
+    h.render(1.6)                              # 1.1 s without a report
+    assert not h.controller._beat_active
+    h.render(1.8)
+    assert h.samples[-1][1] == pytest.approx(0.0)
+
+
+def test_beat_clock_has_a_position_between_sparse_reports(h):
+    h.start()
+    h.controller._beat_map = _beat_map()
+    h.position(0.5, 0.5)
+    h.now = 100.0 + 1.2
+    clock = h.controller.beat_clock()
+    assert clock is not None and clock.position == pytest.approx(1.2)

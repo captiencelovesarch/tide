@@ -92,3 +92,40 @@ class EdgeResizerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ManualResizeTest(unittest.TestCase):
+    """macOS has no startSystemResize (it returns False): the resizer
+    follows the pointer itself until the button comes up."""
+
+    def setUp(self) -> None:
+        self.app = _app()
+        self.win = QWidget()
+        self.win.setWindowFlag(Qt.FramelessWindowHint, True)
+        QVBoxLayout(self.win).addWidget(QLabel("content"))
+        self.win.setMinimumSize(200, 150)
+        self.win.resize(400, 300)
+        self.win.show()
+        QTest.qWaitForWindowExposed(self.win)
+        self.resizer = titlebar.EdgeResizer(self.win)
+        self.enterContext(mock.patch.object(
+            QWindow, "startSystemResize", lambda handle, edges: False))
+        self.addCleanup(self.win.deleteLater)
+
+    def test_dragging_the_right_edge_resizes(self) -> None:
+        handle = self.win.windowHandle()
+        start = self.win.geometry()
+        QTest.mousePress(handle, Qt.LeftButton, pos=QPoint(399, 150))
+        QTest.mouseMove(handle, QPoint(459, 150))
+        QTest.mouseRelease(handle, Qt.LeftButton, pos=QPoint(459, 150))
+        self.assertEqual(self.win.width(), start.width() + 60)
+        self.assertEqual(self.win.x(), start.x())
+        self.assertIsNone(self.resizer._manual)
+
+    def test_never_smaller_than_the_minimum(self) -> None:
+        handle = self.win.windowHandle()
+        QTest.mousePress(handle, Qt.LeftButton, pos=QPoint(399, 299))
+        QTest.mouseMove(handle, QPoint(0, 0))
+        QTest.mouseRelease(handle, Qt.LeftButton, pos=QPoint(0, 0))
+        self.assertGreaterEqual(self.win.width(), 200)
+        self.assertGreaterEqual(self.win.height(), 150)

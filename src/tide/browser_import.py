@@ -56,6 +56,7 @@ class _Candidate:
     home: tuple[str, ...] = ()   # roots under $HOME (flatpak, snap, legacy)
     windows: tuple[str, ...] = ()  # "<ENV VAR>/<path>", e.g. LOCALAPPDATA/...
     reader: str = ""             # yt-dlp's name for it, when slug isn't one
+    mac: tuple[str, ...] = ()    # roots under ~/Library/Application Support
 
 
 # Order matters: first match is the picker's default suggestion. Native and
@@ -64,26 +65,28 @@ class _Candidate:
 _CANDIDATES: tuple[_Candidate, ...] = (
     _Candidate("chromium", "chromium", "chromium", ("chromium",),
                (".var/app/org.chromium.Chromium/config/chromium",),
-               ("LOCALAPPDATA/Chromium/User Data",)),
+               ("LOCALAPPDATA/Chromium/User Data",), mac=("Chromium",)),
     # helium (imput) is chromium underneath, down to the "Chromium Safe
     # Storage" keyring entry, so yt-dlp's chromium reader opens it
     _Candidate("helium", "helium", "chromium", ("net.imput.helium",),
                (".var/app/net.imput.helium/config/net.imput.helium",), reader="chromium"),
     _Candidate("chrome", "google chrome", "chromium", ("google-chrome",),
                (".var/app/com.google.Chrome/config/google-chrome",),
-               ("LOCALAPPDATA/Google/Chrome/User Data",)),
+               ("LOCALAPPDATA/Google/Chrome/User Data",), mac=("Google/Chrome",)),
     _Candidate("brave", "brave", "chromium", ("BraveSoftware/Brave-Browser",),
                (".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser",),
-               ("LOCALAPPDATA/BraveSoftware/Brave-Browser/User Data",)),
+               ("LOCALAPPDATA/BraveSoftware/Brave-Browser/User Data",),
+               mac=("BraveSoftware/Brave-Browser",)),
     _Candidate("vivaldi", "vivaldi", "chromium", ("vivaldi",),
                (".var/app/com.vivaldi.Vivaldi/config/vivaldi",),
-               ("LOCALAPPDATA/Vivaldi/User Data",)),
+               ("LOCALAPPDATA/Vivaldi/User Data",), mac=("Vivaldi",)),
     _Candidate("edge", "microsoft edge", "chromium", ("microsoft-edge",),
                (".var/app/com.microsoft.Edge/config/microsoft-edge",),
-               ("LOCALAPPDATA/Microsoft/Edge/User Data",)),
+               ("LOCALAPPDATA/Microsoft/Edge/User Data",), mac=("Microsoft Edge",)),
     _Candidate("opera", "opera", "chromium", ("opera",), (),
                ("APPDATA/Opera Software/Opera Stable",
-                "APPDATA/Opera Software/Opera GX Stable")),
+                "APPDATA/Opera Software/Opera GX Stable"),
+               mac=("com.operasoftware.Opera",)),
     _Candidate("whale", "whale", "chromium", ("naver-whale",), (),
                ("LOCALAPPDATA/Naver/Naver Whale/User Data",)),
     _Candidate("firefox", "firefox", "firefox",
@@ -92,7 +95,7 @@ _CANDIDATES: tuple[_Candidate, ...] = (
                 ".var/app/org.mozilla.firefox/config/mozilla/firefox",
                 ".var/app/org.mozilla.firefox/.mozilla/firefox",
                 "snap/firefox/common/.mozilla/firefox"),
-               ("APPDATA/Mozilla/Firefox",)),
+               ("APPDATA/Mozilla/Firefox",), mac=("Firefox",)),
 )
 
 # Where each family keeps the cookie db, relative to a root. Chromium moved
@@ -118,6 +121,11 @@ def _cookie_dbs(cand: _Candidate) -> list[Path]:
             env, _, rel = spec.partition("/")
             if os.environ.get(env):
                 roots.append(Path(os.environ[env]) / rel)
+    elif sys.platform == "darwin":
+        # yt-dlp reads these on a Mac too; a chromium browser's key is in
+        # the keychain, which asks the user once
+        support = Path.home() / "Library" / "Application Support"
+        roots = [support / rel for rel in cand.mac]
     else:
         roots = [_config_home() / rel for rel in cand.config]
         roots += [Path.home() / rel for rel in cand.home]

@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import stat
 import tempfile
 import time
@@ -1151,6 +1152,15 @@ def _process_running(name: str) -> bool:
             return name.lower() in _windows_process_names()
         except Exception:
             return False
+    if sys.platform == "darwin":
+        # no /proc on a Mac: ps lists every process's name
+        try:
+            import subprocess
+            out = subprocess.run(["/bin/ps", "-axco", "comm="], capture_output=True,
+                                 text=True, timeout=5).stdout
+        except Exception:
+            return False
+        return name in {line.strip() for line in out.splitlines()}
     try:
         procs = os.listdir("/proc")
     except OSError:

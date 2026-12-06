@@ -1,0 +1,138 @@
+name: macos build
+
+# Builds tide.app and puts it in a .dmg, for Apple Silicon and Intel Macs.
+# Then mounts the .dmg, copies the app out the way a person would, and
+# runs its self test: libraries load, a tone plays, a window opens, the
+# sign-in window loads a page. Runs by hand, on a push to tide-4 or the
+# macos branch, and on a release, where the .dmg files go onto the release.
+#
+# The app is signed ad hoc (no Apple Developer account), so it isn't
+# notarized: see design/macos-port.md for what that means for opening it.
+on:
+  workflow_dispatch:
+  push:
+    branches: [tide-4, tide-4-macos]
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  dmg:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Homebrew's libraries are built for the runner's macOS, so that
+          # is the oldest macOS each .dmg runs on
+          - { runner: macos-15, arch: arm64, min: "15.0" }
+          - { runner: macos-15-intel, arch: x86_64, min: "15.0" }
+    runs-on: ${{ matrix.runner }}
+    env:
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
+      TIDE_MAC_MIN: ${{ matrix.min }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: mpv and ffmpeg from Homebrew
+        run: brew install mpv
+
+      - name: Python packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install . "yt-dlp[default]" watchdog PyYAML certifi pyinstaller "pywebview==6.2.1"
+          # media keys and Now Playing (tide.mac_media)
+          python -m pip install pyobjc-framework-MediaPlayer
+          # compiled modules store plugins need from the bundle: lyric timing and voice
+          python -m pip install onnxruntime
+
+      - name: Version
+        id: version
+        run: echo "version=$(python -c 'import tomllib;print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch ffmpeg, deno, libmpv
+        run: ./mac/fetch-bin.sh
+
+      - name: Icon
+        run: python mac/make_icns.py
+
+      - name: PyInstaller
+        run: pyinstaller --noconfirm --distpath build/mac/dist --workpath build/mac/work mac/tide.spec
+
+      # Apple Silicon only runs signed code. Without a Developer ID this is
+      # an ad-hoc signature: it satisfies the CPU, not Gatekeeper.
+      - name: Sign ad hoc
+        run: |
+          # a link to something the spec left out would stop codesign
+          broken="$(find build/mac/dist/tide.app -type l ! -exec test -e {} \; -print)"
+          if [ -n "$broken" ]; then
+            echo "links to nothing, removed:"; echo "$broken"
+            find build/mac/dist/tide.app -type l ! -exec test -e {} \; -delete
+          fi
+          # pyobjc's media modules (the Intel wheels) link Apple's swift
+          # runtime through @rpath, and PyInstaller rewrote their rpath to
+          # the app's own folder: point them at the system's copy directly
+          find build/mac/dist/tide.app -type f \( -name '*.so' -o -name '*.dylib' \) | while read -r f; do
+            for dep in $(otool -L "$f" | awk '/@rpath\/libswift/ {print $1}'); do
+              echo "swift: $f $dep"
+              install_name_tool -change "$dep" "/usr/lib/swift/${dep#@rpath/}" "$f"
+            done
+          done
+          for f in build/mac/dist/tide.app/Contents/Frameworks/CoreMedia/*.so; do
+            [ -f "$f" ] && { echo "links of $f:"; otool -L "$f"; }
+          done
+          codesign --force --deep --sign - build/mac/dist/tide.app
+          codesign --verify --deep --strict --verbose=2 build/mac/dist/tide.app
+          du -sh build/mac/dist/tide.app
+
+      - name: Make the .dmg
+        id: dmg
+        run: |
+          name="tide-${{ steps.version.outputs.version }}-macos-${{ matrix.arch }}.dmg"
+          stage="build/mac/dmg"
+          rm -rf "$stage" && mkdir -p "$stage"
+          cp -R build/mac/dist/tide.app "$stage/"
+          ln -s /Applications "$stage/Applications"
+          # hdiutil now and then says "resource busy" on a runner: try again
+          for try in 1 2 3 4; do
+            hdiutil create -volname tide -srcfolder "$stage" -ov -format UDZO "build/mac/$name" && break
+            [ "$try" = 4 ] && exit 1
+            sleep 10
+          done
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          ls -la build/mac
+
+      # opened and copied out the way a person would, then its self test
+      - name: Mount, copy out, self test
+        run: |
+          mnt="$RUNNER_TEMP/tide-dmg"
+          hdiutil attach "build/mac/${{ steps.dmg.outputs.name }}" -nobrowse -mountpoint "$mnt"
+          mkdir -p "$RUNNER_TEMP/try"
+          cp -R "$mnt/tide.app" "$RUNNER_TEMP/try/"
+          hdiutil detach "$mnt"
+          codesign --verify --deep --strict "$RUNNER_TEMP/try/tide.app"
+          TIDE_SELFTEST_SHOTS="$RUNNER_TEMP/shots" "$RUNNER_TEMP/try/tide.app/Contents/MacOS/tide" --selftest
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-shots-${{ matrix.arch }}
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tide-macos-${{ matrix.arch }}-${{ steps.version.outputs.version }}
+          path: build/mac/${{ steps.dmg.outputs.name }}
+
+      - name: Attach to release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" "build/mac/${{ steps.dmg.outputs.name }}" --clobber

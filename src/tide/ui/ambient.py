@@ -27,6 +27,14 @@ _RENDER_INTERVAL_MS = 16
 # 100 ms, spotify every 250): long enough to hold a promptly delivered one,
 # short enough that a speed or drift change is not remembered for long.
 _ANCHOR_WINDOW_S = 1.0
+# how long the beat map keeps running on from the last player clock report.
+# a beat map needs one known position and the wall clock, nothing from
+# capture, so it can ride out a long wait between reports; the learned map
+# and live capture keep the short MAX_CLOCK_GAP. a player that reports
+# seldom (macOS's audio output can) otherwise dropped the pulse to the
+# live fallback, which is nothing there, between reports: the glow went
+# on and off out of time with the song.
+_BEAT_CLOCK_GAP_S = 1.0
 
 
 def _beat_lead() -> float:
@@ -154,7 +162,7 @@ class AmbientController(QObject):
         if self._holding and self._anchors and self._is_playing():
             now = time.monotonic()
             wall, _position = self._anchors[-1]
-            if 0 <= now - wall <= MAX_CLOCK_GAP:
+            if 0 <= now - wall <= _BEAT_CLOCK_GAP_S:
                 position = self._media_at(now, speed) + _BEAT_LEAD_S * speed
         return BeatClock(beat_map, position, speed)
 
@@ -510,7 +518,8 @@ class AmbientController(QObject):
         if self._anchors:
             wall, position = self._anchors[-1]
             elapsed = now - wall
-            if 0 <= elapsed <= MAX_CLOCK_GAP:
+            limit = _BEAT_CLOCK_GAP_S if self._beat_map is not None else MAX_CLOCK_GAP
+            if 0 <= elapsed <= limit:
                 # spotify reports every 250 ms. sample between reports, from
                 # the freshest-reading anchor; recording keeps exact brackets.
                 speed = self._speed()
@@ -522,7 +531,8 @@ class AmbientController(QObject):
                     if value is not None:
                         source = ("beat", id(self._beat_map))
                         self._send_heat(self._beat_map.heat_at(media + _BEAT_LEAD_S * speed, speed))
-                if (value is None and len(self._anchors) >= 2 and self._scoped
+                if (value is None and elapsed <= MAX_CLOCK_GAP
+                        and len(self._anchors) >= 2 and self._scoped
                         and now - self._frame_seen <= MAX_CLOCK_GAP
                         and now >= self._accept_after):
                     value = self._scheduler.value_at(media, speed)

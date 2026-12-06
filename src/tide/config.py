@@ -34,6 +34,15 @@ if sys.platform == "win32":
         if os.environ.get("XDG_CACHE_HOME")
         else _local / APP_NAME / "cache"
     )
+elif sys.platform == "darwin":
+    # An XDG variable still wins, else where a Mac keeps an app's files:
+    # settings and data in Application Support, cache in Caches. Time
+    # Machine skips Caches.
+    _support = Path.home() / "Library" / "Application Support"
+    _DEFAULT_CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or _support) / APP_NAME
+    DATA_DIR: Path = Path(os.environ.get("XDG_DATA_HOME") or _support) / APP_NAME
+    CACHE_DIR: Path = (Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / "Library" / "Caches")
+                       / APP_NAME)
 else:
     _DEFAULT_CONFIG_DIR = _xdg("XDG_CONFIG_HOME", ".config") / APP_NAME
     CACHE_DIR: Path = _xdg("XDG_CACHE_HOME", ".cache") / APP_NAME

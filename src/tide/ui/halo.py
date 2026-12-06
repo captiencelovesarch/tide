@@ -47,6 +47,24 @@ from .. import theming
 from . import motion as motion_module, scale
 
 STYLE = "halo"
+
+
+def _mac_shadow(window, on: bool) -> None:
+    """macOS draws a shadow, with a thin edge, around a window's whole
+    see-through rect, which showed as a line round the glow margin. The
+    halo is the window's shadow there, so the system's goes while it's on.
+    Nothing elsewhere."""
+    if sys.platform != "darwin":
+        return
+    try:
+        import objc
+        view = objc.objc_object(c_void_p=int(window.winId()))
+        ns_window = view.window()
+        if ns_window is not None and bool(ns_window.hasShadow()) != on:
+            ns_window.setHasShadow_(on)
+            ns_window.invalidateShadow()
+    except Exception:
+        pass
 MARGIN_PX = 52            # room around the app the glow fades across
 _REST = 0.35              # glow strength between hits
 _BASS = 0.65              # what a full hit adds on top
@@ -58,9 +76,17 @@ _HEAT_REACH = 0.6         # the core reaches this share of the glow's reach
 _HEAT_GAIN = 0.9          # the core at full heat, against the glow under it
 
 
-def _tile(color: QColor, margin: int, radius: int) -> QImage:
+# how far the glow runs on under the app's edge, in device pixels: the
+# app's rounded corners are smoothed, and their part-see-through edge
+# pixels then show glow, not the desktop (a light hairline round them)
+_UNDER_PX = 2.0
+
+
+def _tile(color: QColor, margin: int, radius: int, dpr: float = 1.0) -> QImage:
     """The four corners of the glow around a rounded rect, with a 1px
-    middle row/column that stretches into the edges."""
+    middle row/column that stretches into the edges. ``margin`` and
+    ``radius`` are device pixels; the image says ``dpr`` so a Retina
+    screen gets it at its own density instead of a 1x copy blown up."""
     k = max(1, radius)
     side = 2 * (margin + k) + 1
     c = (side - 1) / 2.0
@@ -74,14 +100,16 @@ def _tile(color: QColor, margin: int, radius: int) -> QImage:
     d = np.maximum(out, 0.0)             # distance out from the card edge
     sigma = max(1.0, margin * 0.42)
     a = np.exp(-(d / sigma) ** 2)
-    a[out < 0] = 0.0                     # nothing under the card itself
+    a[out < -_UNDER_PX] = 0.0            # nothing under the card itself
     buf = np.empty((side, side, 4), np.uint8)
     buf[..., 0] = (color.blue() * a).astype(np.uint8)       # BGRA, premul
     buf[..., 1] = (color.green() * a).astype(np.uint8)
     buf[..., 2] = (color.red() * a).astype(np.uint8)
     buf[..., 3] = (255 * a).astype(np.uint8)
-    return QImage(np.ascontiguousarray(buf).data, side, side, side * 4,
-                  QImage.Format_ARGB32_Premultiplied).copy()
+    image = QImage(np.ascontiguousarray(buf).data, side, side, side * 4,
+                   QImage.Format_ARGB32_Premultiplied).copy()
+    image.setDevicePixelRatio(dpr)
+    return image
 
 
 class HaloGlow(QWidget):
@@ -143,6 +171,7 @@ class HaloGlow(QWidget):
 
     def _place(self) -> None:
         h = self._host
+        _mac_shadow(h, self._margin <= 0)
         if self._margin <= 0:
             self.hide()
             self._set_input(None)
@@ -155,7 +184,9 @@ class HaloGlow(QWidget):
 
     def _set_input(self, rect: QRect | None) -> None:
         handle = self._host.windowHandle()
-        if handle is None or sys.platform == "win32":
+        # Windows and macOS clip what a window draws to its mask, not just
+        # where it takes clicks, so a mask would cut the glow off there
+        if handle is None or sys.platform in ("win32", "darwin"):
             return
         handle.setMask(QRegion(rect) if rect is not None else QRegion())
 
@@ -233,43 +264,48 @@ class HaloGlow(QWidget):
     def _tile_for(self, col: QColor, reach: int, radius: int) -> QImage:
         # Quantised so a crossfade reuses a handful of tiles, not one
         # per frame.
-        key = (col.red() >> 2, col.green() >> 2, col.blue() >> 2, reach,
-               radius)
+        dpr = max(1.0, self.devicePixelRatioF())
+        m_px, r_px = round(reach * dpr), round(radius * dpr)
+        key = (col.red() >> 2, col.green() >> 2, col.blue() >> 2, m_px, r_px, dpr)
         tile = self._tiles.get(key)
         if tile is None:
             if len(self._tiles) > 96:
                 self._tiles.clear()
-            tile = self._tiles[key] = _tile(col, reach, radius)
+            tile = self._tiles[key] = _tile(col, m_px, r_px, dpr)
         return tile
 
     @staticmethod
-    def _slices(p: QPainter, tile: QImage, card: QRect, m: int, radius: int) -> None:
-        """One glow around ``card``, reaching ``m`` px: the tile's four
-        corners, and its middle row and column stretched along the edges."""
-        k = max(1, radius)
-        e = m + k                         # corner tile size
-        mid = e                           # the stretchable row/column
+    def _slices(p: QPainter, tile: QImage, card: QRect, radius: int) -> None:
+        """One glow around ``card``, as far out as ``tile`` was made for:
+        the tile's four corners, and its middle row and column stretched
+        along the edges."""
+        dpr = tile.devicePixelRatio()
+        ep = (tile.width() - 1) // 2      # corner tile size, device pixels
+        e = ep / dpr                      # the same in the window's units
+        m = (ep - max(1, round(radius * dpr))) / dpr
+        mid = ep                          # the stretchable row/column
         x0, y0 = card.left() - m, card.top() - m
         x1, y1 = card.right() + 1 + m, card.bottom() + 1 + m
         inner_w = max(0, (x1 - x0) - 2 * e)
         inner_h = max(0, (y1 - y0) - 2 * e)
 
         def put(tx, ty, tw, th, sx, sy, sw, sh):
+            # target in the window's units, source in the tile's pixels
             if tw > 0 and th > 0:
                 p.drawImage(QRectF(tx, ty, tw, th), tile,
                             QRectF(sx, sy, sw, sh))
 
         s = tile.width()
         # corners
-        put(x0, y0, e, e, 0, 0, e, e)
-        put(x1 - e, y0, e, e, s - e, 0, e, e)
-        put(x0, y1 - e, e, e, 0, s - e, e, e)
-        put(x1 - e, y1 - e, e, e, s - e, s - e, e, e)
+        put(x0, y0, e, e, 0, 0, ep, ep)
+        put(x1 - e, y0, e, e, s - ep, 0, ep, ep)
+        put(x0, y1 - e, e, e, 0, s - ep, ep, ep)
+        put(x1 - e, y1 - e, e, e, s - ep, s - ep, ep, ep)
         # edges: the 1px middle stretched
-        put(x0 + e, y0, inner_w, e, mid, 0, 1, e)
-        put(x0 + e, y1 - e, inner_w, e, mid, s - e, 1, e)
-        put(x0, y0 + e, e, inner_h, 0, mid, e, 1)
-        put(x1 - e, y0 + e, e, inner_h, s - e, mid, e, 1)
+        put(x0 + e, y0, inner_w, e, mid, 0, 1, ep)
+        put(x0 + e, y1 - e, inner_w, e, mid, s - ep, 1, ep)
+        put(x0, y0 + e, e, inner_h, 0, mid, ep, 1)
+        put(x1 - e, y0 + e, e, inner_h, s - ep, mid, ep, 1)
 
     def paintEvent(self, _ev) -> None:
         m = self._margin
@@ -288,7 +324,7 @@ class HaloGlow(QWidget):
         # at most 1/255, measured) at about a quarter of the paint time.
         glow = min(1.0, _REST + _BASS * pulse)
         p.setOpacity(glow)
-        self._slices(p, self._tile_for(col, reach, radius), card, reach, radius)
+        self._slices(p, self._tile_for(col, reach, radius), card, radius)
         if heat > 0.0:
             # the hot core: whiter, tighter, over the glow. it rides the
             # same pulse, so it breathes with the beat as it heats
@@ -297,5 +333,5 @@ class HaloGlow(QWidget):
                                   col.blueF() + (1.0 - col.blueF()) * _HEAT_WHITE)
             core = max(_REACH_STEP, int(reach * _HEAT_REACH) // _REACH_STEP * _REACH_STEP)
             p.setOpacity(min(1.0, glow * _HEAT_GAIN * heat))
-            self._slices(p, self._tile_for(hot, core, radius), card, core, radius)
+            self._slices(p, self._tile_for(hot, core, radius), card, radius)
         p.end()

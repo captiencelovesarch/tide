@@ -20,6 +20,8 @@ and masks, so every shape here stays inside the tile on its own.
 """
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import QByteArray, QRectF, Qt
 from PySide6.QtGui import (
     QColor, QGuiApplication, QIcon, QImage, QPainter, QPainterPath, QPixmap,
@@ -301,4 +303,8 @@ def tray_icon(ink: str | None = None) -> QIcon:
     icon = QIcon()
     for size in TRAY_SIZES:
         icon.addPixmap(QPixmap.fromImage(tray_image(size, ink)))
+    if sys.platform == "darwin":
+        # a template image: the menu bar tints it itself, light or dark,
+        # and highlighted while its menu is open
+        icon.setIsMask(True)
     return icon

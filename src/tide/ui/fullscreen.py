@@ -107,6 +107,8 @@ class _IdleInhibitor:
     Cookie-based like the spec wants: one Inhibit per hold, UnInhibit
     with the same cookie to release.
 
+    macOS has none either: there ``caffeinate`` runs while the hold lasts.
+
     Windows has no such service. There the calling thread tells the
     system it needs the display (SetThreadExecutionState), and takes
     that back to release. It is per thread, so both calls have to come
@@ -129,6 +131,9 @@ class _IdleInhibitor:
             return
         if sys.platform == "win32":
             self._set_windows(want)
+            return
+        if sys.platform == "darwin":
+            self._set_mac(want)
             return
         try:
             from PySide6.QtDBus import QDBusConnection, QDBusInterface
@@ -153,6 +158,32 @@ class _IdleInhibitor:
         except Exception:
             # Losing the inhibit is cosmetic; never let D-Bus trouble
             # reach playback. Drop the cookie so we don't wedge "active".
+            self._cookie = None
+
+    def _set_mac(self, want: bool) -> None:
+        """macOS: ``caffeinate -d`` holds the display awake for as long as
+        it runs, and ``-w`` ends it by itself if tide goes away first."""
+        import os
+        import subprocess
+        proc = getattr(self, "_caffeinate", None)
+        if not want:
+            self._cookie = None
+            self._caffeinate = None
+            if proc is not None:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=2)
+                except Exception:
+                    pass
+            return
+        try:
+            self._caffeinate = subprocess.Popen(
+                ["/usr/bin/caffeinate", "-d", "-w", str(os.getpid())],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL)
+            self._cookie = 1
+        except Exception:
+            self._caffeinate = None
             self._cookie = None
 
     def _set_windows(self, want: bool) -> None:
@@ -984,6 +1015,8 @@ class FullscreenPlayer(QWidget):
         self._set_visualizer(fs_vis.step(self._visualizer_slug(), -1))
 
     def _set_visualizer(self, slug: str) -> None:
+        print(f"[fullscreen] visualizer: {self._visualizer_slug()} -> "
+              f"{fs_vis.normalise(slug)}", file=sys.stderr)
         self._set_setting("fullscreen_visualizer", fs_vis.normalise(slug))
         self._announce_visualizer()
 
@@ -1139,7 +1172,7 @@ class FullscreenPlayer(QWidget):
         on screen, and run its frames only while music plays."""
         on = self._visualizer_on() and self.isVisible()
         feed = audio_capture.feed()
-        if on and not self._vis_feeding:
+        if on and not self._vis_feeding and audio_capture.CAN_CAPTURE:
             source = getattr(self._settings(), "audio_device", "") or None
             feed.add_consumer(_VIS_CONSUMER, source=source)
             self._vis_feeding = True

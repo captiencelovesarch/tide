@@ -35,6 +35,7 @@ from dataclasses import dataclass
 import logging
 import math
 import struct
+import sys
 import time
 
 import numpy as np
@@ -533,6 +534,8 @@ if QRhiWidget is not None:
             self._wake()
 
         def _swap(self, slug: str) -> None:
+            if slug != self._scene:
+                print(f"[fullscreen] visualizer scene now {slug}", file=sys.stderr)
             self._scene = slug
             self.audio.wants_wave = _BY_SLUG[slug].wave
             self._pending = None

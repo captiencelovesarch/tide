@@ -99,6 +99,10 @@ class UiSoundPlayer(QObject):
             except ImportError:
                 return None
             return _WINSOUND
+        if sys.platform == "darwin":
+            # afplay comes with every Mac
+            return shutil.which("afplay") or ("/usr/bin/afplay"
+                                              if Path("/usr/bin/afplay").exists() else None)
         for name in ("pw-play", "paplay", "aplay"):
             path = shutil.which(name)
             if path:
@@ -200,6 +204,9 @@ class UiSoundPlayer(QObject):
         name = Path(self._player).name
         if name == "pw-play":
             return [self._player, "--volume", f"{self._volume:.3f}", str(path)]
+        if name == "afplay":
+            # linear like pw-play's, 1 is the file as it is
+            return [self._player, "-v", f"{self._volume:.3f}", str(path)]
         if name == "paplay":
             volume = str(round(self._volume * 65536))
             return [self._player, "--volume", volume, str(path)]
