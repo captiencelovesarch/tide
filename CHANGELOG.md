@@ -4,7 +4,7 @@ what changed in each tide release, newest first. the format loosely follows [kee
 
 downloads are on the [github releases](https://github.com/captiencelovesarch/tide/releases) page.
 
-## [4.0.0] — unreleased — tide everywhere
+## [4.0.0] — 2026-12-07 — tide everywhere
 
 tide runs on windows, macos and any linux now, and it's the same tide on all of them.
 
@@ -24,6 +24,7 @@ tide runs on windows, macos and any linux now, and it's the same tide on all of 
 - a theme can bring a whole look: corners, backdrop, motion, icons, fonts and the player bar, as well as colours. **captience** is the first that does, and it's the setup i use.
 - the store can carry themes as well as plugins. there are none in it yet.
 - for plugin authors: a plugin can bring its own player (`ctx.playback.add_backend`), and a source can ask for something before it's switched on (`MusicSource.before_enable`).
+- for plugin authors: a plugin can add to, remove from, reorder and clear the queue and switch its radio (`ctx.queue`), run the sound page (`ctx.fx`) and the sleep timer (`ctx.sleep`), read home and artist pages, playlists and dislike songs (`ctx.music`), and show the live lyrics in a window of its own (`ctx.lyrics.view`).
 
 ### Changed
 - **home, reworked.** the top follows the player: pick up where you left off, or what's up next, beside your week with its chart, top songs and new artists. shelves you mostly haven't heard come before listen again, a song shows up once on the page, and song shelves have play all. brutalist has its own version in plain columns.

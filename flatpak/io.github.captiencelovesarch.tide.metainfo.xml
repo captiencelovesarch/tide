@@ -69,7 +69,7 @@
     </screenshot>
   </screenshots>
   <releases>
-    <release version="4.0.0" date="2026-12-06">
+    <release version="4.0.0" date="2026-12-07">
       <url type="details">https://github.com/captiencelovesarch/tide/releases/tag/v4.0.0</url>
       <description>
         <p>tide runs on windows, macos and any linux now. a reworked home page with a shelf of songs you've never played, word-synced lyrics without a plugin, five visualizers for fullscreen, a speaker button that picks where music plays, settings as a page in the window, discord presence built in, and a beat pulse that misses fewer kicks and doesn't strobe on fast songs. spotify and subsonic moved to the extra sources plugin. also fixed: the home page staying empty, the freeze when a song changes, and halo using half a cpu core.</p>
