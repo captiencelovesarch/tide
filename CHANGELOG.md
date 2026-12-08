@@ -4,10 +4,14 @@ what changed in each tide release, newest first. the format loosely follows [kee
 
 downloads are on the [github releases](https://github.com/captiencelovesarch/tide/releases) page.
 
-## [4.0.1] — 2026-12-07 — a fresh windows
+## [4.0.1] — 2026-12-07 — a fresh windows, and a mac's own buttons
+
+### Added
+- **menus at the top of the screen on a mac:** playback, view, window and help, with settings and quit under tide's name, where every mac program has them. it only said "tide" up there.
 
 ### Fixed
 - **on a freshly installed windows, tide couldn't reach the plugin store or update itself.** a new windows only has a few of the certificates that websites are checked against, and gets the rest as its own programs need them. tide went by those, and github's weren't among them. the windows build brings its own list now, like the mac one does. if you installed 4.0.0 on windows and the plugins page says it couldn't reach the store, download the installer again: that copy can't update itself.
+- **on a mac, the window's buttons were the linux and windows row at the top right.** they're a mac's three lights at the top left now, close first, with the title in the middle.
 - pressing play on the home page's card, or install on a plugin, could send the page to its bottom.
 - once anything but the wheel had moved a page (the scrollbar, a key, the page itself), the wheel did nothing there any more.
 

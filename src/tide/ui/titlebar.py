@@ -20,11 +20,18 @@ widget takes the decoration's place via `QMainWindow.setMenuWidget`:
 
 Dialogs and the settings window keep their native decorations — they're
 transient, and the wins here are for the window you live in.
+
+On a mac the controls are where a mac has them and look like a mac's: three
+round lights at the top left, close first, with the title in the middle.
+4.0.0 went out with the Linux and Windows row at the top right there ("a
+grievous sin", 2026-12-07).
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QCursor, QMouseEvent, QPainter, QPen, QWindow
+import sys
+
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QCursor, QMouseEvent, QPainter, QPen, QWindow
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -285,8 +292,100 @@ class _WinButton(QPushButton):
         p.end()
 
 
+def mac_controls() -> bool:
+    """The window's buttons go where macOS has them, and look like its own."""
+    return sys.platform == "darwin"
+
+
+class _Light(QPushButton):
+    """One of a mac window's three lights. Its sign shows while the pointer
+    is over any of the three, and all three go grey while the window isn't
+    the one in front, as on every other mac window."""
+
+    SIZE_PX = 12
+    COLORS = {"close": "#ff5f57", "min": "#febc2e", "max": "#28c840"}
+
+    def __init__(self, kind: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._kind = kind
+        side = scale.px(self.SIZE_PX)
+        self.setFixedSize(QSize(side, side))
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setFlat(True)
+
+    # what the row of them asks of every window button
+    def set_text_mode(self, on: bool) -> None:
+        pass
+
+    def set_maximized(self, maxed: bool) -> None:
+        pass
+
+    def paintEvent(self, ev) -> None:
+        row = self.parentWidget()
+        over = bool(getattr(row, "over", False))
+        front = self.window().isActiveWindow()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if front or over:
+            fill = QColor(self.COLORS[self._kind])
+            if self.isDown():
+                fill = fill.darker(125)
+            edge = fill.darker(118)
+        else:
+            theme = theming.manager().current_effective()
+            fill = QColor(theme.token("dim", "#8a8a8a") if theme else "#8a8a8a")
+            fill.setAlphaF(0.45)
+            edge = QColor(0, 0, 0, 40)
+        p.setPen(QPen(edge, 1.0))
+        p.setBrush(fill)
+        p.drawEllipse(r)
+        if over:
+            c = r.center()
+            a = r.width() * 0.24
+            pen = QPen(QColor(0, 0, 0, 150), max(1.1, r.width() * 0.11))
+            pen.setCapStyle(Qt.RoundCap)
+            p.setPen(pen)
+            if self._kind == "close":
+                p.drawLine(QPointF(c.x() - a, c.y() - a), QPointF(c.x() + a, c.y() + a))
+                p.drawLine(QPointF(c.x() - a, c.y() + a), QPointF(c.x() + a, c.y() - a))
+            else:
+                a *= 1.2
+                p.drawLine(QPointF(c.x() - a, c.y()), QPointF(c.x() + a, c.y()))
+                if self._kind == "max":
+                    p.drawLine(QPointF(c.x(), c.y() - a), QPointF(c.x(), c.y() + a))
+        p.end()
+
+
+class _Lights(QWidget):
+    """The three of them, in a mac's order."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.over = False
+        self.close_btn = _Light("close", self)
+        self.min_btn = _Light("min", self)
+        self.max_btn = _Light("max", self)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(scale.px(8))
+        for b in (self.close_btn, self.min_btn, self.max_btn):
+            lay.addWidget(b)
+
+    def enterEvent(self, ev) -> None:
+        self.over = True
+        self.update()
+        super().enterEvent(ev)
+
+    def leaveEvent(self, ev) -> None:
+        self.over = False
+        self.update()
+        super().leaveEvent(ev)
+
+
 class TitleBar(QWidget):
-    """The bar itself: themed title on the left, window controls right."""
+    """The bar itself: themed title on the left, window controls right. On
+    a mac: the lights on the left, the title in the middle."""
 
     HEIGHT_PX = 34
 
@@ -302,32 +401,49 @@ class TitleBar(QWidget):
         self.title = QLabel("tide", self)
         self.title.setObjectName("TitleBarTitle")
 
-        self.min_btn = _WinButton("min", self)
-        self.max_btn = _WinButton("max", self)
-        self.close_btn = _WinButton("close", self)
-        for name, btn in (
-            ("TitleBarMin", self.min_btn),
-            ("TitleBarMax", self.max_btn),
-            ("TitleBarClose", self.close_btn),
-        ):
-            btn.setObjectName(name)
-            btn.setProperty("class", "TitleBarBtn")
-            btn.setFixedSize(38, self.HEIGHT_PX - 6)
-            btn.setFocusPolicy(Qt.NoFocus)
-            btn.setCursor(Qt.PointingHandCursor)
+        self.mac = mac_controls()
+        self._lights: _Lights | None = None
+        if self.mac:
+            self._lights = _Lights(self)
+            self.min_btn, self.max_btn, self.close_btn = (
+                self._lights.min_btn, self._lights.max_btn, self._lights.close_btn)
+        else:
+            self.min_btn = _WinButton("min", self)
+            self.max_btn = _WinButton("max", self)
+            self.close_btn = _WinButton("close", self)
+            for name, btn in (
+                ("TitleBarMin", self.min_btn),
+                ("TitleBarMax", self.max_btn),
+                ("TitleBarClose", self.close_btn),
+            ):
+                btn.setObjectName(name)
+                btn.setProperty("class", "TitleBarBtn")
+                btn.setFixedSize(38, self.HEIGHT_PX - 6)
+                btn.setFocusPolicy(Qt.NoFocus)
+                btn.setCursor(Qt.PointingHandCursor)
 
         self.min_btn.clicked.connect(self._window.showMinimized)
         self.max_btn.clicked.connect(self.toggle_maximized)
         self.close_btn.clicked.connect(self._window.close)
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(12, 0, 6, 0)
-        lay.setSpacing(4)
-        lay.addWidget(self.title)
-        lay.addStretch(1)
-        lay.addWidget(self.min_btn)
-        lay.addWidget(self.max_btn)
-        lay.addWidget(self.close_btn)
+        if self._lights is not None:
+            lay.setContentsMargins(scale.px(13), 0, scale.px(13), 0)
+            lay.setSpacing(0)
+            lay.addWidget(self._lights)
+            lay.addStretch(1)
+            lay.addWidget(self.title)
+            lay.addStretch(1)
+            # as much room as the lights take, so the title is in the middle
+            lay.addSpacing(self._lights.sizeHint().width())
+        else:
+            lay.setContentsMargins(12, 0, 6, 0)
+            lay.setSpacing(4)
+            lay.addWidget(self.title)
+            lay.addStretch(1)
+            lay.addWidget(self.min_btn)
+            lay.addWidget(self.max_btn)
+            lay.addWidget(self.close_btn)
 
         theming.manager().theme_changed.connect(self._on_theme)
         self._window.installEventFilter(self)   # WindowStateChange → glyphs
@@ -336,7 +452,8 @@ class TitleBar(QWidget):
     # ---------- theming ----------
 
     def _on_theme(self, theme) -> None:
-        brutalist = bool(theme is not None
+        # (a mac's lights are a mac's lights, whatever the theme)
+        brutalist = bool(theme is not None and not self.mac
                          and getattr(theme, "aesthetic", "") == "brutalist")
         maxed = self._window.isMaximized()
         for btn in (self.min_btn, self.max_btn, self.close_btn):
@@ -364,6 +481,9 @@ class TitleBar(QWidget):
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         if obj is self._window and event.type() == QEvent.WindowStateChange:
             self._on_theme(theming.manager().current_effective())
+        elif obj is self._window and self._lights is not None and event.type() in (
+                QEvent.WindowActivate, QEvent.WindowDeactivate):
+            self._lights.update()   # grey while another window is in front
         return False
 
     # ---------- mouse: drag to move, double-click to maximize ----------

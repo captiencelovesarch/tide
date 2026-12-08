@@ -580,6 +580,8 @@ def run(argv: list[str] | None = None) -> int:
     _boot_glyph_overrides(user_settings)
     perf.launch("sources and player ready")
     window = MainWindow(api_obj, player)
+    from .ui import mac_menu
+    mac_menu.install(window)        # the menus at the top of a mac's screen
     perf.launch("window built")
     # Route second-launch "raise" pokes at the real window from here on,
     # and keep the instance guard alive (and findable) for the app's life.
