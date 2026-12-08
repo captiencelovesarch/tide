@@ -50,9 +50,12 @@ tide runs on windows, macos and any linux now, and it's the same tide on all of 
 - **your subsonic sign-in was inside its cover addresses,** and those went to plugins, the desktop's media controls and tide's own history file. covers go by a name with no sign-in in it now, and old ones are cleaned up as they're read. beat analysis no longer puts a subsonic stream address where other users of the computer can see it.
 - another user on the same computer could take over the socket that a second launch of tide uses to reach the first. it sits in a folder only you can open now.
 - save queue as playlist did nothing.
+- switching between brutalist and modern during a song left the button saying play until you paused.
+- the cover in the player bar looked jagged in modern themes.
 - opening an artist from an album could crash tide.
 - switching to halo or rounded corners while tide was running left a dark edge with old frames in it until a restart.
 - the store page could lock up in a loop at some window sizes.
+- the wheel stopped on every dropdown and number box it passed on the settings page and a plugin's page, and changed what was set there.
 - fullscreen and the mini player kept their controls on screen after you'd used the right-click menu.
 - a busy moment at a song change could make the cover transition jump to the end.
 - the waveform over the text seek bar ran past its end with some fonts, and went missing until the next song after a layout change.

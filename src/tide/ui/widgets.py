@@ -1177,10 +1177,13 @@ class AlbumArt(QLabel):
         """The cover as this tile shows it: scaled to the tile and shaped.
         The circle and polaroid variants override this, so a transition
         moves between the covers they actually draw."""
+        # brutalist keeps its hard pixels. on a modern theme they read as a
+        # broken cover, worst on fine lettering
+        modern = getattr(theming.manager().current_effective(), "aesthetic", "") == "modern"
         return self._shape(pix.scaled(
             self._size, self._size,
             Qt.KeepAspectRatioByExpanding,
-            Qt.FastTransformation,
+            Qt.SmoothTransformation if modern else Qt.FastTransformation,
         ))
 
     def _render(self, pix: QPixmap) -> None:

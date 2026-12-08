@@ -1588,14 +1588,14 @@ class SettingsForm(QWidget):
             w.setChecked(bool(value))
             w.toggled.connect(lambda on, k=key: self._apply(k, bool(on)))
         elif d.kind == "choice":
-            w = QComboBox()
+            w = smooth_scroll.leave_wheel(QComboBox())
             rows = d.choices if isinstance(d.choices, tuple) else ((value, str(value)),)
             for v, label in rows:
                 w.addItem(label, v)
             w.setCurrentIndex(max(0, w.findData(value)))
             w.currentIndexChanged.connect(lambda _i, k=key, box=w: self._apply(k, box.currentData()))
         elif d.kind == "int":
-            w = QSpinBox()
+            w = smooth_scroll.leave_wheel(QSpinBox())
             w.setRange(-1_000_000, 1_000_000)
             w.setValue(int(value))
             w.setKeyboardTracking(False)

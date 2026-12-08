@@ -818,7 +818,7 @@ class AudioFxView(QWidget):
                 self._specs[key] = (switch, amount)
                 grid.addWidget(tile, row + i // 4, i % 4, Qt.AlignTop)
             row += (len(tiles) + 3) // 4
-        self._room_combo = QComboBox()
+        self._room_combo = smooth_scroll.leave_wheel(QComboBox())
         for name in REVERB_PRESETS:
             if name != "off":
                 self._room_combo.addItem(theming.phrase(name), name)

@@ -4057,6 +4057,25 @@ class MainWindow(QMainWindow):
         if ui_sounds.pack != pack:
             ui_sounds.set_pack(pack)
 
+    def _refresh_play_button(self) -> None:
+        """Play, pause or loading, as the player is right now: _on_state's
+        mapping without its side effects (loading-indicator finish,
+        play-started reporting, perf summary), which must not re-fire on a
+        cosmetic repaint."""
+        play_btn = getattr(self, "play_btn", None)
+        if play_btn is None:
+            return
+        state = self.player.state
+        if state == PlayState.PLAYING:
+            play_btn.setLabel("pause")
+            play_btn.setGlyph(glyphs.glyph("pause"))
+        elif state == PlayState.LOADING:
+            play_btn.setLabel(glyphs.glyph("loading"))
+            play_btn.setGlyph(glyphs.glyph("loading"))
+        else:
+            play_btn.setLabel("play")
+            play_btn.setGlyph(glyphs.glyph("play"))
+
     def refresh_glyphs(self) -> None:
         """Re-push current state to every transport label so a changed
         glyph shows immediately. Cheap and idempotent by contract — the
@@ -4072,21 +4091,7 @@ class MainWindow(QMainWindow):
         fs_btn = getattr(self, "fullscreen_btn", None)
         if fs_btn is not None:
             fs_btn.setGlyph(glyphs.glyph("fullscreen"))
-        # Play/pause/loading — _on_state's glyph mapping without its side
-        # effects (loading-indicator finish, play-started reporting, perf
-        # summary), which must not re-fire on a cosmetic repaint.
-        play_btn = getattr(self, "play_btn", None)
-        if play_btn is not None:
-            state = self.player.state
-            if state == PlayState.PLAYING:
-                play_btn.setLabel("pause")
-                play_btn.setGlyph(glyphs.glyph("pause"))
-            elif state == PlayState.LOADING:
-                play_btn.setLabel(glyphs.glyph("loading"))
-                play_btn.setGlyph(glyphs.glyph("loading"))
-            else:
-                play_btn.setLabel("play")
-                play_btn.setGlyph(glyphs.glyph("play"))
+        self._refresh_play_button()
         # Shuffle/repeat/like ride their existing refresh paths (which
         # also mirror mode state to the companions).
         self._refresh_mode_buttons()
@@ -5254,8 +5259,11 @@ class MainWindow(QMainWindow):
         self.repeat_btn = new_bundle.repeat_btn
         self.like_btn = new_bundle.like_btn
         self._controls_bundle = new_bundle
-        # Fresh buttons need the current mode state painted onto them.
+        # Fresh buttons need the current state painted onto them: a swap
+        # mid-song left "play" on the button until the next pause.
         self._refresh_mode_buttons()
+        self._refresh_play_button()
+        self._refresh_like_button()
 
     def _swap_now_label(self, slug: str) -> None:
         new = make_now_label(slug)

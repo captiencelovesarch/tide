@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import theming
-from . import choice_rows, icon_sets, typefaces
+from . import choice_rows, icon_sets, smooth_scroll, typefaces
 
 SAMPLE_TEXT = "the quick brown fox  0:42 / 3:10  1.25×"
 
@@ -329,7 +329,7 @@ class TypeRolesEditor(QWidget):
         self._loading = False
         self._ui_family = ""
 
-        self.pairing = QComboBox()
+        self.pairing = smooth_scroll.leave_wheel(QComboBox())
         # (combo, row, words) for the rows a text-case change re-says
         self._said_rows: list[tuple[QComboBox, int, str]] = []
         self._add_said(self.pairing, "custom", "")
@@ -360,7 +360,7 @@ class TypeRolesEditor(QWidget):
                 fam.family_changed.connect(lambda _f, ro=role: self._edit(ro))
                 widgets["family"] = fam
                 grid.addWidget(fam, r, 1)
-            weight = QComboBox()
+            weight = smooth_scroll.leave_wheel(QComboBox())
             weight.setSizeAdjustPolicy(
                 QComboBox.AdjustToMinimumContentsLengthWithIcon)
             weight.setMinimumContentsLength(6)
@@ -370,14 +370,14 @@ class TypeRolesEditor(QWidget):
             widgets["weight"] = weight
             grid.addWidget(weight, r, 2)
             if role != "ui":
-                size = QSpinBox()
+                size = smooth_scroll.leave_wheel(QSpinBox())
                 size.setRange(*typefaces.SIZE_RANGE)
                 size.setSingleStep(5)
                 size.setSuffix("%")
                 size.valueChanged.connect(lambda _v, ro=role: self._edit(ro))
                 widgets["size"] = size
                 grid.addWidget(size, r, 3)
-            spacing = QSpinBox()
+            spacing = smooth_scroll.leave_wheel(QSpinBox())
             spacing.setRange(*typefaces.SPACING_RANGE)
             spacing.setSuffix("%")
             theming.say(spacing, "letter spacing, added to normal",

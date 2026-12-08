@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 from .. import layout as layout_module
 from .. import theming
 from .headings import Heading, line_heading
-from . import scale
+from . import scale, smooth_scroll
 from .variants import (
     all_variant_slugs,
     make_album_art,
@@ -137,7 +137,7 @@ class StripBuilder(QDialog):
 
         form = QFormLayout()
         for slot in SLOT_ORDER:
-            combo = QComboBox()
+            combo = smooth_scroll.leave_wheel(QComboBox())
             for slug in self._registry[slot]:
                 combo.addItem(slug, slug)
             combo.currentIndexChanged.connect(

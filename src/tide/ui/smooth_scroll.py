@@ -362,6 +362,23 @@ def install(area: QAbstractScrollArea) -> SmoothScroll:
     return have if have is not None else SmoothScroll(area)
 
 
+class _LeaveWheel(QObject):
+    def eventFilter(self, obj, ev) -> bool:
+        if ev.type() == QEvent.Wheel:
+            ev.ignore()             # on to whatever is behind it: the page
+            return True
+        return False
+
+
+def leave_wheel(w):
+    """A dropdown or number box on a scrolling page: the wheel is the
+    page's. Qt gives it to whichever one slides under the pointer, so the
+    page stopped there, and each notch changed that setting instead. The
+    open list still scrolls (it is a window of its own). Returns ``w``."""
+    w.installEventFilter(_LeaveWheel(w))
+    return w
+
+
 def glide_by(area: QAbstractScrollArea, dx: float = 0.0, dy: float = 0.0) -> None:
     """Move ``area`` by (dx, dy) px with the wheel's glide (installs it)."""
     install(area).glide(dx, dy)

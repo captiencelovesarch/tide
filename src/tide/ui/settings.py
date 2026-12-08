@@ -622,6 +622,7 @@ class SettingsPage(QWidget):
                 w = _RereadCombo(lambda d=desc: self._choice_rows(d), desc.key)
             else:
                 w = QComboBox()
+            smooth_scroll.leave_wheel(w)
             _narrow_combo(w)
             for value, label in self._choice_rows(desc):
                 _add_row(w, value, label, _row_said(desc.key, value, label))
@@ -629,7 +630,7 @@ class SettingsPage(QWidget):
                 lambda _i=0, k=desc.key: self._on_option_changed(k))
         elif kind == "int":
             spec = _INT_SPECS.get(desc.key, {})
-            w = QSpinBox()
+            w = smooth_scroll.leave_wheel(QSpinBox())
             w.setRange(int(spec.get("min", 0)), int(spec.get("max", 9999)))
             if spec.get("special"):
                 theming.say(w, spec["special"], setter="setSpecialValueText")
@@ -772,7 +773,7 @@ class SettingsPage(QWidget):
     def _build_font_picker(self, desc: settings_schema.OptionDesc) -> QComboBox:
         """The v1 full-family font picker: every system family in its
         own face, bundled fonts pinned up top, editable."""
-        picker = QComboBox()
+        picker = smooth_scroll.leave_wheel(QComboBox())
         _narrow_combo(picker)
         _add_row(picker, "", "from theme")
         for f in ("IBM Plex Mono", "JetBrains Mono", "Inter"):
@@ -1022,7 +1023,7 @@ class SettingsPage(QWidget):
             "its own theme, layout, glyphs and tweaks, so switching "
             "back finds them as you left them."
         ))
-        self.personality_picker = QComboBox()
+        self.personality_picker = smooth_scroll.leave_wheel(QComboBox())
         _narrow_combo(self.personality_picker)
         theming.say(self.personality_picker,
                     "flips the whole look at once: theme, layout, motion, "
