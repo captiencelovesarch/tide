@@ -1,6 +1,6 @@
 # Maintainer: captience <milkkjello@gmail.com>
 pkgname=tide
-pkgver=4.0.0
+pkgver=4.0.1
 pkgrel=1
 pkgdesc="A YouTube Music client"
 arch=('any')

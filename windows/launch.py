@@ -53,6 +53,22 @@ def _bundled_tools() -> None:
             os.add_dll_directory(str(bin_dir))
 
 
+def _certificates() -> None:
+    """Python checks a server's certificate against the roots Windows has
+    on disk, and a Windows only fetches a root the first time one of its own
+    programs needs it. A fresh one has about thirty, and none of the ones
+    github, lrclib and the rest use: the store, the lyrics and tide's own
+    update all failed without a word (4.0.0, found in a clean vm). Point it
+    at certifi's list as well, the one requests and yt-dlp use anyway."""
+    if os.environ.get("SSL_CERT_FILE"):
+        return
+    try:
+        import certifi
+        os.environ["SSL_CERT_FILE"] = certifi.where()
+    except Exception:
+        pass
+
+
 def _no_console_windows() -> None:
     """Every child process (ffmpeg, deno, librespot) would otherwise flash
     a black console window. One patch here covers all of them."""
@@ -125,6 +141,13 @@ def _selftest() -> int:
         for d in dirs:
             if not Path(d).is_dir():
                 problems.append(f"bundled dir missing: {d}")
+        # certificates: ours have to be there, whatever this windows has
+        import ssl
+        roots = ssl.create_default_context().cert_store_stats().get("x509_ca", 0)
+        ours = os.environ.get("SSL_CERT_FILE", "")
+        print("certificates:", roots, "roots, ours at", ours or "(not set)")
+        if not ours or not Path(ours).is_file() or roots < 100:
+            problems.append("certifi's certificates aren't in use (https would fail on a fresh windows)")
         from tide import updates
         print("updates:", "portable copy, a toast links the new version" if updates.portable()
               else "installed, updates itself" if updates.windows_updates() else "none")
@@ -251,6 +274,7 @@ def main() -> int:
         return capture_main(sys.argv[2:])
     _redirect_output()
     _bundled_tools()
+    _certificates()
     _no_console_windows()
     _fine_clock()
     _taskbar_identity()

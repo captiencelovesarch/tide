@@ -24,7 +24,7 @@ os.environ["PATH"] = str(BIN) + os.pathsep + os.environ.get("PATH", "")
 # needs QtDBus, which Windows PySide6 doesn't have.
 hidden = [m for m in collect_submodules("tide") if m != "tide.mpris"]
 hidden += collect_submodules("yt_dlp")  # extractors load lazily
-hidden += ["watchdog.observers", "yaml"]
+hidden += ["watchdog.observers", "yaml", "certifi"]
 # Since 3.0 plugins come from the store at runtime, so PyInstaller never
 # sees what they import, and a module tide itself doesn't use isn't in the
 # bundle. A store plugin can vendor pure-python packages (discord ships
@@ -59,6 +59,7 @@ hidden += ["onnxruntime", "openvr"]
 datas = collect_data_files("tide")
 datas += collect_data_files("ytmusicapi")
 datas += collect_data_files("yt_dlp_ejs")
+datas += collect_data_files("certifi")  # windows/launch.py points ssl at it
 datas += copy_metadata("tide") + copy_metadata("yt-dlp") + copy_metadata("ytmusicapi")
 datas += [(str(ROOT / "assets" / "icon-256.png"), "tide/assets")]
 
