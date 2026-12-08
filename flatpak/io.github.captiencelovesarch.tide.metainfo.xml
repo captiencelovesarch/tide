@@ -72,7 +72,7 @@
     <release version="4.0.1" date="2026-12-07">
       <url type="details">https://github.com/captiencelovesarch/tide/releases/tag/v4.0.1</url>
       <description>
-        <p>on a freshly installed windows, tide couldn't reach the plugin store, find lyrics or update itself. the windows build brings its own certificates now.</p>
+        <p>on a freshly installed windows, tide couldn't reach the plugin store or update itself. the windows build brings its own certificates now. pressing play on the home page no longer sends the page to its bottom, and the wheel keeps working after you drag a scrollbar.</p>
       </description>
     </release>
     <release version="4.0.0" date="2026-12-07">

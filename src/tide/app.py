@@ -421,6 +421,8 @@ def run(argv: list[str] | None = None) -> int:
 
     app = QApplication.instance() or QApplication(sys.argv)
     perf.launch("qt application up")
+    from .ui import smooth_scroll
+    smooth_scroll.stay_put(app)     # a page doesn't jump when a pressed button goes away
     if _LIBC is not None:
         trim = QTimer(app)
         trim.setInterval(_TRIM_INTERVAL_MS)

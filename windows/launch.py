@@ -56,9 +56,9 @@ def _bundled_tools() -> None:
 def _certificates() -> None:
     """Python checks a server's certificate against the roots Windows has
     on disk, and a Windows only fetches a root the first time one of its own
-    programs needs it. A fresh one has about thirty, and none of the ones
-    github, lrclib and the rest use: the store, the lyrics and tide's own
-    update all failed without a word (4.0.0, found in a clean vm). Point it
+    programs needs it. A fresh one has about thirty, and github's aren't
+    among them: the store and tide's own update failed without a word, while
+    the lyrics (other roots) worked (4.0.0, found in a clean vm). Point it
     at certifi's list as well, the one requests and yt-dlp use anyway."""
     if os.environ.get("SSL_CERT_FILE"):
         return

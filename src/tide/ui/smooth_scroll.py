@@ -136,6 +136,12 @@ class _Axis:
             self.pos = float(bar.value())
             self.vel = 0.0
             self.target = self.pos
+            # from wherever it is now. Without this, once anything but the
+            # wheel had moved the bar (a drag, a key, the page itself),
+            # every later notch was taken for "someone else moved it" on
+            # its first frame and did nothing: a dead wheel on that page
+            # (4.0.0, found on windows)
+            self.wrote = bar.value()
         want = min(float(bar.maximum()),
                    max(float(bar.minimum()), self.target + delta_px))
         if abs(want - self.pos) < _DONE_PX and not self.active:
@@ -377,6 +383,52 @@ def leave_wheel(w):
     open list still scrolls (it is a window of its own). Returns ``w``."""
     w.installEventFilter(_LeaveWheel(w))
     return w
+
+
+class _StayPut(QObject):
+    """A page stays where it is when the button you pressed goes away.
+
+    Press play on the home page's card, or install in the store, and that
+    button is replaced. It had the keyboard focus, so Qt hands the focus to
+    the next thing that can take it, wherever on the page that is, and a
+    scroll area scrolls to whatever gets the focus that way: the page ended
+    up at its bottom (4.0.0). Tab still scrolls to where it lands: there
+    the old widget is still on screen."""
+
+    def __init__(self, app) -> None:
+        super().__init__(app)
+        app.focusChanged.connect(self._changed)
+
+    def _changed(self, old, new) -> None:
+        try:
+            if old is None or new is None or old.isVisible():
+                return
+            bars = []
+            w = new.parentWidget()
+            while w is not None:
+                if isinstance(w, QAbstractScrollArea):
+                    bars += [(b, b.value()) for b in (w.verticalScrollBar(), w.horizontalScrollBar())]
+                w = w.parentWidget()
+        except RuntimeError:
+            return                  # one of them is already gone
+        if bars:
+            # the scroll comes right after this signal, in the same call
+            QTimer.singleShot(0, lambda: self._back(bars))
+
+    @staticmethod
+    def _back(bars) -> None:
+        for bar, value in bars:
+            try:
+                if bar.value() != value:
+                    bar.setValue(value)
+            except RuntimeError:
+                pass
+
+
+def stay_put(app) -> None:
+    """Install ``_StayPut`` once for the whole app."""
+    if app.findChild(_StayPut, options=Qt.FindDirectChildrenOnly) is None:
+        _StayPut(app)
 
 
 def glide_by(area: QAbstractScrollArea, dx: float = 0.0, dy: float = 0.0) -> None:

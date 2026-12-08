@@ -7,7 +7,9 @@ downloads are on the [github releases](https://github.com/captiencelovesarch/tid
 ## [4.0.1] — 2026-12-07 — a fresh windows
 
 ### Fixed
-- **on a freshly installed windows, tide couldn't reach the plugin store, find lyrics or update itself.** a new windows only has a few of the certificates that websites are checked against, and gets the rest as its own programs need them. tide went by those. the windows build brings its own list now, like the mac one does. if you installed 4.0.0 on windows and the plugins page says it couldn't reach the store, download the installer again: that copy can't update itself.
+- **on a freshly installed windows, tide couldn't reach the plugin store or update itself.** a new windows only has a few of the certificates that websites are checked against, and gets the rest as its own programs need them. tide went by those, and github's weren't among them. the windows build brings its own list now, like the mac one does. if you installed 4.0.0 on windows and the plugins page says it couldn't reach the store, download the installer again: that copy can't update itself.
+- pressing play on the home page's card, or install on a plugin, could send the page to its bottom.
+- once anything but the wheel had moved a page (the scrollbar, a key, the page itself), the wheel did nothing there any more.
 
 ## [4.0.0] — 2026-12-07 — tide everywhere
 

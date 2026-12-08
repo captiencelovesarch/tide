@@ -11,7 +11,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QWheelEvent  # noqa: E402
-from PySide6.QtWidgets import QApplication, QLabel, QScrollArea  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from tide.ui import motion, smooth_scroll  # noqa: E402
 
@@ -135,12 +137,88 @@ class SmoothScrollTest(unittest.TestCase):
         self.glide()
         self.assertEqual(self.bar.value(), 900)
 
+    def test_the_wheel_still_works_after_someone_else_moved_the_bar(self) -> None:
+        """it was dead on that page from then on (4.0.0)."""
+        wheel(self.area.viewport())
+        self.glide()
+        self.bar.setValue(900)                  # a drag, a key, the page itself
+        wheel(self.area.viewport())
+        self.glide()
+        self.assertEqual(self.bar.value(), 900 + self.step)
+        wheel(self.area.viewport(), 120)
+        self.glide()
+        self.assertEqual(self.bar.value(), 900)
+
     def test_at_the_end_the_wheel_passes_on(self) -> None:
         self.assertFalse(wheel(self.area.viewport(), dy=120))     # already at the top
         self.assertEqual(self.bar.value(), 0)
 
     def test_install_twice_is_one_filter(self) -> None:
         self.assertIs(smooth_scroll.install(self.area), self.smooth)
+
+
+class StayPutTest(unittest.TestCase):
+    """press play on the home card or install in the store and the button
+    is replaced. the page went to its bottom (4.0.0)."""
+
+    def setUp(self) -> None:
+        smooth_scroll.stay_put(_app)
+        self.win = QWidget()
+        outer = QVBoxLayout(self.win)
+        self.area = QScrollArea()
+        self.area.setWidgetResizable(True)
+        outer.addWidget(self.area)
+        inner = QWidget()
+        col = QVBoxLayout(inner)
+        self.card = QWidget()
+        self.play = QPushButton("play", self.card)
+        QVBoxLayout(self.card).addWidget(self.play)
+        col.addWidget(self.card)
+        for i in range(40):
+            row = QLabel(f"row {i}")
+            row.setMinimumHeight(60)
+            col.addWidget(row)
+        self.last = QPushButton("at the bottom")
+        col.addWidget(self.last)
+        self.area.setWidget(inner)
+        self.win.resize(500, 400)
+        self.win.show()
+        QTest.qWaitForWindowExposed(self.win)
+        self.win.activateWindow()
+        self.addCleanup(self.win.deleteLater)
+        self.bar = self.area.verticalScrollBar()
+
+    def settle(self) -> None:
+        for _ in range(5):
+            _app.processEvents()
+
+    def test_a_pressed_button_that_goes_away_leaves_the_page_alone(self) -> None:
+        for how in ("hide", "replace"):
+            with self.subTest(how):
+                self.card.show()
+                self.bar.setValue(0)
+                QTest.mouseClick(self.play, Qt.LeftButton)
+                self.settle()
+                self.assertIs(_app.focusWidget(), self.play)
+                if how == "hide":
+                    self.card.hide()
+                else:
+                    self.card.setParent(None)
+                self.settle()
+                self.assertIs(_app.focusWidget(), self.last)    # the focus did move...
+                self.assertEqual(self.bar.value(), 0)           # ...and the page didn't
+
+    def test_tab_still_scrolls_to_where_it_lands(self) -> None:
+        self.play.setFocus()
+        QTest.keyClick(self.play, Qt.Key_Tab)
+        self.settle()
+        self.assertIs(_app.focusWidget(), self.last)
+        self.assertGreater(self.bar.value(), 1000)
+
+    def test_one_for_the_whole_app(self) -> None:
+        smooth_scroll.stay_put(_app)
+        self.assertEqual(len(_app.findChildren(smooth_scroll._StayPut)), 1)
+
 
 
 if __name__ == "__main__":
