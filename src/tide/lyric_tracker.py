@@ -204,6 +204,23 @@ class LyricTracker(QObject):
             return None
         return self._sheet[idx]
 
+    def word_sheet(self) -> tuple[list, list] | None:
+        """(the sheet with its words' times, when each line's singing
+        ends where that's known), one entry a timed line, or None."""
+        if not self._times or not self._sheet:
+            return None
+        return list(self._sheet), list(self._ends)
+
+    def want_words(self, on: bool) -> None:
+        """Ask for word timing from now on, the song that's up included."""
+        on = bool(on)
+        if on == self._want_words:
+            return
+        self._want_words = on
+        if on and self._track is not None and self._times and self._result is not None:
+            self._set_ends(lyric_timing.service().sheet_for(self._track, self._result))
+            self.sheet_changed.emit()
+
     def _clear_sheet(self) -> None:
         self._sheet = None
         self._idx = -1

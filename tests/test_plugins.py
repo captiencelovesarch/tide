@@ -7,6 +7,7 @@ Run offscreen:  QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest tests/
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -462,6 +463,61 @@ class CtxTests(Base):
         h.set_enabled("mine", False)
         self.assertEqual(view._plugin_btns, [])
 
+    def test_live_lyrics_for_a_window_of_the_plugins_own(self):
+        from tide.lyric_words import Word, WordLine
+        import shiboken6
+        self.write("mine")
+        h = self.host()
+        h.set_enabled("mine", True)
+        ctx = h.record("mine").ctx
+        view = ctx.lyrics.view(driven=True)
+        self.addCleanup(lambda: shiboken6.isValid(view) and shiboken6.delete(view))
+        view.resize(600, 400)
+        self.assertIsNone(ctx.lyrics.words())
+        h._on_lyric_sheet(([1.0, 5.0], ["one two", "three"]))
+        # nobody timed the words: spread over their line
+        self.assertEqual([w.text for w in ctx.lyrics.words()[0].words], ["one", "two"])
+        self.assertEqual(view.lines(), 2)
+        # asleep it costs nothing, and asks for nothing
+        h._emit("position_changed", 5.5)
+        self.assertEqual(view.lit_index(), -1)
+        self.assertEqual(h._word_wants, set())
+        view.wake(True)
+        self.assertEqual(len(h._word_wants), 1)
+        h._emit("position_changed", 5.5)
+        self.assertEqual(view.lit_index(), 1)
+        self.assertTrue(view.advance())
+        # better timing lands: same lines, new words
+        better = [WordLine(1.0, 2.0, "one two", (Word(1.0, 1.4, "one"), Word(1.4, 2.0, "two")), "source"),
+                  WordLine(5.0, 6.0, "three", (Word(5.0, 6.0, "three"),), "source")]
+        h._word_sheet = lambda: (better, [2.0, 6.0])
+        h._emit("lyric_words_changed")
+        self.assertIs(view._blocks[1].line, better[1])
+        h.set_enabled("mine", False)
+        self.assertEqual(h._word_wants, set())
+
+    def test_the_tracker_asks_for_words_when_somebody_shows_them(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from tide import lyric_timing
+        from tide.lyric_tracker import LyricTracker
+        from tide.lyric_words import line_sheet
+        t = LyricTracker(None, None, None)
+        t._enabled, t._video_id, t._track = True, "v1", Track("v1", "a song", "artist")
+        timed = [(1.0, "one two"), (5.0, "three")]
+        result = SimpleNamespace(has_timed=True, timed_lines=timed, line_ends=[])
+        svc = SimpleNamespace(peek=mock.Mock(return_value=line_sheet(timed, [])),
+                              sheet_for=mock.Mock(return_value=line_sheet(timed, [])))
+        told = []
+        t.sheet_changed.connect(lambda: told.append(1))
+        with mock.patch.object(lyric_timing, "service", lambda: svc):
+            t._on_fetched("v1", result)
+            svc.sheet_for.assert_not_called()
+            t.want_words(True)
+            svc.sheet_for.assert_called_once()
+        self.assertEqual(told, [1])
+        self.assertEqual(len(t.word_sheet()[0]), 2)
+
     def test_no_plugins_run_starts_nothing(self):
         self.write("mine")
         h = self.host()
@@ -606,3 +662,277 @@ class MusicAndSpeedTests(Base):
         ok, why = h.record("mine").ctx.speech.available()
         if not ok:
             self.assertTrue(why.startswith("voice needs"))
+
+
+class QueueTests(Base):
+    """ctx.queue over tide's own Queue, not a stand-in: its tracks and
+    current_index are properties, and calling them raised until tide 4."""
+
+    def setUp(self):
+        super().setUp()
+        from tide.queue import Queue
+        self.queue = Queue()
+        self.queue.add_many([Track(f"v{i}", f"song {i}", "a") for i in range(5)])
+        self.queue.set_current(1)
+        calls = self.calls = []
+        queue = self.queue
+
+        class Win:
+            _current = None
+            def _play_track(self, t): calls.append(("play", t.video_id))
+            def _queue_add(self, t): queue.add(t)
+            def _on_radio_toggle(self):
+                queue.disable_radio() if queue.radio_enabled else queue.enable_radio(None)
+        self.write("mine")
+        h = PluginHost(Win(), self.player, self.queue, roots=[(self.user, "yours")],
+                       state_file=self.tmp / "p.toml", settings_dir=self.tmp / "s",
+                       stamp=self.tmp / "st")
+        self.addCleanup(h.shutdown)
+        h.set_enabled("mine", True)
+        self.ctx = h.record("mine").ctx
+
+    def ids(self):
+        return [t.id for t in self.ctx.queue.tracks()]
+
+    def test_reads_jumps_and_edits(self):
+        q = self.ctx.queue
+        changes = []
+        q.changed.connect(lambda: changes.append(1))
+        self.assertEqual(self.ids(), ["v0", "v1", "v2", "v3", "v4"])
+        self.assertEqual(q.current_index(), 1)
+        q.remove(0)
+        self.assertEqual((self.ids(), q.current_index()), (["v1", "v2", "v3", "v4"], 0))
+        q.move(3, 1)
+        self.assertEqual((self.ids(), q.current_index()), (["v1", "v4", "v2", "v3"], 0))
+        q.add(plugin_api.track_info(Track("new", "new", "a")))
+        self.assertEqual(self.ids()[-1], "new")
+        self.assertEqual(len(changes), 3)
+        q.play_at(2)
+        self.assertEqual(self.calls, [("play", "v2")])
+        q.remove(99)                                  # gone already: nothing happens
+        q.move(0, 99)
+        self.assertEqual(len(self.ids()), 5)
+        q.clear()
+        self.assertEqual((self.ids(), q.current_index()), ([], -1))
+
+    def test_radio_says_when_it_changed(self):
+        q = self.ctx.queue
+        changes = []
+        q.modes_changed.connect(lambda: changes.append(q.radio()))
+        self.assertFalse(q.radio())
+        q.set_radio(True)
+        q.set_radio(True)
+        self.assertEqual(changes, [True])
+        q.set_radio(False)
+        self.assertEqual(changes, [True, False])
+
+
+class FxAndSleepTests(Base):
+    def start(self, win):
+        self.write("mine")
+        h = PluginHost(win, self.player, self.queue, roots=[(self.user, "yours")],
+                       state_file=self.tmp / "p.toml", settings_dir=self.tmp / "s",
+                       stamp=self.tmp / "st")
+        self.addCleanup(h.shutdown)
+        h.set_enabled("mine", True)
+        return h.record("mine").ctx
+
+    def test_fx_moves_the_sound_page(self):
+        from tide.ui.audio_fx_view import AudioFxView
+
+        class Win:
+            audio_fx_view = AudioFxView()
+        view = Win.audio_fx_view
+        fx = self.start(Win()).fx
+        changes = []
+        fx.changed.connect(lambda: changes.append(1))
+        self.assertTrue(fx.available())
+        self.assertFalse(fx.on())
+        self.assertIn("slowed + reverb", fx.sounds())
+        fx.pick("bass")
+        self.assertEqual((fx.on(), fx.sound()), (True, ("bass", False)))
+        self.assertTrue(view._master_box.isChecked())
+        effects = {e.key: e for e in fx.effects()}
+        self.assertTrue(effects["sub_bass"].on)
+        self.assertAlmostEqual(effects["sub_bass"].amount, 0.4)
+        self.assertIsNone(effects["mono"].amount)
+        fx.set_effect("lofi", True)
+        fx.set_amount("lofi", 0.8)
+        self.assertEqual((view.state().lofi, round(view.state().lofi_amount, 2)), (True, 0.8))
+        self.assertTrue(view._tiles["lofi"].is_on())
+        self.assertEqual(fx.sound(), ("bass", True))          # a knob moved
+        fx.set_amount("tremolo", 1.0)                         # 0.5 to 10 Hz on the page
+        self.assertEqual(view.state().tremolo_speed, 10.0)
+        fx.set_on(False)
+        self.assertFalse(view.state().master_enabled)
+        view.state().save_sound("mine")
+        self.assertEqual(fx.sounds()[-1], "mine")
+        self.assertGreaterEqual(len(changes), 5)
+
+    def test_sleep_timer(self):
+        calls = []
+
+        class Win:
+            _sleep_mode = None
+            _sleep_deadline = None
+            def _sleep_start(self, mode, minutes):
+                calls.append((mode.value, minutes))
+                self._sleep_mode = mode
+                self._sleep_deadline = time.time() + minutes * 60 if minutes else None
+            def _sleep_cancel(self, silent=False):
+                self._sleep_mode = self._sleep_deadline = None
+        sleep = self.start(Win()).sleep
+        self.assertEqual(sleep.state(), ("off", 0.0))
+        sleep.start("minutes", 30)
+        mode, left = sleep.state()
+        self.assertEqual(mode, "minutes")
+        self.assertAlmostEqual(left, 1800, delta=5)
+        sleep.start("song")
+        self.assertEqual(sleep.state(), ("song", 0.0))
+        sleep.cancel()
+        self.assertEqual(sleep.state()[0], "off")
+        self.assertEqual(calls, [("minutes", 30), ("after_song", 0)])
+        self.assertRaises(ValueError, sleep.start, "minutes", 0)
+
+    def test_a_window_without_them(self):
+        ctx = self.start(None)
+        self.assertFalse(ctx.fx.available() or ctx.sleep.available())
+        self.assertEqual((ctx.fx.sounds(), ctx.fx.effects(), ctx.fx.sound()), ([], [], ("", False)))
+        ctx.fx.pick("bass")
+        ctx.sleep.cancel()
+
+
+class PagesAndPlaylistsTests(Base):
+    """what a plugin with a screen of its own needs: home, an artist's
+    page, from a song to its artist and album, your playlists."""
+
+    def setUp(self):
+        super().setUp()
+        from tide.sources import registry
+        from tide.sources.base import (AlbumEntry, ArtistDetail, ArtistEntry, MusicSource,
+                                       PlaylistEntry, Shelf, ShelfItem)
+        made = self.made = []
+        t = Track("s1", "one", "Someone, Else", album="Their Album", source="pagesrc")
+
+        class Fake(MusicSource):
+            slug = "pagesrc"
+            def search_songs(self, q, limit=20): return []
+            def resolve_stream(self, track): return None
+            def get_home(self, limit=5):
+                return [Shelf("quick picks", [ShelfItem("song", "one", track=t)]),
+                        Shelf("albums", [ShelfItem("album", "al", album=AlbumEntry("al1", "al")),
+                                         ShelfItem("album", "broken")]),
+                        Shelf("nothing usable", [ShelfItem("album", "broken")])]
+            def get_artist(self, cid):
+                return ArtistDetail(cid, "Someone", top_songs=[t], albums=[AlbumEntry("al1", "al")],
+                                    related=[ArtistEntry("ar2", "Else")])
+            def search_artists(self, q, limit=20): return [ArtistEntry("ar1", q)]
+            def search_albums(self, q, limit=20):
+                return [AlbumEntry("x", "Other"), AlbumEntry("al9", "their album")]
+            def get_library_playlists(self, limit=100):
+                return [PlaylistEntry("LM", "liked"), PlaylistEntry("p1", "drives")]
+            def add_to_playlist(self, pid, ids):
+                made.append((pid, ids))
+                return pid == "p1"
+            def create_playlist_remote(self, name, description="", video_ids=None):
+                made.append((name, video_ids))
+                return "new id"
+
+        reg = registry()
+        before = reg.active_slug
+        src = Fake()
+        reg.register(src)
+        reg.set_active("pagesrc")
+        self.addCleanup(reg.unregister, "pagesrc")
+        self.addCleanup(reg.set_active, before)
+        said = self.said = []
+
+        class Win:
+            _current = None
+            def _playlist_edit_source(self, tr): return src if tr.source == "pagesrc" else None
+            def _track_can_dislike(self, tr): return tr.source == "pagesrc"
+            def _dislike_track(self, tr): made.append(("dislike", tr.video_id))
+            def _set_status(self, text): said.append(text)
+            def _on_playlist_created(self, text): said.append(text)
+        self.write("mine")
+        h = PluginHost(Win(), self.player, self.queue, roots=[(self.user, "yours")],
+                       state_file=self.tmp / "p.toml", settings_dir=self.tmp / "s",
+                       stamp=self.tmp / "st")
+        self.addCleanup(h.shutdown)
+        h.set_enabled("mine", True)
+        self.music = h.record("mine").ctx.music
+        self.track = plugin_api.track_info(t)
+
+    def run_until(self, cond):
+        end = time.monotonic() + 5.0
+        while time.monotonic() < end:
+            _pump()
+            if cond():
+                return
+            time.sleep(0.002)
+        self.fail("timed out")
+
+    def ask(self, fn, *args):
+        got = []
+        fn(*args, got.append, got.append)
+        self.run_until(lambda: got)
+        return got[0]
+
+    def test_home_and_an_artists_page(self):
+        home = self.ask(self.music.home)
+        self.assertEqual([title for title, _ in home], ["quick picks", "albums"])
+        self.assertEqual(home[0][1][0].title, "one")
+        self.assertEqual([(i.kind, i.id) for i in home[1][1]], [("album", "al1")])
+        who = self.ask(self.music.artist_of, self.track)
+        self.assertEqual((who.kind, who.id, who.source), ("artist", "ar1", "pagesrc"))
+        page = self.ask(self.music.page, who)
+        self.assertEqual([title for title, _ in page], ["top songs", "albums", "similar artists"])
+
+    def test_from_a_song_to_its_album(self):
+        self.assertEqual(self.ask(self.music.album_of, self.track).id, "al9")
+        # the song's own record beats a search
+        self.track.ref.extras = {"album": {"id": "real", "name": "x"},
+                                 "artists": [{"id": "UC1", "name": "Someone"}]}
+        self.assertEqual(self.ask(self.music.album_of, self.track).id, "real")
+        self.assertEqual(self.ask(self.music.artist_of, self.track).id, "UC1")
+        single = plugin_api.track_info(Track("s3", "three", "a", source="pagesrc"))
+        self.assertIsNone(self.ask(self.music.album_of, single))
+
+    def test_playlists(self):
+        other = plugin_api.track_info(Track("z", "z", "a", source="elsewhere"))
+        self.assertTrue(self.music.can_add(self.track))
+        self.assertFalse(self.music.can_add(other))
+        lists = self.ask(self.music.playlists_for, self.track)
+        self.assertEqual([p.id for p in lists], ["p1"])
+        done = []
+        self.music.add_to_playlist(self.track, lists[0], lambda: done.append(True))
+        self.run_until(lambda: done)
+        self.assertIn(("p1", ["s1"]), self.made)
+        self.assertIn("drives", self.said[-1])
+        refused = []
+        self.music.add_to_playlist(self.track, plugin_api.ItemInfo("playlist", "p2", "no"),
+                                   None, refused.append)
+        self.run_until(lambda: refused)
+        saved = self.ask(self.music.create_playlist, " from  vr ", [self.track, other])
+        self.assertEqual(saved, 1)
+        self.assertEqual(self.made[-1], ("from vr", ["s1"]))
+
+    def test_dislike(self):
+        self.assertTrue(self.music.can_dislike(self.track))
+        self.music.dislike(self.track)
+        self.assertEqual(self.made[-1], ("dislike", "s1"))
+
+
+class PhraseTests(Base):
+    def test_labels_follow_the_letter_case(self):
+        from tide import theming
+        self.write("mine")
+        h = self.host()
+        h.set_enabled("mine", True)
+        t = h.record("mine").ctx.theme
+        self.addCleanup(theming.set_case_override, "")
+        theming.set_case_override("normal")
+        self.assertEqual(t.phrase("added to {}", "MY list"), "Added to MY list")
+        self.assertEqual(t.case("added to"), "added to")
+        theming.set_case_override("upper")
+        self.assertEqual(t.phrase("up next"), "UP NEXT")

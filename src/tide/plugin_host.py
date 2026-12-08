@@ -44,7 +44,8 @@ from PySide6.QtCore import QObject, QThread, Signal
 
 from . import config, qthreads
 from .plugin_api import (
-    API_VERSION, SETTING_KINDS, USES, ItemInfo, TrackInfo, item_info, track_info,
+    API_VERSION, SETTING_KINDS, USES, EffectInfo, ItemInfo, TrackInfo, item_info, shelf_item,
+    track_info,
 )
 
 log = logging.getLogger("tide.plugins")
@@ -356,9 +357,11 @@ class _Relay(QObject):
     ended = Signal()
     liked_changed = Signal(bool)
     queue_changed = Signal()
-    modes_changed = Signal()             # shuffle or repeat changed
+    modes_changed = Signal()             # shuffle, repeat or the queue's radio changed
+    fx_changed = Signal()                # the sound or an effect changed
     lyrics_changed = Signal(object)      # (times, lines) or None
     pulse = Signal(float)                # the bass envelope, 0..1, ~60 a second
+    lyric_words_changed = Signal()       # the sheet's word timing got better
     lyric_line_changed = Signal(object)  # str or None
     lyric_break_changed = Signal(object)  # (begin, end) or None
     theme_changed = Signal()
@@ -514,13 +517,17 @@ class _Queue:
     def changed(self):
         return self._r.queue_changed
 
+    def _read(self, name: str, default):
+        # tracks and current_index are properties of tide's queue. calling
+        # them raised, so both of these failed on every tide before 4
+        value = getattr(self._h.queue, name, default)
+        return value() if callable(value) else value
+
     def tracks(self) -> list[TrackInfo]:
-        q = self._h.queue
-        return [track_info(t) for t in (q.tracks() if q is not None else [])]
+        return [track_info(t) for t in self._read("tracks", [])]
 
     def current_index(self) -> int:
-        q = self._h.queue
-        return q.current_index() if q is not None else -1
+        return int(self._read("current_index", -1))
 
     def play_at(self, index: int) -> None:
         q = self._h.queue
@@ -529,6 +536,38 @@ class _Queue:
         tr = q.set_current(int(index))
         if tr is not None:
             self._h.call_window("_play_track", tr)
+
+    def add(self, track: TrackInfo) -> None:
+        """to the end of the queue. (after the current song:
+        ctx.music.play_next)"""
+        if track is not None and track.ref is not None:
+            self._h.call_window("_queue_add", track.ref)
+
+    def remove(self, index: int) -> None:
+        """take a song out. the one playing: tide skips to the next, or
+        stops when there is none."""
+        if self._h.queue is not None:
+            self._h.queue.remove(int(index))
+
+    def move(self, index: int, to: int) -> None:
+        """put the song at ``index`` at place ``to``. what's playing keeps
+        playing."""
+        if self._h.queue is not None:
+            self._h.queue.move(int(index), int(to))
+
+    def clear(self) -> None:
+        """empty it, like the queue page's button. the song playing plays
+        on to its end."""
+        if self._h.queue is not None:
+            self._h.queue.clear()
+
+    def radio(self) -> bool:
+        """tide adds songs like these when the queue runs low"""
+        return bool(getattr(self._h.queue, "radio_enabled", False))
+
+    def set_radio(self, on: bool) -> None:
+        if self.radio() != bool(on):
+            self._h.call_window("_on_radio_toggle")
 
     @property
     def modes_changed(self):
@@ -555,6 +594,122 @@ class _Queue:
     def cycle_repeat(self) -> None:
         """off → all → one → off, like the bar's button."""
         self._h.call_window("_on_repeat_clicked")
+
+
+class _Fx:
+    """the sound page: one-tap sounds ("bass", "slowed + reverb", the ones
+    you saved), the effects under them, and the switch over all of it.
+    everything goes through the page's own controls, so it, the fx button
+    and the saved state agree."""
+
+    def __init__(self, host: "PluginHost", relay: _Relay) -> None:
+        self._h, self._r = host, relay
+
+    @property
+    def changed(self):
+        return self._r.fx_changed
+
+    def _view(self):
+        return getattr(self._h.window, "audio_fx_view", None)
+
+    def available(self) -> bool:
+        return self._view() is not None
+
+    def on(self) -> bool:
+        v = self._view()
+        return bool(v is not None and v.state().master_enabled)
+
+    def set_on(self, on: bool) -> None:
+        v = self._view()
+        if v is not None and self.on() != bool(on):
+            v._master_box.setChecked(bool(on))
+
+    def sounds(self) -> list[str]:
+        """tide's own first, then yours"""
+        v = self._view()
+        if v is None:
+            return []
+        from .audio_fx import SOUNDS
+        return list(SOUNDS) + [s.name for s in v.state().saved_sounds]
+
+    def sound(self) -> tuple[str, bool]:
+        """(the sound in force, whether a knob has moved since). "" when
+        it's none of them."""
+        v = self._view()
+        label = v.state().sound_label() if v is not None else ""
+        return label.removesuffix(" (edited)"), label.endswith(" (edited)")
+
+    def pick(self, sound: str) -> None:
+        """put a sound on. switches the effects on, except for "flat"."""
+        v = self._view()
+        if v is not None:
+            v._on_sound(str(sound))
+
+    def effects(self) -> list[EffectInfo]:
+        v = self._view()
+        if v is None:
+            return []
+        from .ui.audio_fx_view import TILE_GROUPS
+        out = []
+        for _group, tiles in TILE_GROUPS:
+            for key, name, blurb, _switch, amount in tiles:
+                level = None
+                if amount is not None:
+                    _attr, lo, hi = amount[:3]
+                    level = (v._controls[key].value() - lo) / (hi - lo)
+                out.append(EffectInfo(key, name, blurb, v._is_on(key), level))
+        return out
+
+    def set_effect(self, key: str, on: bool) -> None:
+        v = self._view()
+        tile = v._tiles.get(key) if v is not None else None
+        if tile is not None and v._is_on(key) != bool(on):
+            tile.set_on(bool(on))                  # what clicking it does
+            tile.toggled.emit(key, bool(on))
+
+    def set_amount(self, key: str, level: float) -> None:
+        """how much of it, 0..1. it doesn't switch the effect on."""
+        v = self._view()
+        ctrl = v._controls.get(key) if v is not None else None
+        if ctrl is not None:
+            _attr, lo, hi, step = v._specs[key][1][:4]
+            value = lo + max(0.0, min(1.0, float(level))) * (hi - lo)
+            ctrl.set_value(round(value / step) * step)
+            v._on_amount(key, ctrl.value())
+            v._tiles[key].refresh_value()
+
+
+class _Sleep:
+    """the sleep timer: pause after some minutes, this song or the queue."""
+
+    MODES = {"minutes": "minutes", "song": "after_song", "queue": "after_queue"}
+
+    def __init__(self, host: "PluginHost") -> None:
+        self._h = host
+
+    def available(self) -> bool:
+        return callable(getattr(self._h.window, "_sleep_start", None))
+
+    def state(self) -> tuple[str, float]:
+        """("off" / "minutes" / "song" / "queue", seconds left). seconds are
+        0 unless it counts minutes."""
+        win = self._h.window
+        mode = getattr(win, "_sleep_mode", None)
+        mode = getattr(mode, "value", mode)
+        name = next((k for k, v in self.MODES.items() if v == mode), "off")
+        end = getattr(win, "_sleep_deadline", None)
+        return name, max(0.0, end - time.time()) if name == "minutes" and end else 0.0
+
+    def start(self, mode: str, minutes: int = 0) -> None:
+        """``mode``: minutes (with ``minutes``), song or queue. replaces a
+        timer that's running."""
+        from .ui.sleep_timer import SleepMode
+        if mode == "minutes" and int(minutes) < 1:
+            raise ValueError("the sleep timer needs at least a minute")
+        self._h.call_window("_sleep_start", SleepMode(self.MODES[mode]), int(minutes))
+
+    def cancel(self) -> None:
+        self._h.call_window("_sleep_cancel")
 
 
 class _Lyrics:
@@ -644,6 +799,39 @@ class _Lyrics:
     def sheet(self):
         return self._ctx._host._lyric_sheet
 
+    @property
+    def words_changed(self):
+        """word timing landed for the sheet that's up: words() is better now."""
+        return self._ctx._relay.lyric_words_changed
+
+    def words(self):
+        """the sheet with a time for every word: list[WordLine]
+        (tide.plugin_api), one a timed line, or None. a line nobody timed
+        word by word has its words spread over it (``timing`` is "line"
+        then). tide only looks for word timing while something shows it:
+        a lyrics view of its own, or one from view()."""
+        told = self._ctx._host._word_sheet()
+        return told[0] if told else None
+
+    def view(self, parent=None, *, driven: bool = False):
+        """tide's own live lyrics as a widget for a window of yours: words
+        fill as they're sung, held words swell, the list glides from line
+        to line, a break is three dots. it feeds itself (subscribe()
+        first) and follows tide's theme, offset and motion settings.
+
+        ``driven``: you paint it yourself, into a picture (a headset, a
+        stream). it has no clock of its own then: see LiveLyrics in
+        tide/ui/live_lyrics.py. delete it when you're done, it goes with
+        the plugin either way. since tide 4."""
+        from .ui.live_lyrics import LiveLyrics
+        return LiveLyrics(self._ctx, parent, driven=driven)
+
+    def offset(self) -> float:
+        """the lyrics offset from settings, in seconds. the line being sung
+        at ``position`` is the last one whose time is <= position + offset."""
+        from . import lyric_timing
+        return float(lyric_timing.offset_s())
+
     def lines_around(self, position: float) -> tuple[str | None, str | None, str | None]:
         """(the line before, the line being sung, the next line) at
         ``position`` seconds. all None when there are no timed lyrics."""
@@ -697,6 +885,13 @@ class _PulseSink(QObject):
         self._host._emit("pulse", float(level))
 
 
+def _first(value) -> dict:
+    """the first dict in a song record's ``artists`` list, or its ``album``"""
+    if isinstance(value, list) and value:
+        value = value[0]
+    return value if isinstance(value, dict) else {}
+
+
 class _Music:
     """search, the library, and playing what they found, through the
     active source. lookups run off the gui thread (ctx.jobs) and answer on
@@ -709,9 +904,10 @@ class _Music:
     def __init__(self, ctx: "PluginContext") -> None:
         self._ctx = ctx
 
-    def _source(self):
+    def _source(self, slug: str = ""):
+        """the source called ``slug`` while it's there, else the active one"""
         from .sources import registry
-        src = registry().active
+        src = (registry().get(slug) if slug else None) or registry().active
         if src is None:
             from .sources.base import NotSupportedError
             raise NotSupportedError("no source")
@@ -755,7 +951,7 @@ class _Music:
     def open(self, item: ItemInfo, on_done, on_error=None) -> None:
         """an album's or playlist's songs, or an artist's top songs."""
         def work():
-            src = self._source()
+            src = self._source(item.source)
             if item.kind == "playlist":
                 tracks = src.get_playlist(item.id, 500).tracks
             elif item.kind == "album":
@@ -768,6 +964,156 @@ class _Music:
                 raise ValueError(item.kind)
             return [track_info(t) for t in tracks]
         self._run(work, on_done, on_error)
+
+    def home(self, on_done, on_error=None) -> None:
+        """the source's home page as ``[(title, items)]``, each item a
+        TrackInfo or an ItemInfo, in the order tide's own home shows them
+        (what you haven't played first)."""
+        def work():
+            from . import history, home_feed
+            src = self._source()
+            shelves = src.get_home(15)
+            try:
+                taste = home_feed.taste(history.read_recent(5000))
+                shelves = home_feed.arrange(shelves, taste)
+            except Exception:  # noqa: BLE001 - the feed as the source sent it
+                pass
+            out = []
+            for shelf in shelves:
+                items = [x for x in (shelf_item(i, src.slug) for i in shelf.items) if x is not None]
+                if items:
+                    out.append((str(shelf.title or ""), items))
+            return out
+        self._run(work, on_done, on_error)
+
+    def page(self, item: ItemInfo, on_done, on_error=None) -> None:
+        """everything on an artist's page as ``[(title, items)]``: top songs,
+        albums, singles, similar artists. an album or a playlist is one
+        shelf with its songs."""
+        if item.kind != "artist":
+            self.open(item, lambda tracks: on_done([("songs", tracks)] if tracks else []), on_error)
+            return
+
+        def work():
+            src = self._source(item.source)
+            d = src.get_artist(item.id)
+            if d is None:
+                return []
+            shelves = [("top songs", [track_info(t) for t in d.top_songs]),
+                       ("albums", [item_info("album", e, src.slug) for e in d.albums]),
+                       ("singles", [item_info("album", e, src.slug) for e in d.singles]),
+                       ("similar artists", [item_info("artist", e, src.slug) for e in d.related])]
+            return [(title, items) for title, items in shelves if items]
+        self._run(work, on_done, on_error)
+
+    def artist_of(self, track: TrackInfo, on_done, on_error=None) -> None:
+        """the first artist of ``track`` as an ItemInfo for ``open`` or
+        ``page``, or None. from the song's own record when it names one,
+        else the best match for the name."""
+        def work():
+            src = self._source(track.source)
+            who = _first((getattr(track.ref, "extras", None) or {}).get("artists"))
+            name = str(who.get("name") or "") or track.artists.split(",")[0].strip()
+            if who.get("id"):
+                return ItemInfo("artist", str(who["id"]), name, source=src.slug)
+            found = src.search_artists(name, 1) if name else []
+            return item_info("artist", found[0], src.slug) if found else None
+        self._run(work, on_done, on_error)
+
+    def album_of(self, track: TrackInfo, on_done, on_error=None) -> None:
+        """the album ``track`` is on as an ItemInfo, or None."""
+        def work():
+            src = self._source(track.source)
+            rec = _first((getattr(track.ref, "extras", None) or {}).get("album"))
+            name = track.album or str(rec.get("name") or "")
+            if rec.get("id"):
+                return ItemInfo("album", str(rec["id"]), name, track.artists, track.art_url,
+                                source=src.slug)
+            # no id on the song (a restored queue, a video): only an album
+            # with that very name will do
+            for entry in (src.search_albums(f"{name} {track.artists}", 8) if name else []):
+                if (entry.title or "").casefold() == name.casefold():
+                    return item_info("album", entry, src.slug)
+            return None
+        self._run(work, on_done, on_error)
+
+    # ---- your playlists, and "not this" ----
+
+    def _playlist_source(self, track: TrackInfo):
+        find = getattr(self._ctx._host.window, "_playlist_edit_source", None)
+        if track is None or track.ref is None or not callable(find):
+            return None
+        return find(track.ref)
+
+    def can_add(self, track: TrackInfo) -> bool:
+        """the song's source can put it in one of your playlists"""
+        return self._playlist_source(track) is not None
+
+    def playlists_for(self, track: TrackInfo, on_done, on_error=None) -> None:
+        """your playlists that ``track`` can go in (liked songs isn't one:
+        that's the like button)."""
+        src = self._playlist_source(track)
+
+        def work():
+            if src is None:
+                return []
+            return [item_info("playlist", e, src.slug) for e in src.get_library_playlists(200)
+                    if e.playlist_id not in ("", "LM")]
+        self._run(work, on_done, on_error)
+
+    def add_to_playlist(self, track: TrackInfo, playlist: ItemInfo, on_done=None,
+                        on_error=None) -> None:
+        src = self._playlist_source(track)
+
+        def work():
+            if src is None or not src.add_to_playlist(playlist.id, [track.id]):
+                raise RuntimeError("the source refused")
+        self._run(work, lambda _r: self._told(on_done, "added to {}", playlist.title), on_error)
+
+    def create_playlist(self, name: str, tracks: list, on_done=None, on_error=None) -> None:
+        """a new playlist with ``tracks`` in it. ``on_done(saved)`` with how
+        many went in: a playlist lives on one source, and songs from
+        another stay out."""
+        name = " ".join(str(name).split())
+        src, ids = None, []
+        for t in tracks:
+            s = self._playlist_source(t)
+            src = src or s
+            if s is not None and s is src:
+                ids.append(t.id)
+
+        def work():
+            if not name or src is None:
+                raise RuntimeError("none of these songs can go in a playlist")
+            if not src.create_playlist_remote(name, video_ids=ids):
+                raise RuntimeError("the source refused")
+            return len(ids)
+
+        def done(saved: int) -> None:
+            from . import theming
+            # what the window does after its own: the status line, the
+            # library and the next add-to menu know about it
+            self._ctx._host.call_window("_on_playlist_created",
+                                        theming.phrase("created {} ({} tracks)", name, saved))
+            if on_done is not None:
+                on_done(saved)
+        self._run(work, done, on_error)
+
+    def _told(self, on_done, text: str, *args) -> None:
+        from . import theming
+        self._ctx._host.call_window("_set_status", theming.phrase(text, *args))
+        if on_done is not None:
+            on_done()
+
+    def can_dislike(self, track: TrackInfo) -> bool:
+        can = getattr(self._ctx._host.window, "_track_can_dislike", None)
+        return bool(track is not None and track.ref is not None and callable(can) and can(track.ref))
+
+    def dislike(self, track: TrackInfo) -> None:
+        """tell the source "not this": it's skipped or taken out of the
+        queue, and the radio won't bring it back today."""
+        if track is not None and track.ref is not None:
+            self._ctx._host.call_window("_dislike_track", track.ref)
 
     @staticmethod
     def _tracks(infos) -> list:
@@ -1013,6 +1359,14 @@ class _Theme:
         """text in the theme's letter case, like tide's own labels."""
         from . import theming
         return theming.styled_case(text)
+
+    def phrase(self, text: str, *args) -> str:
+        """a label of your own, written lowercase, the way tide writes its
+        labels: sentence case when the letter case is "as written", where
+        ``case`` would leave it lowercase. names and titles go in as
+        arguments (``phrase("added to {}", title)``) and keep their case."""
+        from . import theming
+        return theming.phrase(text, *args)
 
     def icon(self, key: str, px: int, color: str = ""):
         """one of tide's icons from the user's icon set, as a ``px``-square
@@ -1342,6 +1696,8 @@ class PluginContext:
         self.settings = settings
         self.playback = _Playback(host, self._relay)
         self.queue = _Queue(host, self._relay)
+        self.fx = _Fx(host, self._relay)
+        self.sleep = _Sleep(host)
         self.track = _Track(self)
         self.lyrics = _Lyrics(self)
         self.beats = _Beats(self)
@@ -1498,6 +1854,7 @@ class PluginHost(QObject):
         self._lyric_tracker = None
         self._lyric_subs: set[str] = set()
         self._lyric_sheet = None
+        self._word_wants: set[int] = set()      # the live lyrics that are on show
         self._pulse_subs: set[str] = set()
         self._pulse_sink: _PulseSink | None = None
         self._roots = roots
@@ -1566,9 +1923,16 @@ class PluginHost(QObject):
             q.current_changed.connect(lambda tr: self._emit("track_changed", track_info(tr)))
             if hasattr(q, "modes_changed"):
                 q.modes_changed.connect(lambda: self._emit("modes_changed"))
+            if hasattr(q, "radio_state_changed"):
+                q.radio_state_changed.connect(lambda _on: self._emit("modes_changed"))
             for sig in ("rowsInserted", "rowsRemoved", "rowsMoved", "modelReset"):
                 if hasattr(q, sig):
                     getattr(q, sig).connect(lambda *_: self._emit("queue_changed"))
+        # the page and the button on the bar each tell when they changed it
+        for name in ("audio_fx_view", "audio_fx_btn"):
+            w = getattr(self.window, name, None)
+            if w is not None and hasattr(w, "state_changed"):
+                w.state_changed.connect(lambda *_: self._emit("fx_changed"))
         try:
             from . import theming
             theming.manager().theme_changed.connect(lambda *_: self._emit("theme_changed"))
@@ -1594,6 +1958,8 @@ class PluginHost(QObject):
             t = LyricTracker(getattr(self.window, "api", None), self.player, self.queue, self)
             t.start_wire()
             t.timeline_changed.connect(self._on_lyric_sheet)
+            t.sheet_changed.connect(lambda: self._emit("lyric_words_changed"))
+            t.want_words(bool(self._word_wants))
             t.lyric_changed.connect(lambda line: self._emit("lyric_line_changed", line))
             t.break_changed.connect(lambda span: self._emit("lyric_break_changed", span))
             self._lyric_tracker = t
@@ -1604,6 +1970,23 @@ class PluginHost(QObject):
         self._lyric_subs.discard(slug)
         if not self._lyric_subs and self._lyric_tracker is not None:
             self._lyric_tracker.set_enabled(False)
+
+    def _want_words(self, who: int, on: bool) -> None:
+        """live lyrics of a plugin's came up or went away"""
+        (self._word_wants.add if on else self._word_wants.discard)(who)
+        if self._lyric_tracker is not None:
+            self._lyric_tracker.want_words(bool(self._word_wants))
+
+    def _word_sheet(self):
+        """(list[WordLine], line ends) for the sheet plugins have, or None"""
+        if not self._lyric_sheet:
+            return None
+        told = self._lyric_tracker.word_sheet() if self._lyric_tracker is not None else None
+        if told is not None and len(told[0]) == len(self._lyric_sheet[0]):
+            return told
+        from . import lyric_breaks, lyric_words
+        sheet = lyric_words.line_sheet(list(zip(*self._lyric_sheet)), [])
+        return sheet, lyric_breaks.real_line_ends(sheet, None)
 
     def _ambient(self):
         return getattr(self.window, "_ambient", None)

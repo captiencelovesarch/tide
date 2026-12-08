@@ -668,6 +668,33 @@ replaces phases 4 and 5 in `plugins.md`.
   up. never a laser target, so it can't take the controllers from a
   game; no toast while the panel is open.
 
+- **the menu, redesigned (2026-12-06):** the panel was "so annoying to
+  use": no queue, nothing advanced, four tabs that swapped the player out
+  for a list. now 1280 × 800 px on 52 cm (medium; 42 and 62 for small and
+  large), in two zones.
+  - **the player** is a column that never moves: cover, song, seek, prev /
+    play / next, shuffle, repeat, volume, like, visuals, go under. it's on
+    the side of the hand without the watch, so reaching for pause doesn't
+    lay your arm over the list. (a setting puts it on a fixed side.)
+  - **beside it, one page**, and under that six tabs: queue, lyrics, home,
+    search, library, sound. it opens on the queue with the song playing at
+    the top (a setting), or where you were if it went away less than a
+    minute ago. settings and the x are in the same corner on every page.
+  - **⋯ on a song** opens a page of big buttons: play now, play next, add to
+    queue, radio, add to a playlist, artist, album, take out, dislike. back
+    is always top left. **edit** on the queue gives every row a grip to
+    drag and an x, with undo.
+  - **forgiving input** (`pointer.py`): a press in the gap beside a button
+    counts, so does letting go just outside it, a bar goes where you press
+    it, and a short quick drag in a list is still a tap.
+  - **targets** are 20 mm or more at medium, 26 for nearly everything, rows
+    36. type is 19 px at the least, about 10 of the headset's own pixels.
+  - **speed:** lists are painted, not built from widgets (`feed.py`): 500
+    songs open in 8 ms, it was a second. only the half that changed is
+    painted again, about 1 ms for the player and 2 for a page.
+  - on tide 3 the queue is this song and the next, and home, effects, the
+    sleep timer, playlists, artist and album aren't there.
+
 ## spike findings
 
 running log from `tools/vr-spike`. each one changes the plan above.

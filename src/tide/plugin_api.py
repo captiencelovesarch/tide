@@ -68,6 +68,17 @@ class ItemInfo:
     subtitle: str = ""         # artist and year, a description, follower count...
     art_url: str = ""
     ref: object = field(default=None, compare=False, repr=False)
+    source: str = ""           # where it lives, "" for the active source
+
+
+@dataclass(frozen=True)
+class EffectInfo:
+    """one of tide's audio effects (ctx.fx)."""
+    key: str
+    name: str
+    about: str                 # a few words on what it does
+    on: bool
+    amount: float | None       # 0..1, None for one that's only on or off
 
 
 class Plugin(Protocol):
@@ -239,20 +250,32 @@ def track_info(track) -> TrackInfo | None:
     )
 
 
-def item_info(kind: str, entry) -> ItemInfo | None:
+def shelf_item(item, source: str = "") -> "TrackInfo | ItemInfo | None":
+    """one thing on a home shelf: a song as a TrackInfo, the rest as ItemInfo."""
+    if getattr(item, "track", None) is not None:
+        return track_info(item.track)
+    for kind in ("album", "playlist", "artist"):
+        entry = getattr(item, kind, None)
+        if entry is not None:
+            info = item_info(kind, entry, source)
+            return info if info.id else None
+    return None
+
+
+def item_info(kind: str, entry, source: str = "") -> ItemInfo | None:
     """an AlbumEntry / PlaylistEntry / ArtistEntry (or detail) as an ItemInfo."""
     if entry is None:
         return None
     g = lambda name: str(getattr(entry, name, "") or "")  # noqa: E731
     if kind == "album":
         sub = ", ".join(x for x in (g("artists"), g("year")) if x)
-        return ItemInfo("album", g("browse_id"), g("title"), sub, g("thumbnail"), entry)
+        return ItemInfo("album", g("browse_id"), g("title"), sub, g("thumbnail"), entry, source)
     if kind == "playlist":
         return ItemInfo("playlist", g("playlist_id"), g("title"), g("description"),
-                        g("thumbnail"), entry)
+                        g("thumbnail"), entry, source)
     if kind == "artist":
         return ItemInfo("artist", g("channel_id"), g("name"), g("subscribers"), g("thumbnail"),
-                        entry)
+                        entry, source)
     return None
 
 

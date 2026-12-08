@@ -476,8 +476,16 @@ class LyricStage(QWidget):
         f.setWeight(weight)
         return f
 
+    @staticmethod
+    def _px(n: float) -> int:
+        return _scale.px(n)
+
+    def _ratio(self) -> float:
+        """How many pixels a point is on the screen this is on."""
+        return max(1.0, float(self.devicePixelRatioF()))
+
     def _pad(self) -> float:
-        return float(_scale.px(self._pad_px))
+        return float(self._px(self._pad_px))
 
     def set_insets(self, *, pad: int | None = None, edge: int | None = None) -> None:
         """Room at the sides (``pad``) and how far in the lines fade at
@@ -600,7 +608,7 @@ class LyricStage(QWidget):
         self._jump()
 
     def sizeHint(self) -> QSize:
-        return QSize(_scale.px(420), _scale.px(320))
+        return QSize(self._px(420), self._px(320))
 
     # ------------------------------------------------------------ the glide
 
@@ -731,15 +739,24 @@ class LyricStage(QWidget):
             return True
         return self._gap_note() < 0 and 0.0 < self._gap_open(t) < 1.0
 
+    def _fine(self, now: float) -> bool:
+        """Whether what moves is slow and small (see _frame_ms)."""
+        return (self._swell_live or self._gliding(now) or self._dots_moving(now)
+                or any(now - t < max(SCALE_S, LIT_FADE_S) for _k, t in self._trans.values()))
+
+    def _settle(self, now: float) -> None:
+        """Forget the line changes that are over."""
+        for i in [i for i, (_k, t) in self._trans.items() if now - t > max(SCALE_S, LIT_FADE_S)]:
+            if i != self._lit:
+                del self._trans[i]
+
     def _frame_ms(self, now: float) -> int:
         """How long until the next frame. A word filling is fine at 60 a
         second. A swell, a glide, a line change or a break's dot growing
         is slow, small movement,
         which visibly steps at that pace on a 240 Hz screen, so those get
         a frame per screen refresh, up to MAX_FPS."""
-        fine = (self._swell_live or self._gliding(now) or self._dots_moving(now)
-                or any(now - t < max(SCALE_S, LIT_FADE_S) for _k, t in self._trans.values()))
-        if not fine:
+        if not self._fine(now):
             return FRAME_MS
         screen = self.screen()
         hz = float(screen.refreshRate()) if screen is not None else 60.0
@@ -757,9 +774,7 @@ class LyricStage(QWidget):
 
     def _tick(self) -> None:
         now = time.monotonic()
-        for i in [i for i, (_k, t) in self._trans.items() if now - t > max(SCALE_S, LIT_FADE_S)]:
-            if i != self._lit:
-                del self._trans[i]
+        self._settle(now)
         self.update()
         if not self._busy(now):
             self._timer.stop()
@@ -812,7 +827,7 @@ class LyricStage(QWidget):
     # ------------------------------------------------------------ pixmaps
 
     def _margin(self) -> int:
-        return _scale.px(14)
+        return self._px(14)
 
     def _drop_pixmaps(self) -> None:
         self._pix.clear()
@@ -831,7 +846,7 @@ class LyricStage(QWidget):
         if hit is not None:
             self._pix.move_to_end(key)
             return hit
-        dpr = max(1.0, float(self.devicePixelRatioF()))
+        dpr = self._ratio()
         m = self._margin()
         avail = max(60.0, self.width() - 2 * self._pad())
         w = int(avail + 2 * m + 1)
@@ -953,7 +968,7 @@ class LyricStage(QWidget):
         hit = self._glyph_glow.get(key)
         if hit is not None:
             return hit
-        dpr = max(1.0, float(self.devicePixelRatioF()))
+        dpr = self._ratio()
         pad = GLOW_EM * self._row_h * 3.2
         box = outline.boundingRect().adjusted(-pad, -pad, pad, pad)
         img = QImage(max(1, round(box.width() * dpr)), max(1, round(box.height() * dpr)),
@@ -1003,7 +1018,7 @@ class LyricStage(QWidget):
         over it. A little wider than the word, for letters that lean past
         their own box."""
         m = float(self._margin())
-        lean = float(_scale.px(2))
+        lean = float(self._px(2))
         return [QRectF(m + x - lean, m + self._row(block, r)[0], ww + 2 * lean, self._row_h)
                 for r, row in enumerate(block.rows) for wi, x, ww in row if wi in live]
 
@@ -1038,10 +1053,10 @@ class LyricStage(QWidget):
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         height = float(self.height())
         pad, m = self._pad(), self._margin()
-        dpr = max(1.0, float(self.devicePixelRatioF()))
+        dpr = self._ratio()
         ref = self._lit if self._lit >= 0 else self._anchor_block()
         in_break = self._lit < 0
-        edge = float(_scale.px(self._edge_px))
+        edge = float(self._px(self._edge_px))
         still = motion_module.intensity() == motion_module.Intensity.OFF
         swelling = False
         for block in self._blocks:
@@ -1140,7 +1155,7 @@ class LyricStage(QWidget):
         stepped = motion_module.intensity() == motion_module.Intensity.OFF
         holds = self._holds(block)
         feather = 0.0 if stepped else self._row_h * FEATHER_EM
-        spill = float(_scale.px(9))
+        spill = float(self._px(9))
         whole = feather
         for r, row in enumerate(block.rows):
             row_top, row_h, _down = self._row(block, r)
@@ -1360,13 +1375,18 @@ class LyricStage(QWidget):
 
     # ------------------------------------------------------------ the mouse
 
+    def _scroll_span(self) -> tuple[float, float]:
+        """How far it scrolls by hand: first line at the reading spot to
+        last line half-way up."""
+        lo = -self.height() * ANCHOR
+        return lo, max(lo, getattr(self, "_content_h", 0.0) - self.height() * 0.5)
+
     def _manual_scroll(self, dy: float) -> None:
         now = time.monotonic()
         if self._following:
             self._manual = self._scroll_now(now)
             self._following = False
-        lo = -self.height() * ANCHOR
-        hi = max(lo, getattr(self, "_content_h", 0.0) - self.height() * 0.5)
+        lo, hi = self._scroll_span()
         self._manual = max(lo, min(hi, self._manual + dy))
         self.user_scrolled.emit()
         self.update()
@@ -1385,7 +1405,10 @@ class LyricStage(QWidget):
         ev.accept()
 
     def mouseMoveEvent(self, ev) -> None:
-        hit = self.line_at(ev.position())
+        self._point(ev.position())
+
+    def _point(self, pos: QPointF) -> None:
+        hit = self.line_at(pos)
         hit = -1 if hit is None else hit
         if hit != self._hover:
             self._hover = hit
@@ -1406,7 +1429,7 @@ class LyricStage(QWidget):
     def mouseReleaseEvent(self, ev) -> None:
         press, self._press = self._press, None
         if ev.button() == Qt.LeftButton and press is not None:
-            if (ev.position() - press).manhattanLength() < _scale.px(6):
+            if (ev.position() - press).manhattanLength() < self._px(6):
                 hit = self.line_at(ev.position())
                 if hit is not None:
                     self.line_clicked.emit(hit)
