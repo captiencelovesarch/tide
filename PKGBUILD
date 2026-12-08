@@ -38,7 +38,7 @@ makedepends=(
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 # computed from the GitHub tag tarball at release time (updpkgsums once
 # v$pkgver is tagged and pushed); until then this is the previous release's.
-sha256sums=('398ba458f47834d5636af3f44591587a85d64596bbc9f7b771efd91ea8693e30')
+sha256sums=('030e834d5d4899fed58da18c78f24995ef10c8bec2861428c9b8fa0247865d0a')
 
 build() {
   cd "$pkgname-$pkgver"
