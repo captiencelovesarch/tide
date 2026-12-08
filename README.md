@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/media/hero.avif" width="820" alt="tide playing a song, the backdrop pulsing with the bass" />
+  <img src="assets/media/hero.avif" width="820" alt="tide in fullscreen, a visualizer moving with the music behind the cover" />
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@ first launch opens google's own sign-in page in a small window. sign in there an
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/media/home.png" alt="home" /><br /><b>home.</b> songs you've never played first, then your feed: quick picks, listen again, charts, new releases, moods.</td>
+    <td width="50%"><img src="assets/media/home.png" alt="home" /><br /><b>home.</b> what's up next, your week, and songs you've never played. your feed is under them: quick picks, listen again, charts, new releases, moods.</td>
     <td width="50%"><img src="assets/media/song-page.png" alt="song page" /><br /><b>song pages.</b> plays, likes, credits, other recordings, and the comments. timestamps in them seek.</td>
   </tr>
   <tr>
